@@ -1,8 +1,9 @@
 import sys
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtCore import QFile, Qt
-from PySide6.QtGui import QShortcut, QKeySequence
+from PySide6.QtCore import QFile, Qt, QSize, QUrl
+from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
+from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon
 
 # ---------- Khởi động app và nạp giao diện ----------
 app = QApplication(sys.argv)
@@ -82,6 +83,41 @@ lyrics.model().rowsInserted.connect(update_add_button)
 lyrics.model().rowsRemoved.connect(update_add_button)
 lyrics.model().modelReset.connect(update_add_button)
 update_add_button()
+
+# ---------- Nhóm Player ----------
+player = QMediaPlayer()
+audio_output = QAudioOutput()
+player.setAudioOutput(audio_output)
+
+def open_music():
+    path, _ = QFileDialog.getOpenFileName(window, "Open music file", "", "Audio (*.mp3 *.wav *.flac *.ogg *.m4a)")
+    if not path:
+        return
+    player.setSource(QUrl.fromLocalFile(path))
+    window.statusBar().showMessage(f"Loaded: {path}")
+
+window.open_music_button.clicked.connect(open_music)
+window.play_music_button.clicked.connect(player.play)
+window.pause_music_button.clicked.connect(player.pause)
+
+
+#------------- Nhóm vẽ symbol ---------------
+window.play_music_button.setIcon(window.style().standardIcon(QStyle.SP_MediaPlay))
+window.pause_music_button.setIcon(window.style().standardIcon(QStyle.SP_MediaPause))
+
+def make_record_icon():
+    pixmap = QPixmap(32, 32)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setBrush(QColor("#e53935"))
+    painter.setPen(Qt.NoPen)
+    painter.drawEllipse(4, 4, 24, 24)
+    painter.end()
+    return QIcon(pixmap)
+
+window.record_button.setIcon(make_record_icon())
+window.record_button.setIconSize(QSize(18, 18))
 
 # ---------- Hiện cửa sổ ----------
 window.show()
