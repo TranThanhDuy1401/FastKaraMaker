@@ -94,9 +94,6 @@ update_add_button()
 
 
 
-
-
-
 # ---------- Hiện cửa sổ ----------
 window.show()
 sys.exit(app.exec())
