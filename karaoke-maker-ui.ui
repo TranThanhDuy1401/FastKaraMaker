@@ -14,7 +14,7 @@
    <string>MainWindow</string>
   </property>
   <widget class="QWidget" name="centralwidget">
-   <widget class="QFrame" name="timeline_frame">
+   <widget class="QFrame" name="playback_btn_frame">
     <property name="geometry">
      <rect>
       <x>0</x>
@@ -142,7 +142,7 @@
       <height>591</height>
      </rect>
     </property>
-    <layout class="QHBoxLayout" name="horizontalLayout">
+    <layout class="QHBoxLayout" name="main_things_frame">
      <item>
       <widget class="QWidget" name="lyrics_panel" native="true">
        <property name="sizePolicy">
