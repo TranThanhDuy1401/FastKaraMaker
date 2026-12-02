@@ -1,5 +1,5 @@
 import sys
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QFileDialog, QWidget, QVBoxLayout, QPushButton
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtCore import QFile, Qt
 from PySide6.QtGui import QShortcut, QKeySequence
@@ -12,33 +12,12 @@ ui_file.open(QFile.ReadOnly)
 window = QUiLoader().load(ui_file)
 ui_file.close()
 
-# ---------------------
-
-
+# Lấy các mảnh giao diện đã vẽ trong Designer
 lyrics = window.lyrics_list
-
-panel = QWidget()
-panel_layout = QVBoxLayout(panel)
-panel_layout.setContentsMargins(0, 0, 0, 0)
-
-splitter = window.splitter
-splitter.replaceWidget(splitter.indexOf(lyrics), panel)
-
-panel_layout.addWidget(lyrics)
-lyrics.show()
-
-add_button = QPushButton("+")
-add_button.setFixedSize(32, 32)
-panel_layout.addWidget(add_button, alignment=Qt.AlignLeft)
-
-panel.setSizePolicy(lyrics.sizePolicy())
-panel.setMinimumWidth(lyrics.minimumWidth())
-panel.setMaximumWidth(lyrics.maximumWidth())
-
-
+add_button = window.add_lyrics_button
 
 # ---------- Các hàm "làm việc gì" ----------
-def edit_selected(item=None):
+def edit_selected(item=None):                                #mở hộp thoại chỉnh lời
     items = window.lyrics_list.selectedItems()
     if not items:
         return
@@ -51,11 +30,11 @@ def edit_selected(item=None):
         window.lyrics_list.takeItem(r)
     window.lyrics_list.insertItems(rows[0], new_text.split("\n"))
 
-def delete_selected():
+def delete_selected():                                       #xoá lời đang chọn
     for item in window.lyrics_list.selectedItems():
         window.lyrics_list.takeItem(window.lyrics_list.row(item))
 
-def show_menu(pos):
+def show_menu(pos):                                          #mở menu nhỏ khi click chuột phải lên 1 hoặc nhiều lời
     if not window.lyrics_list.selectedItems():
         return
     menu = QMenu(window.lyrics_list)
@@ -66,7 +45,6 @@ def show_menu(pos):
         edit_selected()
     elif chosen == delete_action:
         delete_selected()
-
 
 def update_add_button(*args):
     add_button.setVisible(lyrics.count() == 0)
@@ -87,12 +65,6 @@ lyrics.model().rowsInserted.connect(update_add_button)
 lyrics.model().rowsRemoved.connect(update_add_button)
 lyrics.model().modelReset.connect(update_add_button)
 update_add_button()
-
-
-
-
-
-
 
 # ---------- Hiện cửa sổ ----------
 window.show()
