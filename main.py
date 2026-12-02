@@ -1,5 +1,5 @@
 import sys
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QFileDialog, QWidget, QVBoxLayout, QPushButton
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtCore import QFile, Qt
 from PySide6.QtGui import QShortcut, QKeySequence
@@ -12,9 +12,30 @@ ui_file.open(QFile.ReadOnly)
 window = QUiLoader().load(ui_file)
 ui_file.close()
 
-# ---------- Dữ liệu thử ----------
-#for i in range(1, 100):
-#    window.lyrics_list.addItem(f"Dòng lời số {i}")
+# ---------------------
+
+
+lyrics = window.lyrics_list
+
+panel = QWidget()
+panel_layout = QVBoxLayout(panel)
+panel_layout.setContentsMargins(0, 0, 0, 0)
+
+splitter = window.splitter
+splitter.replaceWidget(splitter.indexOf(lyrics), panel)
+
+panel_layout.addWidget(lyrics)
+lyrics.show()
+
+add_button = QPushButton("+")
+add_button.setFixedSize(32, 32)
+panel_layout.addWidget(add_button, alignment=Qt.AlignLeft)
+
+panel.setSizePolicy(lyrics.sizePolicy())
+panel.setMinimumWidth(lyrics.minimumWidth())
+panel.setMaximumWidth(lyrics.maximumWidth())
+
+
 
 # ---------- Các hàm "làm việc gì" ----------
 def edit_selected(item=None):
@@ -46,11 +67,35 @@ def show_menu(pos):
     elif chosen == delete_action:
         delete_selected()
 
+
+def update_add_button(*args):
+    add_button.setVisible(lyrics.count() == 0)
+
+def add_lyrics():
+    text, ok = QInputDialog.getMultiLineText(window, "Thêm lời", "Dán lời bài hát (mỗi hàng một dòng):")
+    if ok and text.strip():
+        lyrics.addItems(text.splitlines())
+
 # ---------- Nối sự kiện với hàm ----------
 window.lyrics_list.itemDoubleClicked.connect(edit_selected)
 QShortcut(QKeySequence("F2"), window.lyrics_list).activated.connect(edit_selected)
 window.lyrics_list.setContextMenuPolicy(Qt.CustomContextMenu)
 window.lyrics_list.customContextMenuRequested.connect(show_menu)
+
+add_button.clicked.connect(add_lyrics)
+lyrics.model().rowsInserted.connect(update_add_button)
+lyrics.model().rowsRemoved.connect(update_add_button)
+lyrics.model().modelReset.connect(update_add_button)
+update_add_button()
+
+
+
+
+
+
+
+
+
 
 # ---------- Hiện cửa sổ ----------
 window.show()
