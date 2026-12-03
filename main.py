@@ -2,7 +2,7 @@ import sys
 import math
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject
+from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
 from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF
 from PySide6.QtSvg import QSvgRenderer
@@ -127,6 +127,8 @@ change_speed(window.speed_slider.value())              #đồng bộ nhãn và t
 class TimelineView(QWidget):
     LABEL_WIDTH = 70
     PEAKS_PER_SECOND = 100
+    EDGE_ZONE = 60
+    SCROLL_PIXELS = 30
     seek_requested = Signal(float)
 
     def __init__(self):   # hàm xử lí playhead time
@@ -136,7 +138,12 @@ class TimelineView(QWidget):
         self.position = 0.0
         self.dragging = False
         self.duration = 0.0
-        self.peaks = []  
+        self.peaks = []
+
+        self.mouse_x = 0.0                     # nhóm xử lí khi user kéo playhead qua mép trái phải
+        self.scroll_timer = QTimer(self)
+        self.scroll_timer.setInterval(30)
+        self.scroll_timer.timeout.connect(self.auto_scroll)
 
     def time_to_x(self, seconds):  #các hàm xử lí cách hành xử của playhead trong timeline
         return self.LABEL_WIDTH + (seconds - self.view_start) * self.pixels_per_second
@@ -145,8 +152,8 @@ class TimelineView(QWidget):
     def x_to_time(self, x): 
         return self.view_start + (x - self.LABEL_WIDTH) / self.pixels_per_second
 
-    def seek_to_mouse(self, event):
-        x = min(max(event.position().x(), self.LABEL_WIDTH), self.width())
+    def seek_to_x(self, x):
+        x = min(max(x, self.LABEL_WIDTH), self.width())
         seconds = max(0.0, self.x_to_time(x))
         if self.duration > 0:
             seconds = min(seconds, self.duration)
@@ -157,15 +164,39 @@ class TimelineView(QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton and event.position().x() >= self.LABEL_WIDTH:
             self.dragging = True
-            self.seek_to_mouse(event)
+            self.mouse_x = event.position().x()
+            self.scroll_timer.start()
+            self.seek_to_x(self.mouse_x)
 
     def mouseMoveEvent(self, event):
         if self.dragging:
-            self.seek_to_mouse(event)
+            self.mouse_x = event.position().x()
+            self.seek_to_x(self.mouse_x)
 
     def mouseReleaseEvent(self, event):
         self.dragging = False
+        self.scroll_timer.stop()
         self.update_view()
+
+    def auto_scroll(self):
+        left_edge = self.LABEL_WIDTH + self.EDGE_ZONE
+        right_edge = self.width() - self.EDGE_ZONE
+        if self.mouse_x < left_edge:
+            depth = (left_edge - self.mouse_x) / self.EDGE_ZONE
+            direction = -1
+        elif self.mouse_x > right_edge:
+            depth = (self.mouse_x - right_edge) / self.EDGE_ZONE
+            direction = 1
+        else:
+            return
+        depth = min(depth, 2.0)
+        shift = direction * depth * self.SCROLL_PIXELS / self.pixels_per_second
+        max_start = max(0.0, self.duration - self.visible_seconds())
+        new_start = min(max(self.view_start + shift, 0.0), max_start)
+        if new_start == self.view_start:
+            return
+        self.view_start = new_start
+        self.seek_to_x(self.mouse_x)    
 
     def visible_seconds(self):
         return (self.width() - self.LABEL_WIDTH) / self.pixels_per_second
@@ -178,6 +209,8 @@ class TimelineView(QWidget):
         self.update()
 
     def set_position(self, seconds):
+        if self.dragging:
+            return
         self.position = seconds
         self.update_view()
 
@@ -191,7 +224,7 @@ class TimelineView(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.update_view()
+        self.update_view()     
 
  # =============================================       
 
