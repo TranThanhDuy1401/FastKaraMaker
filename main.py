@@ -1,8 +1,8 @@
 import sys
 import math
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer
+from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
 from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF
 from PySide6.QtSvg import QSvgRenderer
@@ -22,19 +22,37 @@ lyrics = window.lyrics_list
 add_button = window.add_lyrics_button
 
 # ---------- Các hàm "làm việc gì" ----------
+def make_item(raw):                                    #nhóm xử lí dấu "/" tách âm tiết
+    item = QListWidgetItem(raw.replace("/", ""))
+    item.setData(Qt.UserRole, raw)
+    return item
+
+def raw_text(item):
+    return item.data(Qt.UserRole)
+
+def line_units(raw):
+    units = []
+    for word in raw.split():
+        parts = [p for p in word.split("/") if p]
+        for k, part in enumerate(parts):
+            units.append((part, k == len(parts) - 1))
+    return units    
+
+
 def edit_selected(item=None):                                #mở hộp thoại chỉnh lời
     items = window.lyrics_list.selectedItems()
     if not items:
         return
     rows = sorted(window.lyrics_list.row(i) for i in items)
-    old_text = "\n".join(window.lyrics_list.item(r).text() for r in rows)
-    new_text, ok = QInputDialog.getMultiLineText(window, "Edit lyrics"," ", old_text)
+    old_text = "\n".join(raw_text(window.lyrics_list.item(r)) for r in rows)
+    new_text, ok = QInputDialog.getMultiLineText(window, "Edit lyrics","Edit the song lyrics here. Each line will be separated, alternating between line 1 and line 2.\nUse '/' to separate the syllables of a word.", old_text)
     if not ok:
         return
     for r in reversed(rows):
         window.lyrics_list.takeItem(r)
     new_lines = [line for line in new_text.split("\n") if line.strip()]  #xoá line nếu ng dùng để trống
-    window.lyrics_list.insertItems(rows[0], new_lines)
+    for n, line in enumerate(new_lines):
+        window.lyrics_list.insertItem(rows[0] + n, make_item(line))
 
 
 
@@ -66,9 +84,11 @@ def update_add_button(*args):
     add_button.setVisible(lyrics.count() == 0)
 
 def add_lyrics():
-    text, ok = QInputDialog.getMultiLineText(window, "Add lyrics", "")
+    text, ok = QInputDialog.getMultiLineText(window, "Add lyrics", "Enter the song lyrics here. Each line will be separated, alternating between line 1 and line 2.\nUse '/' to separate the syllables of a word.")
     if ok and text.strip():
-        lyrics.addItems([line for line in text.splitlines() if line.strip()])       #xoá line nếu ng dùng để trống
+        for line in text.splitlines():
+            if line.strip():
+                lyrics.addItem(make_item(line))      #xoá line nếu ng dùng để trống
 
 # ---------- Nối sự kiện với hàm ----------
 window.lyrics_list.itemDoubleClicked.connect(edit_selected)
@@ -88,6 +108,7 @@ lyrics.model().rowsRemoved.connect(update_add_button)
 lyrics.model().modelReset.connect(update_add_button)
 update_add_button()
 
+
 # ---------- Nhóm Player ----------
 player = QMediaPlayer()
 audio_output = QAudioOutput()
@@ -104,6 +125,14 @@ def open_music():
 window.open_music_button.clicked.connect(open_music)
 window.play_music_button.clicked.connect(player.play)
 window.pause_music_button.clicked.connect(player.pause)
+
+def toggle_play(): # Hàm cho phím cách, Play-Pause
+    if player.playbackState() == QMediaPlayer.PlayingState:
+        player.pause()
+    else:
+        player.play()
+space_shortcut = QShortcut(QKeySequence("Space"), window)      # shortcut cho phím cách, Play-Pause
+space_shortcut.activated.connect(toggle_play) 
 
 # ---------- Tốc độ phát ----------
 SPEEDS = [0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
@@ -141,6 +170,7 @@ class TimelineView(QWidget):
         self.peaks = []
         self.peaks_left = []
         self.peaks_right = []
+        self.blocks = []
         
 
         self.mouse_x = 0.0                     # nhóm xử lí khi user kéo playhead qua mép trái phải
@@ -248,15 +278,12 @@ class TimelineView(QWidget):
             self.width() - self.LABEL_WIDTH
         ) / 2
 
-        right_edge = self.width() - self.EDGE_ZONE
+        right_edge = self.width()
         left_x = self.LABEL_WIDTH + self.EDGE_ZONE
 
         if self.follow_mode == "free_right":
             if x >= right_edge:
-                self.view_start = self.position - (
-                    left_x - self.LABEL_WIDTH
-                ) / self.pixels_per_second
-
+                self.view_start = self.position
                 self.follow_mode = "approach_center"
 
         elif self.follow_mode == "approach_center":
@@ -278,6 +305,10 @@ class TimelineView(QWidget):
         self.peaks_left = left
         self.peaks_right = right
         self.update()
+
+    def set_blocks(self, blocks):
+        self.blocks = blocks
+        self.update()    
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -344,6 +375,20 @@ class TimelineView(QWidget):
 
 
 
+        for text, start, end, row in self.blocks:
+            x1 = self.time_to_x(start)
+            x2 = self.time_to_x(end)
+            if x2 < self.LABEL_WIDTH or x1 > w:
+                continue
+            x1 = max(x1, self.LABEL_WIDTH)
+            lane = row % 2
+            rect = QRectF(x1, lane * lane_h + 2, max(x2 - x1, 2), lane_h - 4)
+            painter.fillRect(rect, palette.color(QPalette.ColorRole.Highlight))
+            painter.save()
+            painter.setClipRect(rect)
+            painter.setPen(palette.color(QPalette.ColorRole.HighlightedText))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+            painter.restore()
 
         if self.peaks_left:
             half_lane = lane_h // 2
@@ -360,18 +405,8 @@ class TimelineView(QWidget):
                     painter.drawLine(px, mid_left - hl, px, mid_left + hl)
                     painter.drawLine(px, mid_right - hr, px, mid_right + hr)
 
-
-
-
-
-        painter.setPen(
-            palette.color(QPalette.ColorRole.Mid)
-        )
-
-        painter.drawLine(
-            self.LABEL_WIDTH, 0,
-            self.LABEL_WIDTH, self.height()
-        )
+        painter.setPen(palette.color(QPalette.ColorRole.Mid))
+        painter.drawLine(self.LABEL_WIDTH, 0, self.LABEL_WIDTH, self.height())
 
         x = self.time_to_x(self.position)             # vẽ thanh playhead đỏ
         if x >= self.LABEL_WIDTH:
@@ -394,11 +429,101 @@ player.positionChanged.connect(lambda ms: timeline.set_position(ms / 1000)) # k�
 player.durationChanged.connect(lambda ms: timeline.set_duration(ms / 1000))
 timeline.seek_requested.connect(lambda s: player.setPosition(int(s * 1000)))
 
+# ---------- Record Mode ----------
+rec = {"on": False, "units": [], "index": 0, "start": None}
+blocks = []
+timeline.set_blocks(blocks)
+
+def build_units(mode):
+    units = []
+    for row in range(lyrics.count()):
+        if mode == "Line by line":
+            units.append((row, lyrics.item(row).text(), True))
+        else:
+            for text, ends_word in line_units(raw_text(lyrics.item(row))):
+                units.append((row, text, ends_word))
+    return units
 
 
 
 
+def show_current():
+    row, text, _ = rec["units"][rec["index"]]
+    lyrics.setCurrentRow(row)
+    window.statusBar().showMessage(f"Recording - hold Space for: {text}")   
 
+def start_recording():
+    if lyrics.count() == 0 or player.source().isEmpty():
+        QMessageBox.information(window, "Record", "Add lyrics and open a music file first.")
+        return
+    mode, ok = QInputDialog.getItem(window, "Record mode", "Choose a mode:", ["Line by line", "Word by word"], 1, False)
+    if not ok:
+        return
+    units = build_units(mode)
+    if not units:
+        return
+    rec["units"] = units
+    rec["index"] = 0
+    rec["start"] = None
+    rec["on"] = True
+    blocks.clear()
+    space_shortcut.setEnabled(False)
+    show_current()
+    player.play()
+
+def stop_recording():
+    rec["on"] = False
+    rec["start"] = None
+    space_shortcut.setEnabled(True)
+    player.pause()
+    window.statusBar().showMessage(f"Recording stopped: {len(blocks)} blocks")
+
+def space_down():
+    if rec["start"] is None:
+        rec["start"] = player.position() / 1000
+
+def space_up():
+    if rec["start"] is None:
+        return
+    row, text, _ = rec["units"][rec["index"]]
+    blocks.append((text, rec["start"], player.position() / 1000, row))
+    rec["start"] = None
+    rec["index"] += 1
+    timeline.update()
+    if rec["index"] >= len(rec["units"]):
+        stop_recording()
+    else:
+        show_current()
+
+
+
+
+class SpaceFilter(QObject):
+    def eventFilter(self, obj, event):
+        if not rec["on"]:
+            return False
+        if event.type() not in (QEvent.KeyPress, QEvent.KeyRelease):
+            return False
+        if event.key() != Qt.Key_Space:
+            return False
+        if not event.isAutoRepeat():
+            if event.type() == QEvent.KeyPress:
+                space_down()
+            else:
+                space_up()
+        return True
+
+space_filter = SpaceFilter()
+app.installEventFilter(space_filter)
+
+def toggle_record():
+    if rec["on"]:
+        stop_recording()
+    else:
+        start_recording()
+
+window.record_button.clicked.connect(toggle_record)
+QShortcut(QKeySequence("R"), window).activated.connect(toggle_record)
 
 
 #------------- Nhóm vẽ symbol ---------------
