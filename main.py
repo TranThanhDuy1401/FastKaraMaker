@@ -351,7 +351,6 @@ class TimelineView(QWidget):
             )
 
             painter.fillRect(0, top, w, lane_h, color)
-
             painter.setPen(text_color)
 
             if i < 2:
@@ -384,6 +383,12 @@ class TimelineView(QWidget):
             lane = row % 2
             rect = QRectF(x1, lane * lane_h + 2, max(x2 - x1, 2), lane_h - 4)
             painter.fillRect(rect, palette.color(QPalette.ColorRole.Highlight))
+            rect = QRectF(x1, lane * lane_h + 2, max(x2 - x1, 2), lane_h - 4)
+            painter.fillRect(rect, palette.color(QPalette.ColorRole.Highlight))
+            painter.setPen(palette.color(QPalette.ColorRole.Highlight).darker(160))
+            painter.drawRect(rect)
+            painter.save()
+
             painter.save()
             painter.setClipRect(rect)
             painter.setPen(palette.color(QPalette.ColorRole.HighlightedText))
