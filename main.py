@@ -1,5 +1,6 @@
 import sys
 import math
+import json
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent
@@ -98,6 +99,8 @@ QShortcut(QKeySequence("F2"), window.lyrics_list).activated.connect(edit_selecte
 delete_key = QShortcut(QKeySequence("Delete"), window.lyrics_list)
 delete_key.setContext(Qt.WidgetShortcut)
 delete_key.activated.connect(delete_selected)
+
+
 
 window.lyrics_list.setContextMenuPolicy(Qt.CustomContextMenu)
 window.lyrics_list.customContextMenuRequested.connect(show_menu)
@@ -474,7 +477,7 @@ def start_recording():
     if lyrics.count() == 0 or player.source().isEmpty():
         QMessageBox.information(window, "Record", "Add lyrics and open a music file first.")
         return
-    mode, ok = QInputDialog.getItem(window, "Record mode", "Choose a mode:", ["Line by line", "Word by word"], 1, False)
+    mode, ok = QInputDialog.getItem(window, "Record mode", "Space is the default key for timing lyrics. You can change this in settings.\nChoose a mode:", ["Line by line", "Word by word"], 1, False)
     if not ok:
         return
     rows = sorted(lyrics.row(i) for i in lyrics.selectedItems())
@@ -662,6 +665,27 @@ class WaveformLoader(QObject):
 
         self.leftover = samples[count * per_peak:]
         self.updated.emit()
+
+# HÀM XỬ LÍ LƯU FILE
+def project_to_dict():
+    return {
+        "version": 1,
+        "lyrics": [raw_text(lyrics.item(r)) for r in range(lyrics.count())],
+        "blocks": blocks,
+    }
+
+def save_project():
+    path, _ = QFileDialog.getSaveFileName(window, "Save project", "", "FastKaraMaker Project (*.fkp)")
+    if not path:
+        return
+    if not path.endswith(".fkp"):
+        path += ".fkp"
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(project_to_dict(), f, ensure_ascii=False, indent=2)
+    window.statusBar().showMessage(f"Saved: {path}")   
+
+QShortcut(QKeySequence("Ctrl+S"), window).activated.connect(save_project)     #phím lưu
+
 
 loader = WaveformLoader(TimelineView.PEAKS_PER_SECOND)
 timeline.set_peaks(loader.peaks)
