@@ -139,11 +139,13 @@ class TimelineView(QWidget):
         self.dragging = False
         self.duration = 0.0
         self.peaks = []
+        
 
         self.mouse_x = 0.0                     # nhóm xử lí khi user kéo playhead qua mép trái phải
         self.scroll_timer = QTimer(self)
         self.scroll_timer.setInterval(30)
         self.scroll_timer.timeout.connect(self.auto_scroll)
+        self.follow_playhead = False # xử lí khi user kéo qua bên trái (không qua giữa ngay)
 
     def time_to_x(self, seconds):  #các hàm xử lí cách hành xử của playhead trong timeline
         return self.LABEL_WIDTH + (seconds - self.view_start) * self.pixels_per_second
@@ -163,10 +165,12 @@ class TimelineView(QWidget):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton and event.position().x() >= self.LABEL_WIDTH:
-            self.dragging = True
-            self.mouse_x = event.position().x()
-            self.scroll_timer.start()
-            self.seek_to_x(self.mouse_x)
+            self.follow_playhead = False
+
+        self.dragging = True
+        self.mouse_x = event.position().x()
+        self.scroll_timer.start()
+        self.seek_to_x(self.mouse_x)
 
     def mouseMoveEvent(self, event):
         if self.dragging:
@@ -202,17 +206,38 @@ class TimelineView(QWidget):
         return (self.width() - self.LABEL_WIDTH) / self.pixels_per_second
 
     def update_view(self):
-        if not self.dragging:
-            visible = self.visible_seconds()
-            max_start = max(0.0, self.duration - visible)
-            self.view_start = min(max(self.position - visible / 2, 0.0), max_start)
-        self.update()
+        visible = self.visible_seconds()
 
+        if self.follow_playhead:
+            self.view_start = self.position - visible / 2
+
+        max_start = max(0.0, self.duration - visible)
+
+        self.view_start = min(
+            max(self.view_start, 0.0),
+            max_start
+        )
+
+        self.update()
+    
+    
+    
     def set_position(self, seconds):
         if self.dragging:
             return
+
         self.position = seconds
+
+        center_x = self.LABEL_WIDTH + (
+            self.width() - self.LABEL_WIDTH
+        ) / 2
+
+        if not self.follow_playhead:
+            if self.time_to_x(self.position) >= center_x:
+                self.follow_playhead = True
+
         self.update_view()
+
 
     def set_duration(self, seconds):
         self.duration = seconds
