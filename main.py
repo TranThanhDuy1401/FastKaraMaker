@@ -1,5 +1,5 @@
 import sys
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtCore import QFile, Qt, QSize, QUrl
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
@@ -100,12 +100,51 @@ window.open_music_button.clicked.connect(open_music)
 window.play_music_button.clicked.connect(player.play)
 window.pause_music_button.clicked.connect(player.pause)
 
+# ---------- Tốc độ phát ----------
+SPEEDS = [0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+
+def change_speed(index):                               #đổi tốc độ theo mốc trên thanh
+    rate = SPEEDS[index]
+    player.setPlaybackRate(rate)
+    window.speed_label.setText(f"Speed: {rate:g}x")
+
+window.speed_slider.valueChanged.connect(change_speed)
+change_speed(window.speed_slider.value())              #đồng bộ nhãn và tốc độ lúc mở app
+
+
+
+
+# ---------- Timeline (3 làn) ----------
+class TimelineView(QWidget):
+    LABEL_WIDTH = 70
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        w = self.width()
+        lane_h = self.height() // 3
+        names = ["Line 1", "Line 2", "♪"]
+        for i, name in enumerate(names):
+            top = i * lane_h
+            color = QColor("#2b2b2b") if i % 2 == 0 else QColor("#333333")
+            painter.fillRect(0, top, w, lane_h, color)
+            painter.setPen(QColor("#cccccc"))
+            painter.drawText(8, top, self.LABEL_WIDTH, lane_h, Qt.AlignVCenter, name)
+        painter.setPen(QColor("#555555"))
+        painter.drawLine(self.LABEL_WIDTH, 0, self.LABEL_WIDTH, self.height())
+
+timeline = TimelineView()
+timeline_layout = QVBoxLayout(window.timeline_view)
+timeline_layout.setContentsMargins(0, 0, 0, 0)
+timeline_layout.addWidget(timeline)
+
+
+
 
 #------------- Nhóm vẽ symbol ---------------
 window.play_music_button.setIcon(window.style().standardIcon(QStyle.SP_MediaPlay))
 window.pause_music_button.setIcon(window.style().standardIcon(QStyle.SP_MediaPause))
 
-def make_record_icon():
+def make_record_icon():    #icon record
     pixmap = QPixmap(32, 32)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
