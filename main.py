@@ -488,6 +488,7 @@ def start_recording():
     rec["holding"] = False
     rec["cleared"] = set()
     rec["on"] = True
+    update_record_button()
     space_shortcut.setEnabled(False)
     show_current()
     player.play()
@@ -497,6 +498,7 @@ def stop_recording():
         rec["live"][2] = player.position() / 1000
         rec["live"] = None
     rec["on"] = False
+    update_record_button()
     rec["holding"] = False
     space_shortcut.setEnabled(True)
     player.pause()
@@ -571,19 +573,21 @@ QShortcut(QKeySequence("R"), window).activated.connect(toggle_record)
 window.play_music_button.setIcon(window.style().standardIcon(QStyle.SP_MediaPlay))
 window.pause_music_button.setIcon(window.style().standardIcon(QStyle.SP_MediaPause))
 
-def make_record_icon():    #icon record
+def make_record_icon(color): #làm nút record
     pixmap = QPixmap(32, 32)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing)
-    painter.setBrush(QColor("#e53935"))
+    painter.setBrush(QColor(color))
     painter.setPen(Qt.NoPen)
     painter.drawEllipse(4, 4, 24, 24)
     painter.end()
     return QIcon(pixmap)
 
-window.record_button.setIcon(make_record_icon())
-window.record_button.setIconSize(QSize(18, 18))  #kích thước nút record
+
+def update_record_button():  #cập nhật màu nút record (khi chuyển trạng thái)
+    color = "#e53935" if rec["on"] else "#000000"
+    window.record_button.setIcon(make_record_icon(color))
 
 
 # ---------- Nhóm giải mã nhạc ra sóng âm ----------
@@ -663,6 +667,7 @@ loader = WaveformLoader(TimelineView.PEAKS_PER_SECOND)
 timeline.set_peaks(loader.peaks)
 timeline.set_stereo_peaks(loader.peaks_left, loader.peaks_right)
 loader.updated.connect(timeline.update)
+update_record_button()                     #hiện nút record khi app đã mở
 
 # ---------- Hiện cửa sổ ----------
 window.show()
