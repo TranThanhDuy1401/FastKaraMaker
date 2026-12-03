@@ -1,10 +1,13 @@
 import sys
+import math
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF
-from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
-from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette
+from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject
+from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
+from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF
 from PySide6.QtSvg import QSvgRenderer
+from array import array
+
 
 # ---------- Khởi động app và nạp giao diện ----------
 app = QApplication(sys.argv)
@@ -95,6 +98,7 @@ def open_music():
     if not path:
         return
     player.setSource(QUrl.fromLocalFile(path))
+    loader.start(path)
     window.statusBar().showMessage(f"Loaded: {path}")
 
 window.open_music_button.clicked.connect(open_music)
@@ -122,6 +126,74 @@ change_speed(window.speed_slider.value())              #đồng bộ nhãn và t
 # ---------- Timeline (3 làn) ----------
 class TimelineView(QWidget):
     LABEL_WIDTH = 70
+    PEAKS_PER_SECOND = 100
+    seek_requested = Signal(float)
+
+    def __init__(self):   # hàm xử lí playhead time
+        super().__init__()
+        self.view_start = 0.0
+        self.pixels_per_second = 100
+        self.position = 0.0
+        self.dragging = False
+        self.duration = 0.0
+        self.peaks = []  
+
+    def time_to_x(self, seconds):  #các hàm xử lí cách hành xử của playhead trong timeline
+        return self.LABEL_WIDTH + (seconds - self.view_start) * self.pixels_per_second
+
+
+    def x_to_time(self, x): 
+        return self.view_start + (x - self.LABEL_WIDTH) / self.pixels_per_second
+
+    def seek_to_mouse(self, event):
+        x = min(max(event.position().x(), self.LABEL_WIDTH), self.width())
+        seconds = max(0.0, self.x_to_time(x))
+        if self.duration > 0:
+            seconds = min(seconds, self.duration)
+        self.position = seconds
+        self.update()
+        self.seek_requested.emit(seconds)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and event.position().x() >= self.LABEL_WIDTH:
+            self.dragging = True
+            self.seek_to_mouse(event)
+
+    def mouseMoveEvent(self, event):
+        if self.dragging:
+            self.seek_to_mouse(event)
+
+    def mouseReleaseEvent(self, event):
+        self.dragging = False
+        self.update_view()
+
+    def visible_seconds(self):
+        return (self.width() - self.LABEL_WIDTH) / self.pixels_per_second
+
+    def update_view(self):
+        if not self.dragging:
+            visible = self.visible_seconds()
+            max_start = max(0.0, self.duration - visible)
+            self.view_start = min(max(self.position - visible / 2, 0.0), max_start)
+        self.update()
+
+    def set_position(self, seconds):
+        self.position = seconds
+        self.update_view()
+
+    def set_duration(self, seconds):
+        self.duration = seconds
+        self.update_view()
+
+    def set_peaks(self, peaks):
+        self.peaks = peaks
+        self.update()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.update_view()
+
+ # =============================================       
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -180,6 +252,24 @@ class TimelineView(QWidget):
     )
 )
 
+
+
+
+        if self.peaks:
+            mid = 2 * lane_h + lane_h // 2
+            half = lane_h // 2 - 4
+            painter.setPen(palette.color(QPalette.ColorRole.Highlight))
+            for px in range(self.LABEL_WIDTH, w):
+                t = self.view_start + (px - self.LABEL_WIDTH) / self.pixels_per_second
+                i = int(t * self.PEAKS_PER_SECOND)
+                if 0 <= i < len(self.peaks):
+                    h = int(self.peaks[i] * half)
+                    painter.drawLine(px, mid - h, px, mid + h)
+
+
+
+
+
         painter.setPen(
             palette.color(QPalette.ColorRole.Mid)
         )
@@ -189,11 +279,26 @@ class TimelineView(QWidget):
             self.LABEL_WIDTH, self.height()
         )
 
+        x = self.time_to_x(self.position)             # vẽ thanh playhead đỏ
+        if x >= self.LABEL_WIDTH:
+            red = QColor("#e53935")
+            painter.setPen(red)
+            painter.drawLine(int(x), 0, int(x), self.height())
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(red)
+            painter.drawPolygon(QPolygonF([QPointF(x - 7, 0), QPointF(x + 7, 0), QPointF(x, 12)]))
+
 
 timeline = TimelineView()
 timeline_layout = QVBoxLayout(window.timeline_view)
 timeline_layout.setContentsMargins(0, 0, 0, 0)
 timeline_layout.addWidget(timeline)
+
+
+player.positionChanged.connect(lambda ms: timeline.set_position(ms / 1000)) # kết nối playhead time với bộ phát nhạc
+player.durationChanged.connect(lambda ms: timeline.set_duration(ms / 1000))
+timeline.seek_requested.connect(lambda s: player.setPosition(int(s * 1000)))
 
 
 
@@ -219,6 +324,73 @@ def make_record_icon():    #icon record
 
 window.record_button.setIcon(make_record_icon())
 window.record_button.setIconSize(QSize(18, 18))  #kích thước nút record
+
+
+# ---------- Nhóm giải mã nhạc ra sóng âm ----------
+class WaveformLoader(QObject):
+    updated = Signal()
+
+    def __init__(self, peaks_per_second):
+        super().__init__()
+        self.peaks_per_second = peaks_per_second
+        self.peaks = []
+        self.leftover = array("h")
+        self.decoder = QAudioDecoder()
+        #wanted = QAudioFormat()
+        #wanted.setChannelCount(1)
+        #wanted.setSampleRate(11025)
+        #wanted.setSampleFormat(QAudioFormat.SampleFormat.Int16)
+        #self.decoder.setAudioFormat(wanted)
+        self.decoder.bufferReady.connect(self.on_buffer)
+        self.decoder.finished.connect(self.on_finished)
+        self.decoder.error.connect(lambda err: print("Waveform error:", self.decoder.errorString()))
+
+
+    def on_finished(self):
+        print("Waveform done, peaks:", len(self.peaks))
+        self.updated.emit()  
+
+    def start(self, path):
+        self.decoder.stop()
+        self.peaks.clear()
+        self.leftover = array("h")
+        self.decoder.setSource(QUrl.fromLocalFile(path))
+        self.decoder.start()
+        print("isDecoding:", self.decoder.isDecoding())
+        self.updated.emit()
+
+    def on_buffer(self):
+        buf = self.decoder.read()
+        if not buf.isValid():
+            return
+        fmt = buf.format()
+        if not self.peaks:
+            print("first buffer:", fmt.sampleRate(), fmt.channelCount(), fmt.sampleFormat())
+        if fmt.sampleFormat() == QAudioFormat.SampleFormat.Int16:
+            samples = array("h")
+            scale = 32768.0
+        elif fmt.sampleFormat() == QAudioFormat.SampleFormat.Float:
+            samples = array("f")
+            scale = 1.0
+        else:
+            print("Unsupported audio format:", fmt.sampleFormat())
+            return
+        data = bytes(buf.constData())
+        data = data[: len(data) - len(data) % samples.itemsize]
+        samples.frombytes(data)
+        if self.leftover and self.leftover.typecode == samples.typecode:
+            samples = self.leftover + samples
+        per_peak = max(1, fmt.sampleRate() * fmt.channelCount() // self.peaks_per_second)
+        count = len(samples) // per_peak
+        for k in range(count):
+            chunk  = samples[k * per_peak:(k + 1) * per_peak]
+            self.peaks.append(min(1.0, max(max(chunk), -min(chunk)) / scale))
+        self.leftover = samples[count * per_peak:]
+        self.updated.emit()
+
+loader = WaveformLoader(TimelineView.PEAKS_PER_SECOND)
+timeline.set_peaks(loader.peaks)
+loader.updated.connect(timeline.update)
 
 # ---------- Hiện cửa sổ ----------
 window.show()
