@@ -145,7 +145,7 @@ class TimelineView(QWidget):
         self.scroll_timer = QTimer(self)
         self.scroll_timer.setInterval(30)
         self.scroll_timer.timeout.connect(self.auto_scroll)
-        self.follow_playhead = False # xử lí khi user kéo qua bên trái (không qua giữa ngay)
+        self.follow_mode = "approach_center" # xử lí khi user kéo qua bên trái (không qua giữa ngay)
 
     def time_to_x(self, seconds):  #các hàm xử lí cách hành xử của playhead trong timeline
         return self.LABEL_WIDTH + (seconds - self.view_start) * self.pixels_per_second
@@ -164,17 +164,30 @@ class TimelineView(QWidget):
         self.seek_requested.emit(seconds)
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and event.position().x() >= self.LABEL_WIDTH:
-            self.follow_playhead = False
+        x = event.position().x()
 
+        if event.button() != Qt.LeftButton or x < self.LABEL_WIDTH:
+            return
+
+        center_x = self.LABEL_WIDTH + (
+            self.width() - self.LABEL_WIDTH
+        ) / 2
+
+        self.follow_mode = "free_right" if x > center_x else "approach_center"
         self.dragging = True
-        self.mouse_x = event.position().x()
+        self.mouse_x = x
         self.scroll_timer.start()
         self.seek_to_x(self.mouse_x)
 
     def mouseMoveEvent(self, event):
         if self.dragging:
             self.mouse_x = event.position().x()
+
+            center_x = self.LABEL_WIDTH + (
+                self.width() - self.LABEL_WIDTH
+            ) / 2
+
+            self.follow_mode = "free_right" if self.mouse_x > center_x else "approach_center"
             self.seek_to_x(self.mouse_x)
 
     def mouseReleaseEvent(self, event):
@@ -207,11 +220,10 @@ class TimelineView(QWidget):
 
     def update_view(self):
         visible = self.visible_seconds()
-
-        if self.follow_playhead:
-            self.view_start = self.position - visible / 2
-
         max_start = max(0.0, self.duration - visible)
+
+        if self.follow_mode == "center":
+            self.view_start = self.position - visible / 2
 
         self.view_start = min(
             max(self.view_start, 0.0),
@@ -228,13 +240,26 @@ class TimelineView(QWidget):
 
         self.position = seconds
 
+        x = self.time_to_x(self.position)
+
         center_x = self.LABEL_WIDTH + (
             self.width() - self.LABEL_WIDTH
         ) / 2
 
-        if not self.follow_playhead:
-            if self.time_to_x(self.position) >= center_x:
-                self.follow_playhead = True
+        right_edge = self.width() - self.EDGE_ZONE
+        left_x = self.LABEL_WIDTH + self.EDGE_ZONE
+
+        if self.follow_mode == "free_right":
+            if x >= right_edge:
+                self.view_start = self.position - (
+                    left_x - self.LABEL_WIDTH
+                ) / self.pixels_per_second
+
+                self.follow_mode = "approach_center"
+
+        elif self.follow_mode == "approach_center":
+            if x >= center_x:
+                self.follow_mode = "center"
 
         self.update_view()
 
