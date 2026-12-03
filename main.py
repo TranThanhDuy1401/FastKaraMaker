@@ -139,6 +139,8 @@ class TimelineView(QWidget):
         self.dragging = False
         self.duration = 0.0
         self.peaks = []
+        self.peaks_left = []
+        self.peaks_right = []
         
 
         self.mouse_x = 0.0                     # nhóm xử lí khi user kéo playhead qua mép trái phải
@@ -272,6 +274,11 @@ class TimelineView(QWidget):
         self.peaks = peaks
         self.update()
 
+    def set_stereo_peaks(self, left, right):                  # hàm cho audio waveform Stereo
+        self.peaks_left = left
+        self.peaks_right = right
+        self.update()
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.update_view()     
@@ -338,16 +345,20 @@ class TimelineView(QWidget):
 
 
 
-        if self.peaks:
-            mid = 2 * lane_h + lane_h // 2
-            half = lane_h // 2 - 4
+        if self.peaks_left:
+            half_lane = lane_h // 2
+            mid_left = 2 * lane_h + half_lane // 2
+            mid_right = 2 * lane_h + half_lane + half_lane // 2
+            half = half_lane // 2 - 2
             painter.setPen(palette.color(QPalette.ColorRole.Highlight))
             for px in range(self.LABEL_WIDTH, w):
                 t = self.view_start + (px - self.LABEL_WIDTH) / self.pixels_per_second
                 i = int(t * self.PEAKS_PER_SECOND)
-                if 0 <= i < len(self.peaks):
-                    h = int(self.peaks[i] * half)
-                    painter.drawLine(px, mid - h, px, mid + h)
+                if 0 <= i < len(self.peaks_left):
+                    hl = int(self.peaks_left[i] * half)
+                    hr = int(self.peaks_right[i] * half)
+                    painter.drawLine(px, mid_left - hl, px, mid_left + hl)
+                    painter.drawLine(px, mid_right - hr, px, mid_right + hr)
 
 
 
@@ -417,6 +428,8 @@ class WaveformLoader(QObject):
         super().__init__()
         self.peaks_per_second = peaks_per_second
         self.peaks = []
+        self.peaks_left = []
+        self.peaks_right = []
         self.leftover = array("h")
         self.decoder = QAudioDecoder()
         #wanted = QAudioFormat()
@@ -430,12 +443,14 @@ class WaveformLoader(QObject):
 
 
     def on_finished(self):
-        print("Waveform done, peaks:", len(self.peaks))
-        self.updated.emit()  
+        print("Waveform done, peaks:", len(self.peaks), len(self.peaks_left), len(self.peaks_right))
+        self.updated.emit()
 
     def start(self, path):
         self.decoder.stop()
         self.peaks.clear()
+        self.peaks_left.clear()
+        self.peaks_right.clear()
         self.leftover = array("h")
         self.decoder.setSource(QUrl.fromLocalFile(path))
         self.decoder.start()
@@ -463,16 +478,24 @@ class WaveformLoader(QObject):
         samples.frombytes(data)
         if self.leftover and self.leftover.typecode == samples.typecode:
             samples = self.leftover + samples
-        per_peak = max(1, fmt.sampleRate() * fmt.channelCount() // self.peaks_per_second)
+        channels = fmt.channelCount()
+        per_peak = max(1, fmt.sampleRate() // self.peaks_per_second) * channels
         count = len(samples) // per_peak
         for k in range(count):
             chunk  = samples[k * per_peak:(k + 1) * per_peak]
+            left = chunk[0::channels]
+            right = chunk[1::channels] if channels > 1 else left
+
             self.peaks.append(min(1.0, max(max(chunk), -min(chunk)) / scale))
+            self.peaks_left.append(min(1.0, max(max(left), -min(left)) / scale))
+            self.peaks_right.append(min(1.0, max(max(right), -min(right)) / scale))
+
         self.leftover = samples[count * per_peak:]
         self.updated.emit()
 
 loader = WaveformLoader(TimelineView.PEAKS_PER_SECOND)
 timeline.set_peaks(loader.peaks)
+timeline.set_stereo_peaks(loader.peaks_left, loader.peaks_right)
 loader.updated.connect(timeline.update)
 
 # ---------- Hiện cửa sổ ----------
