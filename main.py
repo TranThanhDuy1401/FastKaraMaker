@@ -430,9 +430,22 @@ player.durationChanged.connect(lambda ms: timeline.set_duration(ms / 1000))
 timeline.seek_requested.connect(lambda s: player.setPosition(int(s * 1000)))
 
 # ---------- Record Mode ----------
-rec = {"on": False, "units": [], "index": 0, "start": None}
+rec = {"on": False, "units": [], "index": 0, "live": None, "live_last": False, "holding": False, "cleared": set()}
 blocks = []
 timeline.set_blocks(blocks)
+
+def is_last_of_line(index):
+    units = rec["units"]
+    return index == len(units) - 1 or units[index + 1][0] != units[index][0]
+
+def grow_live_block(ms):
+    live = rec["live"]
+    if live is not None:
+        live[2] = ms / 1000
+        timeline.update()
+player.positionChanged.connect(grow_live_block)
+
+
 
 def build_units(mode):
     units = []
@@ -459,36 +472,59 @@ def start_recording():
     mode, ok = QInputDialog.getItem(window, "Record mode", "Choose a mode:", ["Line by line", "Word by word"], 1, False)
     if not ok:
         return
-    units = build_units(mode)
+    rows = sorted(lyrics.row(i) for i in lyrics.selectedItems())
+    start_row = rows[0] if rows else 0
+    units = [u for u in build_units(mode) if u[0] >= start_row]
     if not units:
         return
     rec["units"] = units
     rec["index"] = 0
-    rec["start"] = None
+    rec["live"] = None
+    rec["holding"] = False
+    rec["cleared"] = set()
     rec["on"] = True
-    blocks.clear()
     space_shortcut.setEnabled(False)
     show_current()
     player.play()
 
 def stop_recording():
+    if rec["live"] is not None:
+        rec["live"][2] = player.position() / 1000
+        rec["live"] = None
     rec["on"] = False
-    rec["start"] = None
+    rec["holding"] = False
     space_shortcut.setEnabled(True)
     player.pause()
     window.statusBar().showMessage(f"Recording stopped: {len(blocks)} blocks")
 
 def space_down():
-    if rec["start"] is None:
-        rec["start"] = player.position() / 1000
+    if rec["holding"]:
+        return
+    now = player.position() / 1000
+    if rec["live"] is not None:
+        rec["live"][2] = now
+    row, text, _ = rec["units"][rec["index"]]
+    if row not in rec["cleared"]:
+        blocks[:] = [b for b in blocks if b[3] != row]
+        rec["cleared"].add(row)
+    block = [text, now, now, row]
+    blocks.append(block)
+    rec["live"] = block
+    rec["live_last"] = is_last_of_line(rec["index"])
+    rec["holding"] = True
+    rec["index"] += 1
+    if not rec["live_last"]:
+        show_current()
+    timeline.update()
 
 def space_up():
-    if rec["start"] is None:
+    if not rec["holding"]:
         return
-    row, text, _ = rec["units"][rec["index"]]
-    blocks.append((text, rec["start"], player.position() / 1000, row))
-    rec["start"] = None
-    rec["index"] += 1
+    rec["holding"] = False
+    if not rec["live_last"]:
+        return
+    rec["live"][2] = player.position() / 1000
+    rec["live"] = None
     timeline.update()
     if rec["index"] >= len(rec["units"]):
         stop_recording()
