@@ -592,8 +592,11 @@ def make_record_icon(color): #làm nút record
     return QIcon(pixmap)
 
 
-def update_record_button():  #cập nhật màu nút record (khi chuyển trạng thái)
-    color = "#e53935" if rec["on"] else "#000000"
+def update_record_button():  # cập nhật màu nút icon record
+    if rec["on"]:
+        color = "#e53935"
+    else:
+        color = window.record_button.palette().color(QPalette.ColorRole.ButtonText).name()
     window.record_button.setIcon(make_record_icon(color))
 
 
@@ -634,6 +637,14 @@ class WaveformLoader(QObject):
         print("isDecoding:", self.decoder.isDecoding())
         self.updated.emit()
 
+    def reset(self):
+        self.decoder.stop()
+        self.peaks.clear()
+        self.peaks_left.clear()
+        self.peaks_right.clear()
+        self.leftover = array("h")
+        self.updated.emit()        
+
     def on_buffer(self):
         buf = self.decoder.read()
         if not buf.isValid():
@@ -671,6 +682,7 @@ class WaveformLoader(QObject):
         self.updated.emit()
 
 # HÀM XỬ LÍ LƯU FILE
+project = {"path": None}
 def project_to_dict():
     return {
         "version": 1,
@@ -679,15 +691,25 @@ def project_to_dict():
         "blocks": blocks,
     }
 
-def save_project():
-    path, _ = QFileDialog.getSaveFileName(window, "Save project", "", "FastKaraMaker Project (*.fkp)")
+def write_project(path):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(project_to_dict(), f, ensure_ascii=False, indent=2)
+    project["path"] = path
+    window.statusBar().showMessage(f"Saved: {path}")
+
+def save_project_as():
+    path, _ = QFileDialog.getSaveFileName(window, "Save project as", "", "FastKaraMaker Project (*.fkp)")
     if not path:
         return
     if not path.endswith(".fkp"):
         path += ".fkp"
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(project_to_dict(), f, ensure_ascii=False, indent=2)
-    window.statusBar().showMessage(f"Saved: {path}")   
+    write_project(path)
+
+def save_project():
+    if project["path"]:
+        write_project(project["path"])
+    else:
+        save_project_as()  
 
 
 
@@ -698,6 +720,7 @@ def load_project():
         return
     with open(path, "r", encoding="utf-8") as f:
         data = json.load(f)
+        project["path"] = path
 
     lyrics.clear()
     for line in data["lyrics"]:
@@ -714,8 +737,45 @@ def load_project():
 
     window.statusBar().showMessage(f"Opened: {path}")
 
+def new_project():
+    answer = QMessageBox.question(window, "New project", "Start a new project? Unsaved changes will be lost.")
+    if answer != QMessageBox.Yes:
+        return
+    if rec["on"]:
+        stop_recording()
+    lyrics.clear()
+    blocks.clear()
+    project["path"] = None
+    player.stop()
+    player.setSource(QUrl())
+    loader.reset()
+    timeline.update()
+    window.statusBar().showMessage("New project") 
+
+# ================ Hàm xử lí phím Home - End ==================
+def go_home():
+    if rec["on"]:
+        return
+    timeline.view_start = 0.0
+    timeline.follow_mode = "approach_center"
+    timeline.update_view()
+    player.setPosition(0)
+
+def go_end():
+    if rec["on"]:
+        return
+    timeline.view_start = timeline.duration
+    timeline.update_view()
+    player.setPosition(player.duration())
+
+QShortcut(QKeySequence("Home"), window).activated.connect(go_home)
+QShortcut(QKeySequence("End"), window).activated.connect(go_end)
+
+#nhóm quản lí sự kiện nên làm gì của các nút trong menubar
 window.open_project_action.triggered.connect(load_project)
-window.save_project_as_action.triggered.connect(save_project)
+window.save_project_action.triggered.connect(save_project)
+window.save_project_as_action.triggered.connect(save_project_as)
+window.new_project_action.triggered.connect(new_project)
 
 
 loader = WaveformLoader(TimelineView.PEAKS_PER_SECOND)
@@ -723,6 +783,14 @@ timeline.set_peaks(loader.peaks)
 timeline.set_stereo_peaks(loader.peaks_left, loader.peaks_right)
 loader.updated.connect(timeline.update)
 update_record_button()                     #hiện nút record khi app đã mở
+class ThemeFilter(QObject):
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.PaletteChange:
+            update_record_button()
+        return False
+
+theme_filter = ThemeFilter()
+window.record_button.installEventFilter(theme_filter)
 
 # ---------- Hiện cửa sổ ----------
 window.show()
