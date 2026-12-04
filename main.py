@@ -1,6 +1,7 @@
 import sys
 import math
 import json
+import os
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent
@@ -117,13 +118,16 @@ player = QMediaPlayer()
 audio_output = QAudioOutput()
 player.setAudioOutput(audio_output)
 
+def load_music(path):
+    player.setSource(QUrl.fromLocalFile(path))
+    loader.start(path)
+    window.statusBar().showMessage(f"Loaded: {path}")
+
 def open_music():
     path, _ = QFileDialog.getOpenFileName(window, "Open music file", "", "Audio (*.mp3 *.wav *.flac *.ogg *.m4a)")
     if not path:
         return
-    player.setSource(QUrl.fromLocalFile(path))
-    loader.start(path)
-    window.statusBar().showMessage(f"Loaded: {path}")
+    load_music(path)
 
 window.open_music_button.clicked.connect(open_music)
 window.play_music_button.clicked.connect(player.play)
@@ -670,6 +674,7 @@ class WaveformLoader(QObject):
 def project_to_dict():
     return {
         "version": 1,
+        "music": player.source().toLocalFile(),
         "lyrics": [raw_text(lyrics.item(r)) for r in range(lyrics.count())],
         "blocks": blocks,
     }
@@ -684,7 +689,31 @@ def save_project():
         json.dump(project_to_dict(), f, ensure_ascii=False, indent=2)
     window.statusBar().showMessage(f"Saved: {path}")   
 
-QShortcut(QKeySequence("Ctrl+S"), window).activated.connect(save_project)     #phím lưu
+QShortcut(QKeySequence("Ctrl+S"), window).activated.connect(save_project)     #phím tắt mở lưu
+
+
+def load_project():
+    path, _ = QFileDialog.getOpenFileName(window, "Open project", "", "FastKaraMaker Project (*.fkp)")
+    if not path:
+        return
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    lyrics.clear()
+    for line in data["lyrics"]:
+        lyrics.addItem(make_item(line))
+
+    blocks[:] = [list(b) for b in data["blocks"]]
+    timeline.update()
+
+    music = data["music"]
+    if music and os.path.exists(music):
+        load_music(music)
+    elif music:
+        QMessageBox.warning(window, "Music not found", f"Cannot find the music file:\n{music}")
+
+    window.statusBar().showMessage(f"Opened: {path}")
+QShortcut(QKeySequence("Ctrl+O"), window).activated.connect(load_project)  #Phím tắt mở file
 
 
 loader = WaveformLoader(TimelineView.PEAKS_PER_SECOND)
