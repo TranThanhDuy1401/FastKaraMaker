@@ -55,7 +55,7 @@ def line_units(raw):
     return units    
 
 
-def edit_selected(item=None):                                #mở hộp thoại chỉnh lời
+def edit_selected(item=None):                    #hộp thoại chỉnh lời
     items = window.lyrics_list.selectedItems()
     if not items:
         return
@@ -64,23 +64,44 @@ def edit_selected(item=None):                                #mở hộp thoại
     new_text, ok = QInputDialog.getMultiLineText(window, "Edit lyrics","Edit the song lyrics here. Each line will be separated, alternating between line 1 and line 2.\nUse '/' to separate the syllables of a word.", old_text)
     if not ok:
         return
+    push_undo()
+    new_lines = [line for line in new_text.split("\n") if line.strip()]
+    same_place = rows == list(range(rows[0], rows[0] + len(rows)))
+    if not (same_place and len(new_lines) == len(rows)):
+        remap_blocks(rows, len(new_lines))
     for r in reversed(rows):
         window.lyrics_list.takeItem(r)
-    new_lines = [line for line in new_text.split("\n") if line.strip()]  #xoá line nếu ng dùng để trống
     for n, line in enumerate(new_lines):
         window.lyrics_list.insertItem(rows[0] + n, make_item(line))
+    timeline.update()
 
 
+def remap_blocks(old_rows, new_count): #sửa lỗi khi chỉnh lời không thể undo-redo ổn
+    first = old_rows[0]
+    gone = set(old_rows)
+    kept = []
+    for b in blocks:
+        row = b[3]
+        if row in gone:
+            continue
+        shift = sum(1 for r in old_rows if r < row)
+        b[3] = row - shift + (new_count if row > first else 0)
+        kept.append(b)
+    blocks[:] = kept
 
-def delete_selected():                                 #xoá lời đang chọn
+def delete_selected():               #xoá lời đang chọn
     items = window.lyrics_list.selectedItems()
     if not items:
         return
     answer = QMessageBox.question(window, "Confirm Delete", f"Delete {len(items)} selected lines?")
     if answer != QMessageBox.Yes:
         return
+    push_undo()
+    rows = sorted(window.lyrics_list.row(i) for i in items)
     for item in items:
         window.lyrics_list.takeItem(window.lyrics_list.row(item))
+    remap_blocks(rows, 0)
+    timeline.update()
 
 
 
@@ -102,6 +123,7 @@ def update_add_button(*args):
 def add_lyrics():
     text, ok = QInputDialog.getMultiLineText(window, "Add lyrics", "Enter the song lyrics here. Each line will be separated, alternating between line 1 and line 2.\nUse '/' to separate the syllables of a word.")
     if ok and text.strip():
+        push_undo()
         for line in text.splitlines():
             if line.strip():
                 lyrics.addItem(make_item(line))      #xoá line nếu ng dùng để trống
@@ -183,6 +205,7 @@ class TimelineView(QWidget):
     EDGE_GRAB = 6
     seek_requested = Signal(float)
     zoom_requested = Signal(int, float)
+    edge_drag_started = Signal()
 
     def __init__(self):   # hàm xử lí playhead time
         super().__init__()
@@ -200,6 +223,7 @@ class TimelineView(QWidget):
         self.drag_edge = None                  # nhóm xử lí kéo mép của word
         self.drag_low = 0.0
         self.drag_high = 0.0
+        self.drag_moved = False
 
         self.wheel_accum = 0                   # xử lí zoom timeline
         self.zoom_level = 100
@@ -310,6 +334,7 @@ class TimelineView(QWidget):
         edge = self.edge_at(event.position())
         if edge is not None:
             self.drag_edge = edge
+            self.drag_moved = False
             self.drag_low, self.drag_high = self.edge_limits(*edge)
             return    
 
@@ -325,6 +350,9 @@ class TimelineView(QWidget):
 
     def mouseMoveEvent(self, event):
         if self.drag_edge is not None:
+            if not self.drag_moved:
+                self.drag_moved = True
+                self.edge_drag_started.emit()
             index, which = self.drag_edge
             t = self.x_to_time(event.position().x())
             t = min(max(t, self.drag_low), self.drag_high)
@@ -1036,7 +1064,46 @@ def new_project():
     player.setSource(QUrl())
     loader.reset()
     timeline.update()
-    window.statusBar().showMessage("New project") 
+    window.statusBar().showMessage("New project")
+
+# ================ Undo / Redo ==================
+def take_snapshot():
+    return {
+        "lyrics": [raw_text(lyrics.item(r)) for r in range(lyrics.count())],
+        "blocks": [list(b) for b in blocks],
+    }
+
+def restore_snapshot(snap):
+    lyrics.clear()
+    for line in snap["lyrics"]:
+        lyrics.addItem(make_item(line))
+    blocks[:] = [list(b) for b in snap["blocks"]]
+    timeline.update()    
+
+
+history = {"undo": [], "redo": []}
+HISTORY_LIMIT = 100
+
+def push_undo():
+    history["undo"].append(take_snapshot())
+    if len(history["undo"]) > HISTORY_LIMIT:
+        history["undo"].pop(0)
+    history["redo"].clear()    
+timeline.edge_drag_started.connect(push_undo)
+
+def undo():
+    if rec["on"] or not history["undo"]:
+        return
+    history["redo"].append(take_snapshot())
+    restore_snapshot(history["undo"].pop())
+    window.statusBar().showMessage("Undo")
+
+def redo():
+    if rec["on"] or not history["redo"]:
+        return
+    history["undo"].append(take_snapshot())
+    restore_snapshot(history["redo"].pop())
+    window.statusBar().showMessage("Redo")    
 
 # ================ Hàm xử lí phím Home - End ==================
 def go_home():
@@ -1062,6 +1129,9 @@ window.open_project_action.triggered.connect(load_project)
 window.save_project_action.triggered.connect(save_project)
 window.save_project_as_action.triggered.connect(save_project_as)
 window.new_project_action.triggered.connect(new_project)
+
+window.undo_action.triggered.connect(undo) #undo - redo
+window.redo_action.triggered.connect(redo)
 
 
 window.srt_action.triggered.connect(lambda: export_subtitle(".srt", "SubRip", build_srt))
