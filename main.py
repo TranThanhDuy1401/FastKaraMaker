@@ -10,6 +10,19 @@ from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QI
 from PySide6.QtSvg import QSvgRenderer
 from array import array
 
+ASS_HEADER = """[Script Info]
+ScriptType: v4.00+
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Line1,Arial,48,&H0000FFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,2,20,20,120,1
+Style: Line2,Arial,48,&H0000FFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,2,20,20,50,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"""
+
 
 # ---------- Khởi động app và nạp giao diện ----------
 app = QApplication(sys.argv)
@@ -165,10 +178,12 @@ class TimelineView(QWidget):
     PEAKS_PER_SECOND = 100
     EDGE_ZONE = 60
     SCROLL_PIXELS = 30
+    EDGE_GRAB = 6
     seek_requested = Signal(float)
 
     def __init__(self):   # hàm xử lí playhead time
         super().__init__()
+        self.setMouseTracking(True)
         self.view_start = 0.0
         self.pixels_per_second = 100
         self.position = 0.0
@@ -737,6 +752,106 @@ def load_project():
 
     window.statusBar().showMessage(f"Opened: {path}")
 
+# ===========================================================
+
+def subtitle_lines():                       #nhóm xử lí xuất subtitle .srt
+    by_row = {}
+    for text, start, end, row in blocks:
+        if row >= lyrics.count():
+            continue
+        if row not in by_row:
+            by_row[row] = [start, end]
+        else:
+            by_row[row][0] = min(by_row[row][0], start)
+            by_row[row][1] = max(by_row[row][1], end)
+    result = []
+    for row in sorted(by_row):
+        start, end = by_row[row]
+        result.append((lyrics.item(row).text(), start, end))
+    return result
+
+def srt_time(seconds):
+    total_ms = int(round(seconds * 1000))
+    hours, rest = divmod(total_ms, 3600000)
+    minutes, rest = divmod(rest, 60000)
+    secs, ms = divmod(rest, 1000)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d},{ms:03d}"
+
+def build_srt():
+    parts = []
+    for n, (text, start, end) in enumerate(subtitle_lines(), start=1):
+        parts.append(f"{n}\n{srt_time(start)} --> {srt_time(end)}\n{text}\n")
+    return "\n".join(parts)
+
+def export_subtitle(ext, label, builder):
+    if not blocks:
+        QMessageBox.information(window, "Export", "Nothing to export yet. Record some lyrics first.")
+        return
+    path, _ = QFileDialog.getSaveFileName(window, "Export subtitle", "", f"{label} (*{ext})")
+    if not path:
+        return
+    if not path.endswith(ext):
+        path += ext
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(builder())
+    window.statusBar().showMessage(f"Exported: {path}")      
+
+
+# ==========================================================
+def ass_time(seconds):                      #nhóm xử lí xuất file .ass
+    total_cs = int(round(seconds * 100))
+    hours, rest = divmod(total_cs, 360000)
+    minutes, rest = divmod(rest, 6000)
+    secs, cs = divmod(rest, 100)
+    return f"{hours}:{minutes:02d}:{secs:02d}.{cs:02d}"
+
+def group_blocks_by_row():
+    by_row = {}
+    for block in blocks:
+        row = block[3]
+        if row >= lyrics.count():
+            continue
+        by_row.setdefault(row, []).append(block)
+    return by_row
+
+
+def ass_line_text(row, row_blocks):
+    line_start = row_blocks[0][1]
+    units = line_units(raw_text(lyrics.item(row)))
+    if len(units) == len(row_blocks):
+        ends_word = [u[1] for u in units]
+    else:
+        ends_word = [True] * len(row_blocks)
+
+    pieces = []
+    cursor = 0
+    for i, (text, start, end, _) in enumerate(row_blocks):
+        start_cs = round((start - line_start) * 100)
+        end_cs = round((end - line_start) * 100)
+        if start_cs > cursor:
+            pieces.append(f"{{\\k{start_cs - cursor}}}")
+            cursor = start_cs
+        dur = max(end_cs - cursor, 0)
+        pieces.append(f"{{\\k{dur}}}{text}")
+        cursor += dur
+        if ends_word[i] and i < len(row_blocks) - 1:
+            pieces.append(" ")
+    return "".join(pieces)
+
+
+def build_ass():
+    lines = [ASS_HEADER]
+    by_row = group_blocks_by_row()
+    for row in sorted(by_row):
+        row_blocks = by_row[row]
+        start = row_blocks[0][1]
+        end = row_blocks[-1][2]
+        style = "Line1" if row % 2 == 0 else "Line2"
+        text = ass_line_text(row, row_blocks)
+        lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},{style},,0,0,0,,{text}")
+    return "\n".join(lines)    
+# ==========================================================
+
 def new_project():
     answer = QMessageBox.question(window, "New project", "Start a new project? Unsaved changes will be lost.")
     if answer != QMessageBox.Yes:
@@ -776,6 +891,10 @@ window.open_project_action.triggered.connect(load_project)
 window.save_project_action.triggered.connect(save_project)
 window.save_project_as_action.triggered.connect(save_project_as)
 window.new_project_action.triggered.connect(new_project)
+window.srt_action.triggered.connect(export_subtitle)
+
+window.srt_action.triggered.connect(lambda: export_subtitle(".srt", "SubRip", build_srt))
+window.ass_action.triggered.connect(lambda: export_subtitle(".ass", "Advanced SubStation Alpha", build_ass))
 
 
 loader = WaveformLoader(TimelineView.PEAKS_PER_SECOND)

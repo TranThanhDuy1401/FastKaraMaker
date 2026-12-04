@@ -343,11 +343,20 @@
     <property name="title">
      <string>File</string>
     </property>
+    <widget class="QMenu" name="export_action">
+     <property name="title">
+      <string>Export</string>
+     </property>
+     <addaction name="srt_action"/>
+     <addaction name="ass_action"/>
+    </widget>
     <addaction name="new_project_action"/>
     <addaction name="open_project_action"/>
     <addaction name="recent_project_action"/>
     <addaction name="save_project_action"/>
     <addaction name="save_project_as_action"/>
+    <addaction name="separator"/>
+    <addaction name="export_action"/>
    </widget>
    <addaction name="menuFile"/>
   </widget>
@@ -387,6 +396,16 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+Shift+S</string>
+   </property>
+  </action>
+  <action name="srt_action">
+   <property name="text">
+    <string>.srt file</string>
+   </property>
+  </action>
+  <action name="ass_action">
+   <property name="text">
+    <string>.ass file</string>
    </property>
   </action>
  </widget>
