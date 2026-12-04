@@ -217,6 +217,26 @@ class TimelineView(QWidget):
         self.update()
         self.seek_requested.emit(seconds)
 
+    def edge_at(self, pos):
+        if pos.x() < self.LABEL_WIDTH:
+            return None
+        lane_h = self.height() // 3
+        best = None
+        best_dist = self.EDGE_GRAB + 1
+        for index, block in enumerate(self.blocks):
+            lane = block[3] % 2
+            if not (lane * lane_h <= pos.y() < (lane + 1) * lane_h):
+                continue
+            for which, t in (("start", block[1]), ("end", block[2])):
+                x = self.time_to_x(t)
+                if x < self.LABEL_WIDTH:
+                    continue
+                dist = abs(pos.x() - x)
+                if dist <= best_dist:
+                    best = (index, which)
+                    best_dist = dist
+        return best    
+
     def mousePressEvent(self, event):
         x = event.position().x()
 
@@ -243,6 +263,10 @@ class TimelineView(QWidget):
 
             self.follow_mode = "free_right" if self.mouse_x > center_x else "approach_center"
             self.seek_to_x(self.mouse_x)
+        elif self.edge_at(event.position()) is not None:
+            self.setCursor(Qt.SizeHorCursor)
+        else:
+            self.unsetCursor()
 
     def mouseReleaseEvent(self, event):
         self.dragging = False
@@ -726,7 +750,22 @@ def save_project():
     else:
         save_project_as()  
 
-
+def locate_music(missing_path):   # Hàm xử lí khi nhạc bị thiếu hoặc đổi tên file
+    box = QMessageBox(window)
+    box.setIcon(QMessageBox.Warning)
+    box.setWindowTitle("Music not found")
+    box.setText(f"Cannot find the music file:\n{missing_path}")
+    locate_button = box.addButton("Locate...", QMessageBox.AcceptRole)
+    box.addButton("Skip", QMessageBox.RejectRole)
+    box.exec()
+    if box.clickedButton() != locate_button:
+        return
+    path, _ = QFileDialog.getOpenFileName(window, "Locate music file", os.path.dirname(missing_path), "Audio (*.mp3 *.wav *.flac *.ogg *.m4a)")
+    if not path:
+        return
+    load_music(path)
+    if project["path"]:
+        write_project(project["path"])
 
 
 def load_project():
@@ -748,7 +787,7 @@ def load_project():
     if music and os.path.exists(music):
         load_music(music)
     elif music:
-        QMessageBox.warning(window, "Music not found", f"Cannot find the music file:\n{music}")
+        locate_music(music)
 
     window.statusBar().showMessage(f"Opened: {path}")
 
