@@ -181,6 +181,7 @@ class TimelineView(QWidget):
     SCROLL_PIXELS = 30
     EDGE_GRAB = 6
     seek_requested = Signal(float)
+    zoom_requested = Signal(int, float)
 
     def __init__(self):   # hàm xử lí playhead time
         super().__init__()
@@ -198,6 +199,9 @@ class TimelineView(QWidget):
         self.drag_edge = None                  # nhóm xử lí kéo mép của word
         self.drag_low = 0.0
         self.drag_high = 0.0
+
+        self.wheel_accum = 0                   # xử lí zoom timeline
+        self.zoom_level = 100
         
 
         self.mouse_x = 0.0                     # nhóm xử lí khi user kéo playhead qua mép trái phải
@@ -213,7 +217,7 @@ class TimelineView(QWidget):
     def x_to_time(self, x): 
         return self.view_start + (x - self.LABEL_WIDTH) / self.pixels_per_second
 
-    def seek_to_x(self, x):
+    def seek_to_x(self, x):                                             #nhóm xử lí zoom timeline
         x = min(max(x, self.LABEL_WIDTH), self.width())
         seconds = max(0.0, self.x_to_time(x))
         if self.duration > 0:
@@ -221,6 +225,37 @@ class TimelineView(QWidget):
         self.position = seconds
         self.update()
         self.seek_requested.emit(seconds)
+
+    def refresh_zoom(self):
+        if self.duration <= 0:
+            self.pixels_per_second = self.zoom_level or 100
+            return
+        fit = max((self.width() - self.LABEL_WIDTH) / self.duration, 0.01)
+        if self.zoom_level is None:
+            self.pixels_per_second = fit
+        else:
+            self.pixels_per_second = max(self.zoom_level, fit)
+
+    def set_zoom(self, level, anchor_x=None):
+        if anchor_x is None:
+            anchor_x = self.LABEL_WIDTH + (self.width() - self.LABEL_WIDTH) / 2
+        anchor_time = self.x_to_time(anchor_x)
+        self.zoom_level = level
+        self.refresh_zoom()
+        self.view_start = anchor_time - (anchor_x - self.LABEL_WIDTH) / self.pixels_per_second
+        self.follow_mode = "approach_center"
+        self.update_view()
+
+    def wheelEvent(self, event):
+        if not (event.modifiers() & Qt.ControlModifier):
+            event.ignore()
+            return
+        self.wheel_accum += event.angleDelta().y()
+        if abs(self.wheel_accum) >= 120:
+            step = 1 if self.wheel_accum > 0 else -1
+            self.wheel_accum = 0
+            self.zoom_requested.emit(step, event.position().x())
+        event.accept()    
 
     def edge_at(self, pos):
         if pos.x() < self.LABEL_WIDTH:
@@ -382,6 +417,7 @@ class TimelineView(QWidget):
 
     def set_duration(self, seconds):
         self.duration = seconds
+        self.refresh_zoom()
         self.update_view()
 
     def set_peaks(self, peaks):
@@ -399,6 +435,7 @@ class TimelineView(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self.refresh_zoom()
         self.update_view()     
 
  # =============================================       
@@ -513,9 +550,10 @@ class TimelineView(QWidget):
             for px in range(self.LABEL_WIDTH, w):
                 t = self.view_start + (px - self.LABEL_WIDTH) / self.pixels_per_second
                 i = int(t * self.PEAKS_PER_SECOND)
+                j = max(i + 1, int((t + 1 / self.pixels_per_second) * self.PEAKS_PER_SECOND))
                 if 0 <= i < len(self.peaks_left):
-                    hl = int(self.peaks_left[i] * half)
-                    hr = int(self.peaks_right[i] * half)
+                    hl = int(max(self.peaks_left[i:j]) * half)
+                    hr = int(max(self.peaks_right[i:j]) * half)
                     painter.drawLine(px, mid_left - hl, px, mid_left + hl)
                     painter.drawLine(px, mid_right - hr, px, mid_right + hr)
 
@@ -542,6 +580,27 @@ timeline_layout.addWidget(timeline)
 player.positionChanged.connect(lambda ms: timeline.set_position(ms / 1000)) # kết nối playhead time với bộ phát nhạc
 player.durationChanged.connect(lambda ms: timeline.set_duration(ms / 1000))
 timeline.seek_requested.connect(lambda s: player.setPosition(int(s * 1000)))
+
+# ---------- Zoom timeline ----------
+ZOOM_LEVELS = [None, 5, 10, 20, 30, 50, 75, 100, 150, 200, 300, 400]   # None = vừa khít cả bài
+
+def apply_zoom(index, anchor_x=None):
+    index = min(max(index, 0), len(ZOOM_LEVELS) - 1)
+    timeline.set_zoom(ZOOM_LEVELS[index], anchor_x)
+    window.zoom_slider.blockSignals(True)
+    window.zoom_slider.setValue(index)
+    window.zoom_slider.blockSignals(False)
+
+def zoom_step(step, anchor_x=None):
+    apply_zoom(window.zoom_slider.value() + step, anchor_x)
+
+window.zoom_slider.setRange(0, len(ZOOM_LEVELS) - 1)
+window.zoom_slider.setValue(ZOOM_LEVELS.index(100))
+window.zoom_slider.valueChanged.connect(apply_zoom)
+timeline.zoom_requested.connect(zoom_step)
+QShortcut(QKeySequence("Ctrl++"), window).activated.connect(lambda: zoom_step(1))
+QShortcut(QKeySequence("Ctrl+="), window).activated.connect(lambda: zoom_step(1))
+QShortcut(QKeySequence("Ctrl+-"), window).activated.connect(lambda: zoom_step(-1))
 
 # ---------- Record Mode ----------
 rec = {"on": False, "units": [], "index": 0, "live": None, "live_last": False, "holding": False, "cleared": set()}
@@ -993,7 +1052,7 @@ window.open_project_action.triggered.connect(load_project)
 window.save_project_action.triggered.connect(save_project)
 window.save_project_as_action.triggered.connect(save_project_as)
 window.new_project_action.triggered.connect(new_project)
-#window.srt_action.triggered.connect(export_subtitle)
+
 
 window.srt_action.triggered.connect(lambda: export_subtitle(".srt", "SubRip", build_srt))
 window.ass_action.triggered.connect(lambda: export_subtitle(".ass", "Advanced SubStation Alpha", build_ass))

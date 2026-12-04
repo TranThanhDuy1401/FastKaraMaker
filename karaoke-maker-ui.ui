@@ -144,6 +144,26 @@
          </property>
          <layout class="QHBoxLayout" name="horizontalLayout">
           <item>
+           <widget class="QLabel" name="zoom_label">
+            <property name="text">
+             <string>Zoom</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QSlider" name="zoom_slider">
+            <property name="sizePolicy">
+             <sizepolicy hsizetype="Maximum" vsizetype="Maximum">
+              <horstretch>255</horstretch>
+              <verstretch>0</verstretch>
+             </sizepolicy>
+            </property>
+            <property name="orientation">
+             <enum>Qt::Orientation::Horizontal</enum>
+            </property>
+           </widget>
+          </item>
+          <item>
            <spacer name="SPACE_LEFT">
             <property name="orientation">
              <enum>Qt::Orientation::Horizontal</enum>
@@ -153,7 +173,7 @@
             </property>
             <property name="sizeHint" stdset="0">
              <size>
-              <width>400</width>
+              <width>320</width>
               <height>20</height>
              </size>
             </property>
