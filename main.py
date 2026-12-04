@@ -689,7 +689,7 @@ def save_project():
         json.dump(project_to_dict(), f, ensure_ascii=False, indent=2)
     window.statusBar().showMessage(f"Saved: {path}")   
 
-QShortcut(QKeySequence("Ctrl+S"), window).activated.connect(save_project)     #phím tắt mở lưu
+
 
 
 def load_project():
@@ -713,7 +713,9 @@ def load_project():
         QMessageBox.warning(window, "Music not found", f"Cannot find the music file:\n{music}")
 
     window.statusBar().showMessage(f"Opened: {path}")
-QShortcut(QKeySequence("Ctrl+O"), window).activated.connect(load_project)  #Phím tắt mở file
+
+window.open_project_action.triggered.connect(load_project)
+window.save_project_as_action.triggered.connect(save_project)
 
 
 loader = WaveformLoader(TimelineView.PEAKS_PER_SECOND)
