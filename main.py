@@ -237,6 +237,10 @@ class TimelineView(QWidget):
                 if x < self.LABEL_WIDTH:
                     continue
                 dist = abs(pos.x() - x)
+                if which == "end" and pos.x() > x:
+                    dist += 0.5
+                elif which == "start" and pos.x() < x:
+                    dist += 0.5
                 if dist <= best_dist:
                     best = (index, which)
                     best_dist = dist
@@ -291,11 +295,6 @@ class TimelineView(QWidget):
             self.blocks[index][1 if which == "start" else 2] = t
             self.update()
         elif self.dragging:
-            ...
-
-
-
-        if self.dragging:
             self.mouse_x = event.position().x()
 
             center_x = self.LABEL_WIDTH + (
@@ -403,8 +402,30 @@ class TimelineView(QWidget):
         self.update_view()     
 
  # =============================================       
+    def draw_gaps(self, painter, palette, lane_h):                          #vẽ khoảng trống giữa các từ bị chỉnh sửa Start-End
+        base = palette.color(QPalette.ColorRole.Base) 
+        alt = palette.color(QPalette.ColorRole.AlternateBase)
+        darkest = base if base.lightness() < alt.lightness() else alt
+        gap_color = darkest.darker(150)
 
-    def paintEvent(self, event):
+        by_row = {}
+        for block in self.blocks:
+            by_row.setdefault(block[3], []).append(block)
+
+        for row, row_blocks in by_row.items():
+            row_blocks.sort(key=lambda b: b[1])
+            for left, right in zip(row_blocks, row_blocks[1:]):
+                if right[1] <= left[2]:
+                    continue
+                x1 = max(self.time_to_x(left[2]), self.LABEL_WIDTH)
+                x2 = self.time_to_x(right[1])
+                if x2 <= self.LABEL_WIDTH or x1 >= self.width():
+                    continue
+                rect = QRectF(x1, (row % 2) * lane_h + 2, x2 - x1, lane_h - 4)
+                painter.fillRect(rect, gap_color)
+
+
+    def paintEvent(self, event): # Nhóm vẽ chữ và biểu tượng trong timeline
         painter = QPainter(self)
 
         w = self.width()
@@ -461,7 +482,7 @@ class TimelineView(QWidget):
 )
 
 
-
+        self.draw_gaps(painter, palette, lane_h)
         for text, start, end, row in self.blocks:
             x1 = self.time_to_x(start)
             x2 = self.time_to_x(end)
@@ -972,7 +993,7 @@ window.open_project_action.triggered.connect(load_project)
 window.save_project_action.triggered.connect(save_project)
 window.save_project_as_action.triggered.connect(save_project_as)
 window.new_project_action.triggered.connect(new_project)
-window.srt_action.triggered.connect(export_subtitle)
+#window.srt_action.triggered.connect(export_subtitle)
 
 window.srt_action.triggered.connect(lambda: export_subtitle(".srt", "SubRip", build_srt))
 window.ass_action.triggered.connect(lambda: export_subtitle(".ass", "Advanced SubStation Alpha", build_ass))
