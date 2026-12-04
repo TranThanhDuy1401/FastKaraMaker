@@ -177,6 +177,7 @@ class TimelineView(QWidget):
     LABEL_WIDTH = 70
     PEAKS_PER_SECOND = 100
     EDGE_ZONE = 60
+    MIN_BLOCK = 0.02
     SCROLL_PIXELS = 30
     EDGE_GRAB = 6
     seek_requested = Signal(float)
@@ -193,6 +194,10 @@ class TimelineView(QWidget):
         self.peaks_left = []
         self.peaks_right = []
         self.blocks = []
+
+        self.drag_edge = None                  # nhóm xử lí kéo mép của word
+        self.drag_low = 0.0
+        self.drag_high = 0.0
         
 
         self.mouse_x = 0.0                     # nhóm xử lí khi user kéo playhead qua mép trái phải
@@ -235,13 +240,38 @@ class TimelineView(QWidget):
                 if dist <= best_dist:
                     best = (index, which)
                     best_dist = dist
-        return best    
+        return best
+
+
+    def edge_limits(self, index, which):  #limit của mép word
+        block = self.blocks[index]
+        lane = block[3] % 2
+        prev_end = 0.0
+        next_start = self.duration if self.duration > 0 else float("inf")
+        for i, other in enumerate(self.blocks):
+            if i == index or other[3] % 2 != lane:
+                continue
+            if other[2] <= block[1]:
+                prev_end = max(prev_end, other[2])
+            elif other[1] >= block[2]:
+                next_start = min(next_start, other[1])
+        if which == "start":
+            return prev_end, block[2] - self.MIN_BLOCK
+        return block[1] + self.MIN_BLOCK, next_start
+
+
 
     def mousePressEvent(self, event):
         x = event.position().x()
 
         if event.button() != Qt.LeftButton or x < self.LABEL_WIDTH:
             return
+
+        edge = self.edge_at(event.position())
+        if edge is not None:
+            self.drag_edge = edge
+            self.drag_low, self.drag_high = self.edge_limits(*edge)
+            return    
 
         center_x = self.LABEL_WIDTH + (
             self.width() - self.LABEL_WIDTH
@@ -254,6 +284,17 @@ class TimelineView(QWidget):
         self.seek_to_x(self.mouse_x)
 
     def mouseMoveEvent(self, event):
+        if self.drag_edge is not None:
+            index, which = self.drag_edge
+            t = self.x_to_time(event.position().x())
+            t = min(max(t, self.drag_low), self.drag_high)
+            self.blocks[index][1 if which == "start" else 2] = t
+            self.update()
+        elif self.dragging:
+            ...
+
+
+
         if self.dragging:
             self.mouse_x = event.position().x()
 
@@ -269,6 +310,7 @@ class TimelineView(QWidget):
             self.unsetCursor()
 
     def mouseReleaseEvent(self, event):
+        self.drag_edge = None
         self.dragging = False
         self.scroll_timer.stop()
         self.update_view()
