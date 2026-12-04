@@ -2,6 +2,7 @@ import sys
 import math
 import json
 import os
+import time
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent
@@ -765,6 +766,8 @@ def update_record_button():  # cập nhật màu nút icon record
 class WaveformLoader(QObject):
     updated = Signal()
 
+    SKIP = 4
+
     def __init__(self, peaks_per_second):
         super().__init__()
         self.peaks_per_second = peaks_per_second
@@ -772,6 +775,8 @@ class WaveformLoader(QObject):
         self.peaks_left = []
         self.peaks_right = []
         self.leftover = array("h")
+        self.last_emit = 0.0
+        self.t0 = 0.0
         self.decoder = QAudioDecoder()
         #wanted = QAudioFormat()
         #wanted.setChannelCount(1)
@@ -784,7 +789,7 @@ class WaveformLoader(QObject):
 
 
     def on_finished(self):
-        print("Waveform done, peaks:", len(self.peaks), len(self.peaks_left), len(self.peaks_right))
+        print(f"Waveform done in {time.monotonic() - self.t0:.1f}s, peaks:", len(self.peaks_left))
         self.updated.emit()
 
     def start(self, path):
@@ -793,6 +798,7 @@ class WaveformLoader(QObject):
         self.peaks_left.clear()
         self.peaks_right.clear()
         self.leftover = array("h")
+        self.t0 = time.monotonic()
         self.decoder.setSource(QUrl.fromLocalFile(path))
         self.decoder.start()
         print("isDecoding:", self.decoder.isDecoding())
@@ -811,7 +817,7 @@ class WaveformLoader(QObject):
         if not buf.isValid():
             return
         fmt = buf.format()
-        if not self.peaks:
+        if not self.peaks_left:
             print("first buffer:", fmt.sampleRate(), fmt.channelCount(), fmt.sampleFormat())
         if fmt.sampleFormat() == QAudioFormat.SampleFormat.Int16:
             samples = array("h")
@@ -830,17 +836,21 @@ class WaveformLoader(QObject):
         channels = fmt.channelCount()
         per_peak = max(1, fmt.sampleRate() // self.peaks_per_second) * channels
         count = len(samples) // per_peak
+        step = channels * self.SKIP
         for k in range(count):
-            chunk  = samples[k * per_peak:(k + 1) * per_peak]
-            left = chunk[0::channels]
-            right = chunk[1::channels] if channels > 1 else left
-
-            self.peaks.append(min(1.0, max(max(chunk), -min(chunk)) / scale))
+            start = k * per_peak
+            end = start + per_peak
+            left = samples[start:end:step]
+            right = samples[start + 1:end:step] if channels > 1 else left
             self.peaks_left.append(min(1.0, max(max(left), -min(left)) / scale))
             self.peaks_right.append(min(1.0, max(max(right), -min(right)) / scale))
 
         self.leftover = samples[count * per_peak:]
-        self.updated.emit()
+
+        now = time.monotonic()
+        if now - self.last_emit > 0.25:
+            self.last_emit = now
+            self.updated.emit()
 
 # HÀM XỬ LÍ LƯU FILE
 project = {"path": None}
