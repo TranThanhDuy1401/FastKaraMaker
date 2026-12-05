@@ -11,6 +11,16 @@ from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QI
 from PySide6.QtSvg import QSvgRenderer
 from array import array
 
+# Thời gian fade của chữ (giây): fade out xong rồi mới fade in dòng mới
+FADE_OUT = 0.25
+FADE_IN = 0.25
+
+FADE_IN = 0.25
+BREAK_GAP = 4.0    # khoảng lặng giữa 2 đoạn từ bao nhiêu giây trở lên thì tính là dạo nhạc
+BREAK_HOLD = 1.5   # hát xong line cuối, giữ thêm bao nhiêu giây rồi mới fade out
+PRE_ROLL = 2.0     # 2 line của đoạn mới hiện trước lúc hát bao nhiêu giây
+
+
 ASS_HEADER = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 1280
@@ -34,6 +44,8 @@ class VideoPreview(QFrame):
         self.font_size = 32
         self.font_bold = True
         self.font_aspect = 100
+        
+        
 
         self.unsung_fill = QColor(255, 255, 255)
         self.unsung_stroke = QColor(0, 0, 0)
@@ -43,6 +55,7 @@ class VideoPreview(QFrame):
         self.sung_stroke_w = 2
 
         self.segments = [[], []]
+        self.alphas = [1.0, 1.0]      #alpha để fade out in lyrics khi chuyển lời mới
         self.now = 0.0
 
     def video_rect(self):
@@ -88,6 +101,8 @@ class VideoPreview(QFrame):
         self.lines[index][0] = text
         self.segments[index] = segments
 
+    def set_alpha(self, index, alpha):
+        self.alphas[index] = max(0.0, min(1.0, alpha))
     def set_time(self, now):
         self.now = now
         self.update()       
@@ -124,7 +139,10 @@ class VideoPreview(QFrame):
         metrics = QFontMetricsF(font)
         painter.setRenderHint(QPainter.Antialiasing)
         for index, (text, x, y) in enumerate(self.lines):
+            if self.alphas[index] <= 0 or not text:     # MỚI: line đã mờ hẳn hoặc rỗng thì khỏi vẽ
+                continue                                
             painter.save()
+            painter.setOpacity(self.alphas[index])      # áp độ mờ cho line này
             painter.translate(rect.x() + x * scale, rect.y() + y * scale)
             painter.scale(self.font_aspect / 100, 1)
             path = QPainterPath()
@@ -1332,13 +1350,74 @@ class ThemeFilter(QObject):
 theme_filter = ThemeFilter()
 window.record_button.installEventFilter(theme_filter)
 
-def current_row(seconds):
-    first_starts = {}
+def row_times():
+    starts, ends = {}, {}
     for text, start, end, row in blocks:
-        if row not in first_starts or start < first_starts[row]:
-            first_starts[row] = start
-    started = [row for row, start in first_starts.items() if start <= seconds]
-    return max(started) if started else 0
+        starts[row] = min(start, starts.get(row, start))
+        ends[row] = max(end, ends.get(row, end))
+    return starts, ends
+
+
+def break_time(k, starts, ends):
+    """Sau row k có khoảng dạo nhạc không? Có thì trả về lúc 2 line cuối bắt đầu fade out."""
+    if k not in ends or (k + 1) not in starts:
+        return None
+    if starts[k + 1] - ends[k] < BREAK_GAP:
+        return None
+    return ends[k] + BREAK_HOLD
+
+
+def section_end_out(k, starts, ends, total):
+    """Row k là line cuối của đoạn (trước dạo nhạc hoặc hết lời)? Có thì trả về lúc fade out."""
+    if k not in ends:
+        return None
+    if k == total - 1:                       # hết lời
+        return ends[k] + BREAK_HOLD
+    return break_time(k, starts, ends)
+
+
+def show_in(n, starts, ends):
+    """Lúc row n bắt đầu fade in. None nếu chưa biết."""
+    if n < 2:
+        return -1e9                          # 2 line đầu hiện ngay từ đầu
+    bt = break_time(n - 1, starts, ends)     # n là line đầu của đoạn mới
+    if bt is not None:
+        return max(starts[n] - PRE_ROLL, bt + FADE_OUT)
+    bt = break_time(n - 2, starts, ends)     # n là line thứ hai của đoạn mới
+    if bt is not None:
+        return max(starts[n - 1] - PRE_ROLL, bt + FADE_OUT)
+    s = starts.get(n - 1)                    # bình thường: hiện sau khi line cũ fade out xong
+    return None if s is None else s + FADE_OUT
+
+
+def show_out(r, starts, ends, total):
+    """Lúc row r bắt đầu fade out. None nếu nằm yên."""
+    t = section_end_out(r, starts, ends, total)        # r là line cuối của đoạn
+    if t is not None:
+        return t
+    t = section_end_out(r + 1, starts, ends, total)    # r là line kế cuối của đoạn
+    if t is not None:
+        return t
+    if r + 2 < total and (r + 1) in starts:            # bình thường: fade khi line kế bắt đầu hát
+        return starts[r + 1]
+    return None
+
+
+def slot_state(slot, now, starts, ends, total):
+    """Trả về (row đang hiện ở slot, độ mờ) tại thời điểm now.
+    Slot 0 chứa các row chẵn, slot 1 chứa các row lẻ."""
+    for r in range(slot, total, 2):
+        t_in = show_in(r, starts, ends)
+        if t_in is None or t_in > now:
+            break
+        alpha = min(1.0, (now - t_in) / FADE_IN)
+        t_out = show_out(r, starts, ends, total)
+        if t_out is not None and now >= t_out:
+            alpha = min(alpha, 1.0 - (now - t_out) / FADE_OUT)
+            if alpha <= 0:
+                continue
+        return r, alpha
+    return slot, 0.0
 
 
 def row_segments(row):
@@ -1364,11 +1443,13 @@ def row_segments(row):
 
 def refresh_preview_text(*args):
     now = player.position() / 1000
-    pair = current_row(now) // 2 * 2
+    starts, ends = row_times()
     preview = window.video_preview_frame
     for i in (0, 1):
-        text, segments = row_segments(pair + i)
+        row, alpha = slot_state(i, now, starts, ends, lyrics.count())
+        text, segments = row_segments(row)
         preview.set_line(i, text, segments)
+        preview.set_alpha(i, alpha)
     preview.set_time(now)
 
 lyrics.model().rowsInserted.connect(refresh_preview_text)
