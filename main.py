@@ -60,6 +60,13 @@ class VideoPreview(QFrame):
         self.path_cache = {}     
         self.align_mode = 0          # 0 = căn giữa, 1 = line 1 trái / line 2 phải
         self.now = 0.0
+        self.record_mode = False
+
+        self.rec_x = 60               # Cố định khi ở record mode
+        self.rec_y = [880, 980]
+
+        self.rec_pieces = [[], []]
+        self.rec_colors = [QColor(255, 0, 0), QColor(255, 255, 255), QColor(0, 110, 30)]
 
         self.line_rows = [0, 1]
         self.style_provider = None
@@ -178,6 +185,14 @@ class VideoPreview(QFrame):
         self.rtl = value
         self.update()
 
+
+    def set_record_mode(self, value):
+        self.record_mode = value
+        self.update()
+
+    def set_record_pieces(self, index, pieces):
+        self.rec_pieces[index] = pieces    
+
     def set_countdown_style(self, x, y, size, fill, stroke, stroke_w, use_char):
         self.cd_x, self.cd_y, self.cd_size = x, y, size
         self.cd_fill, self.cd_stroke, self.cd_stroke_w = fill, stroke, stroke_w
@@ -255,6 +270,35 @@ class VideoPreview(QFrame):
             font.setPixelSize(max(1, int(st["size"] * scale)))
             font.setBold(st["bold"])
             metrics = QFontMetricsF(font)
+
+            if self.record_mode:
+                rec_font = QFont("Noto Sans")
+                rec_font.setPixelSize(max(1, int(st["size"] * scale)))
+                rec_font.setBold(True)
+                rec_metrics = QFontMetricsF(rec_font)
+                white = QColor(255, 255, 255)
+                painter.save()
+                painter.setOpacity(self.alphas[index])
+                painter.translate(rect.x() + self.rec_x * scale, rect.y() + self.rec_y[index] * scale)
+                path, outline, _ = self.line_paths(text, rec_font, scale, 2, 2)
+                self.draw_styled(painter, path, outline, white, self.rec_colors[0])
+                pieces = self.rec_pieces[index]
+                for n, (prefix, piece, state) in enumerate(pieces):
+                    if state == 0:
+                        continue
+                    left = rec_metrics.horizontalAdvance(prefix)
+                    right = rec_metrics.horizontalAdvance(prefix + piece)
+                    if prefix == "":
+                        left = -1000
+                    if n == len(pieces) - 1:
+                        right = 1000000
+                    painter.save()
+                    painter.setClipRect(QRectF(left, -1000, right - left, 2000), Qt.IntersectClip)
+                    self.draw_styled(painter, path, outline, white, self.rec_colors[state])
+                    painter.restore()
+                painter.restore()
+                continue
+
             painter.save()
             painter.setOpacity(self.alphas[index])
             painter.translate(rect.x() + x * scale, rect.y() + y * scale)
@@ -1394,6 +1438,8 @@ def start_recording():
     rec["holding"] = False
     rec["cleared"] = set()
     rec["on"] = True
+    rec["shown"] = None
+    window.video_preview_frame.set_record_mode(True)
     update_record_button()
     space_shortcut.setEnabled(False)
     show_current()
@@ -1404,6 +1450,7 @@ def stop_recording():
         rec["live"][2] = current_time()
         rec["live"] = None
     rec["on"] = False
+    window.video_preview_frame.set_record_mode(False)
     update_record_button()
     rec["holding"] = False
     space_shortcut.setEnabled(True)
@@ -2125,11 +2172,53 @@ def countdown_state(now, starts, ends):
         return visible, total, alpha, row, last_alpha
     return 0, total, 1.0, 0, 1.0
 
+def record_rows():                       #hàm xử lí khi trong record mode
+    units = rec["units"]
+    if rec["holding"] and rec["live_last"]:
+        return rec["live"][3]
+    if rec["index"] < len(units):
+        return units[rec["index"]][0]
+    return units[-1][0]
+
+def record_line(row):
+    ks = [k for k in range(len(rec["units"])) if rec["units"][k][0] == row]
+    cur = rec["index"] - 1
+    full = ""
+    pieces = []
+    for n, k in enumerate(ks):
+        _, text, ends_word = rec["units"][k]
+        if k < cur:
+            state = 2
+        elif k == cur:
+            state = 1
+        else:
+            state = 0
+        pieces.append((full, text, state))
+        full += text
+        if ends_word and n < len(ks) - 1:
+            full += " "
+    return full, pieces
+
 
 def refresh_preview_text(*args):
     now = current_time()
-    starts, ends = row_times()
     preview = window.video_preview_frame
+    if rec["on"]:
+        row = record_rows()
+        key = (row, rec["index"])
+        if key == rec.get("shown"):
+            return
+        rec["shown"] = key
+        for i in (0, 1):
+            text, pieces = record_line(row + i)
+            preview.set_line(i, text, [])
+            preview.set_line_row(i, row + i)
+            preview.set_alpha(i, 1.0)
+            preview.set_record_pieces(i, pieces)
+        preview.set_countdown(0, window.cd_count_sbox.value(), 1.0, 0, 1.0)
+        preview.set_time(now)
+        return
+    starts, ends = row_times()
     for i in (0, 1):
         row, alpha = slot_state(i, now, starts, ends, lyrics.count())
         text, segments = row_segments(row)
