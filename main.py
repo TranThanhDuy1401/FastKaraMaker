@@ -63,6 +63,7 @@ class VideoPreview(QFrame):
 
         self.line_rows = [0, 1]
         self.style_provider = None
+        self.rtl = False
 
     def video_rect(self):
         scale = min(self.width() / self.video_w, self.height() / self.video_h)
@@ -151,6 +152,10 @@ class VideoPreview(QFrame):
         self.align_mode = mode
         self.update()
 
+    def set_rtl(self, value):
+        self.rtl = value
+        self.update()    
+
     def align_offset(self, index, metrics, text):
         width = metrics.horizontalAdvance(text)
         if self.align_mode == 0:
@@ -220,7 +225,12 @@ class VideoPreview(QFrame):
             self.draw_styled(painter, path, unsung_outline, st["unsung_fill"], st["unsung_stroke"])
             boundary = self.wipe_boundary(index, metrics)
             if boundary > 0:
-                painter.setClipRect(QRectF(-1000, -1000, 1000 + boundary, 2000), Qt.IntersectClip)
+                if self.rtl:
+                    width = metrics.horizontalAdvance(text)
+                    clip = QRectF(width - boundary, -1000, boundary + 1000, 2000)
+                else:
+                    clip = QRectF(-1000, -1000, 1000 + boundary, 2000)
+                painter.setClipRect(clip, Qt.IntersectClip)
                 self.draw_styled(painter, path, sung_outline, st["sung_fill"], st["sung_stroke"])
             painter.restore()
 
@@ -295,6 +305,13 @@ window.font_change_box.currentFontChanged.connect(update_font_settings)
 window.font_size_sbox.valueChanged.connect(update_font_settings)
 window.bold_checkbox.toggled.connect(update_font_settings)
 window.font_aspect_sbox.valueChanged.connect(update_font_settings)
+
+def update_rtl(*args):
+    window.video_preview_frame.set_rtl(window.rtl_check_2.isChecked())
+
+window.rtl_check_2.toggled.connect(update_rtl)
+update_rtl()
+
 update_font_settings()
 
 for box in (window.line_1_x_box_2, window.line_1_y_box_2, window.line_2_x_box_2, window.line_2_y_box_2):
