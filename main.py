@@ -3,11 +3,11 @@ import math
 import json
 import os
 import time
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent, QRect
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
-from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF, QFont
+from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF, QFont, QPainterPath, QPen
 from PySide6.QtSvg import QSvgRenderer
 from array import array
 
@@ -35,6 +35,13 @@ class VideoPreview(QFrame):
         self.font_bold = True
         self.font_aspect = 100
 
+        self.unsung_fill = QColor(255, 255, 255)
+        self.unsung_stroke = QColor(0, 0, 0)
+        self.unsung_stroke_w = 2
+        self.sung_fill = QColor(255, 255, 0)
+        self.sung_stroke = QColor(0, 0, 0)
+        self.sung_stroke_w = 2
+
     def video_rect(self):
         scale = min(self.width() / self.video_w, self.height() / self.video_h)
         w = int(self.video_w * scale)
@@ -51,6 +58,18 @@ class VideoPreview(QFrame):
     def set_line_pos(self, index, x, y):
         self.lines[index][1] = x
         self.lines[index][2] = y
+        self.update()
+
+    def set_texts(self, line1, line2):
+        self.lines[0][0] = line1
+        self.lines[1][0] = line2
+        self.update()
+
+    def set_texts(self, line1, line2):   #hàm tránh việc vẽ vô ích khi chữ đã chạy xong
+        if self.lines[0][0] == line1 and self.lines[1][0] == line2:
+            return
+        self.lines[0][0] = line1
+        self.lines[1][0] = line2
         self.update()        
 
     def set_font_settings(self, family, size, bold, aspect):
@@ -58,7 +77,12 @@ class VideoPreview(QFrame):
         self.font_size = max(1, size)
         self.font_bold = bold
         self.font_aspect = max(1, aspect)
-        self.update()    
+        self.update()
+
+    def set_styles(self, unsung, sung):
+        self.unsung_fill, self.unsung_stroke, self.unsung_stroke_w = unsung
+        self.sung_fill, self.sung_stroke, self.sung_stroke_w = sung
+        self.update()        
 
     def paintEvent(self, event):  #vẽ background transparent cho nền video
         super().paintEvent(event)
@@ -77,13 +101,18 @@ class VideoPreview(QFrame):
         font = QFont(self.font_family)
         font.setPixelSize(max(1, int(self.font_size * scale)))
         font.setBold(self.font_bold)
-        painter.setFont(font)
-        painter.setPen(QColor(255, 255, 255))
+        painter.setRenderHint(QPainter.Antialiasing)
         for text, x, y in self.lines:
             painter.save()
             painter.translate(rect.x() + x * scale, rect.y() + y * scale)
             painter.scale(self.font_aspect / 100, 1)
-            painter.drawText(QPointF(0, 0), text)
+            path = QPainterPath()
+            path.addText(0, 0, font, text)
+            if self.unsung_stroke_w > 0:
+                pen = QPen(self.unsung_stroke, self.unsung_stroke_w * 2 * scale)
+                pen.setJoinStyle(Qt.RoundJoin)
+                painter.strokePath(path, pen)
+            painter.fillPath(path, self.unsung_fill)
             painter.restore()
 
 
@@ -117,6 +146,41 @@ def update_font_settings(*args):
         window.bold_checkbox.isChecked(),
         window.font_aspect_sbox.value(),
     )
+
+style = {
+    "unsung_fill": QColor(255, 255, 255),
+    "unsung_stroke": QColor(0, 0, 0),
+    "sung_fill": QColor(255, 255, 0),
+    "sung_stroke": QColor(0, 0, 0),
+}
+color_buttons = {
+    "unsung_fill": window.unsung_lyrics_fill_button,
+    "unsung_stroke": window.unsung_lyrics_stroke_button,
+    "sung_fill": window.sung_lyrics_fill_button,
+    "sung_stroke": window.sung_lyrics_stroke_button,
+}
+
+def update_styles(*args):
+    window.video_preview_frame.set_styles(
+        (style["unsung_fill"], style["unsung_stroke"], window.unsung_lyrics_stroke_w_sbox.value()),
+        (style["sung_fill"], style["sung_stroke"], window.sung_lyrics_stroke_w_sbox.value()),
+    )   
+
+def pick_color(key):
+    color = QColorDialog.getColor(style[key], window, "Choose color")
+    if color.isValid():
+        style[key] = color
+        color_buttons[key].setStyleSheet(f"background-color: {color.name()};")
+        update_styles()
+
+for key, button in color_buttons.items():
+    button.setStyleSheet(f"background-color: {style[key].name()};")
+    button.clicked.connect(lambda checked=False, k=key: pick_color(k))
+
+window.unsung_lyrics_stroke_w_sbox.valueChanged.connect(update_styles)
+window.sung_lyrics_stroke_w_sbox.valueChanged.connect(update_styles)
+update_styles()
+# ================ nhóm xử lí unsung - sung  ^--- =====================    
 
 window.font_change_box.currentFontChanged.connect(update_font_settings)
 window.font_size_sbox.valueChanged.connect(update_font_settings)
@@ -1246,6 +1310,25 @@ class ThemeFilter(QObject):
 
 theme_filter = ThemeFilter()
 window.record_button.installEventFilter(theme_filter)
+
+def current_row(seconds):
+    first_starts = {}
+    for text, start, end, row in blocks:
+        if row not in first_starts or start < first_starts[row]:
+            first_starts[row] = start
+    started = [row for row, start in first_starts.items() if start <= seconds]
+    return max(started) if started else 0
+
+def refresh_preview_text(*args):
+    pair = current_row(player.position() / 1000) // 2 * 2
+    texts = [lyrics.item(r).text() if r < lyrics.count() else "" for r in (pair, pair + 1)]
+    window.video_preview_frame.set_texts(texts[0], texts[1])
+
+lyrics.model().rowsInserted.connect(refresh_preview_text)
+lyrics.model().rowsRemoved.connect(refresh_preview_text)
+lyrics.model().modelReset.connect(refresh_preview_text)
+player.positionChanged.connect(refresh_preview_text)
+refresh_preview_text()
 
 # ---------- Hiện cửa sổ ----------
 window.show()
