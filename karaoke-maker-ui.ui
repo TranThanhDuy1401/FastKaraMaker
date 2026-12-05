@@ -416,21 +416,15 @@ QGroupBox {
                       <set>Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignTop</set>
                      </property>
                      <layout class="QGridLayout" name="gridLayout">
-                      <item row="0" column="0">
-                       <widget class="QLabel" name="line_1_LABEL">
-                        <property name="font">
-                         <font>
-                          <italic>true</italic>
-                          <bold>true</bold>
-                         </font>
-                        </property>
+                      <item row="6" column="0" colspan="2">
+                       <widget class="QCheckBox" name="rtl_check_2">
                         <property name="text">
-                         <string>Line 1</string>
+                         <string>Right to left reading order</string>
                         </property>
                        </widget>
                       </item>
-                      <item row="1" column="0">
-                       <widget class="QLabel" name="line_1_x_label_2">
+                      <item row="4" column="0">
+                       <widget class="QLabel" name="line_2_x_label_2">
                         <property name="maximumSize">
                          <size>
                           <width>30</width>
@@ -439,57 +433,6 @@ QGroupBox {
                         </property>
                         <property name="text">
                          <string>X</string>
-                        </property>
-                       </widget>
-                      </item>
-                      <item row="1" column="1">
-                       <widget class="QSpinBox" name="line_1_x_box_2">
-                        <property name="maximumSize">
-                         <size>
-                          <width>16777215</width>
-                          <height>30</height>
-                         </size>
-                        </property>
-                        <property name="minimum">
-                         <number>0</number>
-                        </property>
-                        <property name="maximum">
-                         <number>10000</number>
-                        </property>
-                        <property name="value">
-                         <number>640</number>
-                        </property>
-                       </widget>
-                      </item>
-                      <item row="2" column="0">
-                       <widget class="QLabel" name="line_1_y_label_2">
-                        <property name="maximumSize">
-                         <size>
-                          <width>30</width>
-                          <height>30</height>
-                         </size>
-                        </property>
-                        <property name="text">
-                         <string>Y</string>
-                        </property>
-                       </widget>
-                      </item>
-                      <item row="2" column="1">
-                       <widget class="QSpinBox" name="line_1_y_box_2">
-                        <property name="maximumSize">
-                         <size>
-                          <width>16777215</width>
-                          <height>30</height>
-                         </size>
-                        </property>
-                        <property name="minimum">
-                         <number>0</number>
-                        </property>
-                        <property name="maximum">
-                         <number>10000</number>
-                        </property>
-                        <property name="value">
-                         <number>600</number>
                         </property>
                        </widget>
                       </item>
@@ -506,8 +449,8 @@ QGroupBox {
                         </property>
                        </widget>
                       </item>
-                      <item row="4" column="0">
-                       <widget class="QLabel" name="line_2_x_label_2">
+                      <item row="1" column="0">
+                       <widget class="QLabel" name="line_1_x_label_2">
                         <property name="maximumSize">
                          <size>
                           <width>30</width>
@@ -516,6 +459,32 @@ QGroupBox {
                         </property>
                         <property name="text">
                          <string>X</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="2" column="0">
+                       <widget class="QLabel" name="line_1_y_label_2">
+                        <property name="maximumSize">
+                         <size>
+                          <width>30</width>
+                          <height>30</height>
+                         </size>
+                        </property>
+                        <property name="text">
+                         <string>Y</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="0" column="0">
+                       <widget class="QLabel" name="line_1_LABEL">
+                        <property name="font">
+                         <font>
+                          <italic>true</italic>
+                          <bold>true</bold>
+                         </font>
+                        </property>
+                        <property name="text">
+                         <string>Line 1</string>
                         </property>
                        </widget>
                       </item>
@@ -551,6 +520,44 @@ QGroupBox {
                         </property>
                        </widget>
                       </item>
+                      <item row="2" column="1">
+                       <widget class="QSpinBox" name="line_1_y_box_2">
+                        <property name="maximumSize">
+                         <size>
+                          <width>16777215</width>
+                          <height>30</height>
+                         </size>
+                        </property>
+                        <property name="minimum">
+                         <number>0</number>
+                        </property>
+                        <property name="maximum">
+                         <number>10000</number>
+                        </property>
+                        <property name="value">
+                         <number>600</number>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="1" column="1">
+                       <widget class="QSpinBox" name="line_1_x_box_2">
+                        <property name="maximumSize">
+                         <size>
+                          <width>16777215</width>
+                          <height>30</height>
+                         </size>
+                        </property>
+                        <property name="minimum">
+                         <number>0</number>
+                        </property>
+                        <property name="maximum">
+                         <number>10000</number>
+                        </property>
+                        <property name="value">
+                         <number>640</number>
+                        </property>
+                       </widget>
+                      </item>
                       <item row="5" column="1">
                        <widget class="QSpinBox" name="line_2_y_box_2">
                         <property name="maximumSize">
@@ -567,10 +574,30 @@ QGroupBox {
                         </property>
                        </widget>
                       </item>
-                      <item row="6" column="0" colspan="2">
-                       <widget class="QCheckBox" name="rtl_check_2">
+                      <item row="7" column="1">
+                       <widget class="QComboBox" name="align_mode_box">
+                        <property name="currentText">
+                         <string>Both Center</string>
+                        </property>
+                        <property name="placeholderText">
+                         <string/>
+                        </property>
+                        <item>
+                         <property name="text">
+                          <string>Both Center</string>
+                         </property>
+                        </item>
+                        <item>
+                         <property name="text">
+                          <string>Line 1 Left - Line 2 Right</string>
+                         </property>
+                        </item>
+                       </widget>
+                      </item>
+                      <item row="7" column="0">
+                       <widget class="QLabel" name="align_mode_label">
                         <property name="text">
-                         <string>Right to left reading order</string>
+                         <string>Text aligment mode</string>
                         </property>
                        </widget>
                       </item>

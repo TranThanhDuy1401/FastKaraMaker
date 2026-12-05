@@ -4,7 +4,7 @@ import json
 import os
 import time
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog, QAbstractItemView
 from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent, QRect
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
 from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF, QFont, QPainterPath, QPen, QFontMetricsF
@@ -17,8 +17,7 @@ FADE_IN = 0.25
 
 FADE_IN = 0.25
 BREAK_GAP = 4.0    # khoảng lặng giữa 2 đoạn từ bao nhiêu giây trở lên thì tính là dạo nhạc
-BREAK_HOLD = 1.5   # hát xong line cuối, giữ thêm bao nhiêu giây rồi mới fade out
-PRE_ROLL = 2.0     # 2 line của đoạn mới hiện trước lúc hát bao nhiêu giây
+
 
 
 ASS_HEADER = """[Script Info]
@@ -56,6 +55,7 @@ class VideoPreview(QFrame):
 
         self.segments = [[], []]
         self.alphas = [1.0, 1.0]      #alpha để fade out in lyrics khi chuyển lời mới
+        self.align_mode = 0          # 0 = căn giữa, 1 = line 1 trái / line 2 phải
         self.now = 0.0
 
     def video_rect(self):
@@ -101,6 +101,18 @@ class VideoPreview(QFrame):
         self.lines[index][0] = text
         self.segments[index] = segments
 
+
+    def set_align_mode(self, mode):
+        self.align_mode = mode
+        self.update()
+
+    def align_offset(self, index, metrics, text):
+        width = metrics.horizontalAdvance(text)
+        if self.align_mode == 0:
+            return -width / 2                    # căn giữa quanh điểm X
+        return 0 if index == 0 else -width       # line 1 bắt đầu từ X, line 2 kết thúc tại X
+
+
     def set_alpha(self, index, alpha):
         self.alphas[index] = max(0.0, min(1.0, alpha))
     def set_time(self, now):
@@ -145,6 +157,7 @@ class VideoPreview(QFrame):
             painter.setOpacity(self.alphas[index])      # áp độ mờ cho line này
             painter.translate(rect.x() + x * scale, rect.y() + y * scale)
             painter.scale(self.font_aspect / 100, 1)
+            painter.translate(self.align_offset(index, metrics, text), 0)
             path = QPainterPath()
             path.addText(0, 0, font, text)
             self.draw_styled(painter, path, self.unsung_fill, self.unsung_stroke, self.unsung_stroke_w, scale)
@@ -234,6 +247,166 @@ update_line_pos()
 window.width_res_sbox_2.valueChanged.connect(update_preview_resolution)
 window.height_res_box_2.valueChanged.connect(update_preview_resolution)
 update_preview_resolution()
+
+# ---------- Chế độ căn lề ----------
+ALIGN_MARGIN = 100        # chế độ 2: cách mép trái/phải bao nhiêu px
+
+def update_align_mode(*args):
+    window.video_preview_frame.set_align_mode(window.align_mode_box.currentIndex())
+
+def on_align_mode_changed(index):
+    w = window.width_res_sbox_2.value()
+    if index == 0:
+        window.line_1_x_box_2.setValue(w // 2)
+        window.line_2_x_box_2.setValue(w // 2)
+    else:
+        window.line_1_x_box_2.setValue(ALIGN_MARGIN)
+        window.line_2_x_box_2.setValue(w - ALIGN_MARGIN)
+    update_align_mode()
+
+window.align_mode_box.currentIndexChanged.connect(on_align_mode_changed)
+on_align_mode_changed(window.align_mode_box.currentIndex())
+
+# ---------- Character ----------
+characters = {}                      # tên -> dict settings
+char_state = {"current": None}       # tên character đang được chỉnh
+
+def read_char_settings():
+    """Đọc settings hiện tại từ các widget trong tab Text."""
+    return {
+        "font": window.font_change_box.currentFont().family(),
+        "size": window.font_size_sbox.value(),
+        "bold": window.bold_checkbox.isChecked(),
+        "aspect": window.font_aspect_sbox.value(),
+        "unsung_fill": style["unsung_fill"].name(),
+        "unsung_stroke": style["unsung_stroke"].name(),
+        "unsung_stroke_w": window.unsung_lyrics_stroke_w_sbox.value(),
+        "sung_fill": style["sung_fill"].name(),
+        "sung_stroke": style["sung_stroke"].name(),
+        "sung_stroke_w": window.sung_lyrics_stroke_w_sbox.value(),
+    }
+
+def apply_char_settings(d):
+    """Đổ settings của một character ngược lại vào các widget."""
+    d = {**read_char_settings(), **d}    # key nào thiếu thì giữ giá trị hiện tại
+    window.font_change_box.setCurrentFont(QFont(d["font"]))
+    window.font_size_sbox.setValue(d["size"])
+    window.bold_checkbox.setChecked(d["bold"])
+    window.font_aspect_sbox.setValue(d["aspect"])
+    window.unsung_lyrics_stroke_w_sbox.setValue(d["unsung_stroke_w"])
+    window.sung_lyrics_stroke_w_sbox.setValue(d["sung_stroke_w"])
+    for key in color_buttons:
+        style[key] = QColor(d[key])
+        color_buttons[key].setStyleSheet(f"background-color: {style[key].name()};")
+    update_font_settings()
+    update_styles()
+
+def store_current_character():
+    """Cất settings đang hiện trên widget vào character đang chọn."""
+    name = char_state["current"]
+    if name in characters:
+        characters[name] = read_char_settings()
+
+def init_characters():
+    """Reset về đúng 1 character, dùng settings đang hiện trên widget."""
+    box = window.character_box
+    characters.clear()
+    characters["Character 1"] = read_char_settings()
+    box.blockSignals(True)
+    box.clear()
+    box.addItem("Character 1")
+    box.setCurrentIndex(0)
+    box.blockSignals(False)
+    char_state["current"] = "Character 1"
+
+def on_character_changed(index):
+    name = window.character_box.itemText(index)
+    if name and name in characters and name != char_state["current"]:
+        store_current_character()            # cất character cũ trước khi đổi
+        char_state["current"] = name
+        apply_char_settings(characters[name])
+
+def add_character():
+    name, ok = QInputDialog.getText(window, "New character", "Character name:")
+    name = name.strip()
+    if not ok or not name:
+        return
+    if name in characters:
+        QMessageBox.information(window, "Character", f'"{name}" already exists.')
+        return
+    store_current_character()
+    characters[name] = read_char_settings()  # character mới copy settings đang chọn
+    box = window.character_box
+    box.blockSignals(True)
+    box.addItem(name)
+    box.setCurrentIndex(box.count() - 1)
+    box.blockSignals(False)
+    char_state["current"] = name
+
+def rename_character():
+    old = char_state["current"]
+    name, ok = QInputDialog.getText(window, "Rename character", "New name:", text=old)
+    name = name.strip()
+    if not ok or not name or name == old:
+        return
+    if name in characters:
+        QMessageBox.information(window, "Character", f'"{name}" already exists.')
+        return
+    store_current_character()
+    characters[name] = characters.pop(old)
+    box = window.character_box
+    box.blockSignals(True)
+    box.setItemText(box.currentIndex(), name)
+    box.blockSignals(False)
+    char_state["current"] = name
+
+def delete_character():
+    box = window.character_box
+    if box.count() <= 1:
+        QMessageBox.information(window, "Character", "You need at least one character.")
+        return
+    name = char_state["current"]
+    answer = QMessageBox.question(window, "Delete character", f'Delete "{name}"?')
+    if answer != QMessageBox.Yes:
+        return
+    removed_index = box.currentIndex()
+    del characters[name]
+    box.blockSignals(True)
+    box.removeItem(removed_index)
+    box.setCurrentIndex(min(removed_index, box.count() - 1))
+    box.blockSignals(False)
+    char_state["current"] = box.currentText()
+    apply_char_settings(characters[char_state["current"]])
+
+def characters_to_list():
+    """Dùng khi lưu project. Giữ đúng thứ tự trong combo box."""
+    box = window.character_box
+    store_current_character()
+    return [{"name": box.itemText(i), "settings": characters[box.itemText(i)]}
+            for i in range(box.count())]
+
+def load_characters(items, current):
+    """Dùng khi mở project. items = None nếu là project cũ chưa có character."""
+    box = window.character_box
+    if not items:
+        init_characters()
+        return
+    characters.clear()
+    box.blockSignals(True)
+    box.clear()
+    for item in items:
+        characters[item["name"]] = item["settings"]
+        box.addItem(item["name"])
+    box.setCurrentIndex(max(0, box.findText(current)))
+    box.blockSignals(False)
+    char_state["current"] = box.currentText()
+    apply_char_settings(characters[char_state["current"]])
+
+window.character_box.currentIndexChanged.connect(on_character_changed)
+window.add_character_button.clicked.connect(add_character)
+window.rename_char_button.clicked.connect(rename_character)
+window.del_char_button.clicked.connect(delete_character)
+init_characters()
 
 # ---------- Các hàm "làm việc gì" ----------
 def make_item(raw):                                    #nhóm xử lí dấu "/" tách âm tiết
@@ -1081,11 +1254,15 @@ class WaveformLoader(QObject):
 # HÀM XỬ LÍ LƯU FILE
 project = {"path": None}
 def project_to_dict():
+    store_current_character()                          
     return {
         "version": 1,
         "music": player.source().toLocalFile(),
         "lyrics": [raw_text(lyrics.item(r)) for r in range(lyrics.count())],
         "blocks": blocks,
+        "characters": characters_to_list(),            
+        "current_character": char_state["current"],
+        "basic": read_basic_settings(), 
     }
 
 def write_project(path):
@@ -1139,6 +1316,8 @@ def load_project():
         lyrics.addItem(make_item(line))
 
     blocks[:] = [list(b) for b in data["blocks"]]
+    load_characters(data.get("characters"), data.get("current_character"))
+    apply_basic_settings(data.get("basic") or {}) 
     timeline.update()
 
     music = data["music"]
@@ -1257,12 +1436,45 @@ def new_project():
         stop_recording()
     lyrics.clear()
     blocks.clear()
+    init_characters()
+
+    # ---------- Basic (dùng chung toàn project) ----------
+basic_spins = {                      # key lưu trong file -> tên widget
+    "res_w": "width_res_sbox_2",
+    "res_h": "height_res_box_2",
+    "line1_x": "line_1_x_box_2",
+    "line1_y": "line_1_y_box_2",
+    "line2_x": "line_2_x_box_2",
+    "line2_y": "line_2_y_box_2",
+    "step_in": "step_in_sbox_2",
+    "step_out": "step_out_sbox_2",
+}
+
+def read_basic_settings():
+    d = {key: getattr(window, name).value() for key, name in basic_spins.items()}
+    d["rtl"] = window.rtl_check_2.isChecked()
+    d["align_mode"] = window.align_mode_box.currentIndex()
+    return d
+
+def apply_basic_settings(d):
+    for key, name in basic_spins.items():
+        if key in d:
+            getattr(window, name).setValue(d[key])
+    if "rtl" in d:
+        window.rtl_check_2.setChecked(d["rtl"])
+
     project["path"] = None
     player.stop()
     player.setSource(QUrl())
     loader.reset()
     timeline.update()
     window.statusBar().showMessage("New project")
+
+    if "align_mode" in d:
+        window.align_mode_box.blockSignals(True)       # chặn để khỏi ghi đè X vừa nạp từ file
+        window.align_mode_box.setCurrentIndex(d["align_mode"])
+        window.align_mode_box.blockSignals(False)
+        update_align_mode()
 
 # ================ Undo / Redo ==================
 def take_snapshot():
@@ -1350,6 +1562,12 @@ class ThemeFilter(QObject):
 theme_filter = ThemeFilter()
 window.record_button.installEventFilter(theme_filter)
 
+def pre_roll():
+    return window.step_in_sbox_2.value() / 1000      # ms -> giây
+
+def break_hold():
+    return window.step_out_sbox_2.value() / 1000
+
 def row_times():
     starts, ends = {}, {}
     for text, start, end, row in blocks:
@@ -1364,7 +1582,8 @@ def break_time(k, starts, ends):
         return None
     if starts[k + 1] - ends[k] < BREAK_GAP:
         return None
-    return ends[k] + BREAK_HOLD
+    # giữ break_hold() giây rồi fade out, nhưng phải fade xong trước lúc dòng kế tiếp bắt đầu hát
+    return min(ends[k] + break_hold(), starts[k + 1] - FADE_OUT - FADE_IN)
 
 
 def section_end_out(k, starts, ends, total):
@@ -1372,20 +1591,22 @@ def section_end_out(k, starts, ends, total):
     if k not in ends:
         return None
     if k == total - 1:                       # hết lời
-        return ends[k] + BREAK_HOLD
+        return ends[k] + break_hold()
     return break_time(k, starts, ends)
 
 
 def show_in(n, starts, ends):
     """Lúc row n bắt đầu fade in. None nếu chưa biết."""
     if n < 2:
-        return -1e9                          # 2 line đầu hiện ngay từ đầu
+        if 0 not in starts:
+            return -1e9                      # chưa record dòng đầu: hiện luôn để căn layout
+        return starts[0] - pre_roll()        # 2 line đầu hiện trước lúc hát
     bt = break_time(n - 1, starts, ends)     # n là line đầu của đoạn mới
     if bt is not None:
-        return max(starts[n] - PRE_ROLL, bt + FADE_OUT)
+        return max(starts[n] - pre_roll(), bt + FADE_OUT)
     bt = break_time(n - 2, starts, ends)     # n là line thứ hai của đoạn mới
     if bt is not None:
-        return max(starts[n - 1] - PRE_ROLL, bt + FADE_OUT)
+        return max(starts[n - 1] - pre_roll(), bt + FADE_OUT)
     s = starts.get(n - 1)                    # bình thường: hiện sau khi line cũ fade out xong
     return None if s is None else s + FADE_OUT
 
@@ -1455,8 +1676,48 @@ def refresh_preview_text(*args):
 lyrics.model().rowsInserted.connect(refresh_preview_text)
 lyrics.model().rowsRemoved.connect(refresh_preview_text)
 lyrics.model().modelReset.connect(refresh_preview_text)
+
+window.step_in_sbox_2.valueChanged.connect(refresh_preview_text)
+window.step_out_sbox_2.valueChanged.connect(refresh_preview_text)
+
 player.positionChanged.connect(refresh_preview_text)
 refresh_preview_text()
+
+# ---------- Lyrics panel <-> Timeline ----------
+def row_at_time(seconds):
+    """Dòng đang ở vị trí này = dòng đã bắt đầu hát gần nhất. None nếu chưa tới dòng nào."""
+    starts, _ = row_times()
+    best = None
+    for row, start in starts.items():
+        if row < lyrics.count() and start <= seconds and (best is None or start > starts[best]):
+            best = row
+    return best
+
+def on_lyrics_clicked(item):
+    """Bấm vào 1 dòng lyrics: dừng nhạc, nhảy playhead tới đầu dòng đó (nếu đã record)."""
+    if rec["on"] or QApplication.keyboardModifiers() != Qt.NoModifier:
+        return                                   # đang record, hoặc đang giữ Ctrl/Shift để chọn nhiều dòng
+    player.pause()
+    start = row_times()[0].get(lyrics.row(item))
+    if start is None:
+        return                                   # dòng chưa record: chỉ dừng nhạc
+    timeline.position = start
+    timeline.follow_mode = "center"              # để timeline cuộn tới và đặt playhead ra giữa
+    timeline.update_view()
+    player.setPosition(int(start * 1000))
+
+def follow_timeline_with_lyrics(seconds):
+    """Rê chuột trên timeline: lyrics panel chọn và cuộn tới dòng tương ứng."""
+    if rec["on"]:
+        return
+    row = row_at_time(seconds)
+    if row is None or row == lyrics.currentRow():
+        return
+    lyrics.setCurrentRow(row)
+    lyrics.scrollToItem(lyrics.item(row), QAbstractItemView.PositionAtCenter)
+
+lyrics.itemClicked.connect(on_lyrics_clicked)
+timeline.seek_requested.connect(follow_timeline_with_lyrics)
 
 # ---------- Hiện cửa sổ ----------
 window.show()
