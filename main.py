@@ -1342,20 +1342,21 @@ class TimelineView(QWidget):
 
         self.draw_gaps(painter, palette, lane_h)
         for text, start, end, row in self.blocks:
-            x1 = self.time_to_x(start)
+            full_x1 = self.time_to_x(start)
             x2 = self.time_to_x(end)
-            if x2 < self.LABEL_WIDTH or x1 > w:
+            if x2 < self.LABEL_WIDTH or full_x1 > w:
                 continue
-            x1 = max(x1, self.LABEL_WIDTH)
+            x1 = max(full_x1, self.LABEL_WIDTH)
             lane = row % 2
             rect = QRectF(x1, lane * lane_h + 2, max(x2 - x1, 2), lane_h - 4)
+            text_rect = QRectF(full_x1, lane * lane_h + 2, max(x2 - full_x1, 2), lane_h - 4)
             painter.fillRect(rect, palette.color(QPalette.ColorRole.Highlight))
             painter.setPen(palette.color(QPalette.ColorRole.Highlight).darker(160))
             painter.drawRect(rect)
             painter.save()
             painter.setClipRect(rect)
             painter.setPen(palette.color(QPalette.ColorRole.HighlightedText))
-            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+            painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, text)
             painter.restore()
 
         if self.peaks_left:
