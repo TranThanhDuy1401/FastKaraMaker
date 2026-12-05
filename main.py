@@ -3,9 +3,9 @@ import math
 import json
 import os
 import time
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent
+from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent, QRect
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
 from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF
 from PySide6.QtSvg import QSvgRenderer
@@ -24,13 +24,35 @@ Style: Line2,Arial,48,&H0000FFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,1
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"""
 
+class VideoPreview(QFrame):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.video_w = 1920
+        self.video_h = 1080
+
+    def video_rect(self):
+        scale = min(self.width() / self.video_w, self.height() / self.video_h)
+        w = int(self.video_w * scale)
+        h = int(self.video_h * scale)
+        x = (self.width() - w) // 2
+        y = (self.height() - h) // 2
+        return QRect(x, y, w, h)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.fillRect(self.video_rect(), QColor(0, 0, 0))
+
 
 # ---------- Khởi động app và nạp giao diện ----------
 app = QApplication(sys.argv)
 
 ui_file = QFile("karaoke-maker-ui.ui")
 ui_file.open(QFile.ReadOnly)
-window = QUiLoader().load(ui_file)
+ui_loader = QUiLoader()
+ui_loader.registerCustomWidget(VideoPreview)
+window = ui_loader.load(ui_file)
+print(type(window.video_preview_frame))
 ui_file.close()
 
 # Lấy các mảnh giao diện đã vẽ trong Designer

@@ -6,8 +6,8 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>1814</width>
-    <height>1080</height>
+    <width>1932</width>
+    <height>950</height>
    </rect>
   </property>
   <property name="windowTitle">
@@ -22,34 +22,43 @@
    </property>
    <property name="maximumSize">
     <size>
-     <width>1920</width>
-     <height>1027</height>
+     <width>16777215</width>
+     <height>16777215</height>
     </size>
    </property>
-   <layout class="QVBoxLayout" name="verticalLayout_2">
+   <layout class="QVBoxLayout" name="verticalLayout_2" stretch="1,1">
     <item>
-     <layout class="QHBoxLayout" name="main_things_frame">
+     <layout class="QHBoxLayout" name="main_things_frame" stretch="0,0,0">
+      <property name="spacing">
+       <number>6</number>
+      </property>
+      <property name="topMargin">
+       <number>0</number>
+      </property>
+      <property name="bottomMargin">
+       <number>0</number>
+      </property>
       <item>
        <widget class="QWidget" name="lyrics_panel" native="true">
         <property name="sizePolicy">
          <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
-          <horstretch>4</horstretch>
+          <horstretch>2</horstretch>
           <verstretch>0</verstretch>
          </sizepolicy>
         </property>
         <property name="maximumSize">
          <size>
-          <width>16777215</width>
-          <height>600</height>
+          <width>500</width>
+          <height>450</height>
          </size>
         </property>
         <layout class="QVBoxLayout" name="verticalLayout_4">
          <item>
           <widget class="QListWidget" name="lyrics_list">
            <property name="sizePolicy">
-            <sizepolicy hsizetype="Preferred" vsizetype="Expanding">
-             <horstretch>1</horstretch>
-             <verstretch>0</verstretch>
+            <sizepolicy hsizetype="Preferred" vsizetype="Minimum">
+             <horstretch>0</horstretch>
+             <verstretch>2</verstretch>
             </sizepolicy>
            </property>
            <property name="font">
@@ -81,15 +90,15 @@
       <item>
        <widget class="QFrame" name="video_preview_frame">
         <property name="sizePolicy">
-         <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
-          <horstretch>10</horstretch>
+         <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
+          <horstretch>5</horstretch>
           <verstretch>0</verstretch>
          </sizepolicy>
         </property>
         <property name="maximumSize">
          <size>
-          <width>1920</width>
-          <height>1080</height>
+          <width>16777215</width>
+          <height>16777215</height>
          </size>
         </property>
         <property name="frameShape">
@@ -103,7 +112,7 @@
       <item>
        <widget class="QWidget" name="settings_panel" native="true">
         <property name="sizePolicy">
-         <sizepolicy hsizetype="Maximum" vsizetype="Maximum">
+         <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
           <horstretch>5</horstretch>
           <verstretch>0</verstretch>
          </sizepolicy>
@@ -117,7 +126,7 @@
         <property name="maximumSize">
          <size>
           <width>16777215</width>
-          <height>600</height>
+          <height>16777215</height>
          </size>
         </property>
         <property name="styleSheet">
@@ -222,6 +231,19 @@ QGroupBox {
                </property>
               </widget>
              </item>
+             <item>
+              <spacer name="char_spacer_right">
+               <property name="orientation">
+                <enum>Qt::Orientation::Horizontal</enum>
+               </property>
+               <property name="sizeHint" stdset="0">
+                <size>
+                 <width>40</width>
+                 <height>20</height>
+                </size>
+               </property>
+              </spacer>
+             </item>
             </layout>
            </item>
            <item>
@@ -236,6 +258,9 @@ QGroupBox {
               <layout class="QVBoxLayout" name="verticalLayout_basic">
                <item>
                 <widget class="QScrollArea" name="scrollArea">
+                 <property name="verticalScrollBarPolicy">
+                  <enum>Qt::ScrollBarPolicy::ScrollBarAsNeeded</enum>
+                 </property>
                  <property name="widgetResizable">
                   <bool>true</bool>
                  </property>
@@ -284,7 +309,7 @@ QGroupBox {
                        <widget class="QLabel" name="width_res_2">
                         <property name="maximumSize">
                          <size>
-                          <width>16777215</width>
+                          <width>50</width>
                           <height>30</height>
                          </size>
                         </property>
@@ -316,7 +341,7 @@ QGroupBox {
                        <widget class="QLabel" name="height_res_2">
                         <property name="maximumSize">
                          <size>
-                          <width>16777215</width>
+                          <width>50</width>
                           <height>30</height>
                          </size>
                         </property>
@@ -391,7 +416,7 @@ QGroupBox {
                        <widget class="QLabel" name="line_1_x_label_2">
                         <property name="maximumSize">
                          <size>
-                          <width>16777215</width>
+                          <width>30</width>
                           <height>30</height>
                          </size>
                         </property>
@@ -423,7 +448,7 @@ QGroupBox {
                        <widget class="QLabel" name="line_1_y_label_2">
                         <property name="maximumSize">
                          <size>
-                          <width>16777215</width>
+                          <width>30</width>
                           <height>30</height>
                          </size>
                         </property>
@@ -468,7 +493,7 @@ QGroupBox {
                        <widget class="QLabel" name="line_2_x_label_2">
                         <property name="maximumSize">
                          <size>
-                          <width>16777215</width>
+                          <width>30</width>
                           <height>30</height>
                          </size>
                         </property>
@@ -500,7 +525,7 @@ QGroupBox {
                        <widget class="QLabel" name="line_2_y_label_2">
                         <property name="maximumSize">
                          <size>
-                          <width>16777215</width>
+                          <width>30</width>
                           <height>30</height>
                          </size>
                         </property>
@@ -557,7 +582,7 @@ QGroupBox {
                        <widget class="QLabel" name="step_in_label_2">
                         <property name="maximumSize">
                          <size>
-                          <width>16777215</width>
+                          <width>30</width>
                           <height>30</height>
                          </size>
                         </property>
@@ -620,19 +645,6 @@ QGroupBox {
                      </layout>
                     </widget>
                    </item>
-                   <item>
-                    <spacer name="verticalSpacer">
-                     <property name="orientation">
-                      <enum>Qt::Orientation::Vertical</enum>
-                     </property>
-                     <property name="sizeHint" stdset="0">
-                      <size>
-                       <width>20</width>
-                       <height>40</height>
-                      </size>
-                     </property>
-                    </spacer>
-                   </item>
                   </layout>
                  </widget>
                 </widget>
@@ -646,213 +658,334 @@ QGroupBox {
               <attribute name="title">
                <string>Text</string>
               </attribute>
-              <widget class="QGroupBox" name="font_box">
-               <property name="geometry">
-                <rect>
-                 <x>10</x>
-                 <y>10</y>
-                 <width>301</width>
-                 <height>181</height>
-                </rect>
-               </property>
-               <property name="title">
-                <string>Font</string>
-               </property>
-               <widget class="QLabel" name="font_name_label">
-                <property name="geometry">
-                 <rect>
-                  <x>10</x>
-                  <y>30</y>
-                  <width>71</width>
-                  <height>18</height>
-                 </rect>
-                </property>
-                <property name="text">
-                 <string>Font name</string>
-                </property>
-               </widget>
-               <widget class="QFontComboBox" name="font_change_box">
-                <property name="geometry">
-                 <rect>
-                  <x>120</x>
-                  <y>20</y>
-                  <width>171</width>
-                  <height>32</height>
-                 </rect>
-                </property>
-               </widget>
-               <widget class="QLabel" name="font_size_label">
-                <property name="geometry">
-                 <rect>
-                  <x>10</x>
-                  <y>70</y>
-                  <width>71</width>
-                  <height>18</height>
-                 </rect>
-                </property>
-                <property name="text">
-                 <string>Size</string>
-                </property>
-               </widget>
-               <widget class="QSpinBox" name="font_size_sbox">
-                <property name="geometry">
-                 <rect>
-                  <x>120</x>
-                  <y>60</y>
-                  <width>52</width>
-                  <height>32</height>
-                 </rect>
-                </property>
-                <property name="minimum">
-                 <number>0</number>
-                </property>
-                <property name="maximum">
-                 <number>10000</number>
-                </property>
-                <property name="value">
-                 <number>32</number>
-                </property>
-               </widget>
-               <widget class="QCheckBox" name="bold_checkbox">
-                <property name="geometry">
-                 <rect>
-                  <x>120</x>
-                  <y>100</y>
-                  <width>84</width>
-                  <height>22</height>
-                 </rect>
-                </property>
-                <property name="text">
-                 <string>Bold</string>
-                </property>
-               </widget>
-               <widget class="QLabel" name="font_aspect_label">
-                <property name="geometry">
-                 <rect>
-                  <x>10</x>
-                  <y>150</y>
-                  <width>71</width>
-                  <height>18</height>
-                 </rect>
-                </property>
-                <property name="text">
-                 <string>Aspect</string>
-                </property>
-               </widget>
-               <widget class="QSpinBox" name="font_aspect_sbox">
-                <property name="geometry">
-                 <rect>
-                  <x>120</x>
-                  <y>140</y>
-                  <width>71</width>
-                  <height>32</height>
-                 </rect>
-                </property>
-                <property name="suffix">
-                 <string>%</string>
-                </property>
-                <property name="maximum">
-                 <number>300</number>
-                </property>
-                <property name="value">
-                 <number>100</number>
-                </property>
-               </widget>
-              </widget>
-              <widget class="QGroupBox" name="unsung_lyrics_box">
-               <property name="geometry">
-                <rect>
-                 <x>10</x>
-                 <y>200</y>
-                 <width>301</width>
-                 <height>181</height>
-                </rect>
-               </property>
-               <property name="title">
-                <string>Unsung Lyrics</string>
-               </property>
-               <widget class="QLabel" name="unsung_fill_label">
-                <property name="geometry">
-                 <rect>
-                  <x>10</x>
-                  <y>30</y>
-                  <width>58</width>
-                  <height>18</height>
-                 </rect>
-                </property>
-                <property name="text">
-                 <string>Fill</string>
-                </property>
-               </widget>
-               <widget class="QLabel" name="unsung_stroke_label">
-                <property name="geometry">
-                 <rect>
-                  <x>10</x>
-                  <y>70</y>
-                  <width>58</width>
-                  <height>18</height>
-                 </rect>
-                </property>
-                <property name="text">
-                 <string>Stroke</string>
-                </property>
-               </widget>
-               <widget class="QLabel" name="unsung_stroke_w_label">
-                <property name="geometry">
-                 <rect>
-                  <x>10</x>
-                  <y>110</y>
-                  <width>91</width>
-                  <height>18</height>
-                 </rect>
-                </property>
-                <property name="text">
-                 <string>Stroke width</string>
-                </property>
-               </widget>
-               <widget class="QPushButton" name="unsung_fill_button">
-                <property name="geometry">
-                 <rect>
-                  <x>80</x>
-                  <y>20</y>
-                  <width>31</width>
-                  <height>34</height>
-                 </rect>
-                </property>
-                <property name="text">
-                 <string/>
-                </property>
-               </widget>
-               <widget class="QPushButton" name="unsung_stroke_button">
-                <property name="geometry">
-                 <rect>
-                  <x>80</x>
-                  <y>60</y>
-                  <width>31</width>
-                  <height>34</height>
-                 </rect>
-                </property>
-                <property name="text">
-                 <string/>
-                </property>
-               </widget>
-               <widget class="QSpinBox" name="unsung_stroke_w_sbox">
-                <property name="geometry">
-                 <rect>
-                  <x>100</x>
-                  <y>100</y>
-                  <width>52</width>
-                  <height>32</height>
-                 </rect>
-                </property>
-                <property name="maximum">
-                 <number>100</number>
-                </property>
-                <property name="value">
-                 <number>2</number>
-                </property>
-               </widget>
-              </widget>
+              <layout class="QVBoxLayout" name="verticalLayout_text">
+               <item>
+                <widget class="QScrollArea" name="text_scroll_area">
+                 <property name="frameShape">
+                  <enum>QFrame::Shape::NoFrame</enum>
+                 </property>
+                 <property name="verticalScrollBarPolicy">
+                  <enum>Qt::ScrollBarPolicy::ScrollBarAsNeeded</enum>
+                 </property>
+                 <property name="widgetResizable">
+                  <bool>true</bool>
+                 </property>
+                 <widget class="QWidget" name="text_scroll_contents">
+                  <layout class="QVBoxLayout" name="verticalLayout_text_contents">
+                   <item>
+                    <widget class="QGroupBox" name="font_box">
+                     <property name="title">
+                      <string>Font</string>
+                     </property>
+                     <layout class="QGridLayout" name="gridLayout_font">
+                      <item row="3" column="1">
+                       <widget class="QSpinBox" name="font_aspect_sbox">
+                        <property name="minimumSize">
+                         <size>
+                          <width>0</width>
+                          <height>30</height>
+                         </size>
+                        </property>
+                        <property name="suffix">
+                         <string>%</string>
+                        </property>
+                        <property name="maximum">
+                         <number>300</number>
+                        </property>
+                        <property name="value">
+                         <number>100</number>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="0" column="0">
+                       <widget class="QLabel" name="font_name_label">
+                        <property name="maximumSize">
+                         <size>
+                          <width>80</width>
+                          <height>16777215</height>
+                         </size>
+                        </property>
+                        <property name="text">
+                         <string>Font name</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="2" column="1">
+                       <widget class="QCheckBox" name="bold_checkbox">
+                        <property name="text">
+                         <string>Bold</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="0" column="1">
+                       <widget class="QFontComboBox" name="font_change_box">
+                        <property name="sizePolicy">
+                         <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
+                          <horstretch>0</horstretch>
+                          <verstretch>0</verstretch>
+                         </sizepolicy>
+                        </property>
+                        <property name="minimumSize">
+                         <size>
+                          <width>0</width>
+                          <height>30</height>
+                         </size>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="3" column="0">
+                       <widget class="QLabel" name="font_aspect_label">
+                        <property name="maximumSize">
+                         <size>
+                          <width>80</width>
+                          <height>16777215</height>
+                         </size>
+                        </property>
+                        <property name="text">
+                         <string>Aspect</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="1" column="1">
+                       <widget class="QSpinBox" name="font_size_sbox">
+                        <property name="minimumSize">
+                         <size>
+                          <width>0</width>
+                          <height>30</height>
+                         </size>
+                        </property>
+                        <property name="minimum">
+                         <number>0</number>
+                        </property>
+                        <property name="maximum">
+                         <number>10000</number>
+                        </property>
+                        <property name="value">
+                         <number>32</number>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="1" column="0">
+                       <widget class="QLabel" name="font_size_label">
+                        <property name="maximumSize">
+                         <size>
+                          <width>80</width>
+                          <height>16777215</height>
+                         </size>
+                        </property>
+                        <property name="text">
+                         <string>Size</string>
+                        </property>
+                       </widget>
+                      </item>
+                     </layout>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QGroupBox" name="unsung_lyrics_box">
+                     <property name="title">
+                      <string>Unsung Lyrics</string>
+                     </property>
+                     <layout class="QGridLayout" name="gridLayout_unsung_lyrics">
+                      <item row="0" column="0">
+                       <widget class="QLabel" name="unsung_lyrics_fill_label">
+                        <property name="maximumSize">
+                         <size>
+                          <width>30</width>
+                          <height>16777215</height>
+                         </size>
+                        </property>
+                        <property name="text">
+                         <string>Fill</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="2" column="1">
+                       <widget class="QSpinBox" name="unsung_lyrics_stroke_w_sbox">
+                        <property name="minimumSize">
+                         <size>
+                          <width>0</width>
+                          <height>30</height>
+                         </size>
+                        </property>
+                        <property name="maximumSize">
+                         <size>
+                          <width>60</width>
+                          <height>16777215</height>
+                         </size>
+                        </property>
+                        <property name="maximum">
+                         <number>100</number>
+                        </property>
+                        <property name="value">
+                         <number>2</number>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="1" column="1">
+                       <widget class="QPushButton" name="unsung_lyrics_stroke_button">
+                        <property name="sizePolicy">
+                         <sizepolicy hsizetype="Minimum" vsizetype="Preferred">
+                          <horstretch>0</horstretch>
+                          <verstretch>0</verstretch>
+                         </sizepolicy>
+                        </property>
+                        <property name="minimumSize">
+                         <size>
+                          <width>20</width>
+                          <height>0</height>
+                         </size>
+                        </property>
+                        <property name="maximumSize">
+                         <size>
+                          <width>35</width>
+                          <height>16777215</height>
+                         </size>
+                        </property>
+                        <property name="text">
+                         <string/>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="1" column="0">
+                       <widget class="QLabel" name="unsung_lyrics_stroke_label">
+                        <property name="text">
+                         <string>Stroke</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="0" column="1">
+                       <widget class="QPushButton" name="unsung_lyrics_fill_button">
+                        <property name="sizePolicy">
+                         <sizepolicy hsizetype="Minimum" vsizetype="Preferred">
+                          <horstretch>0</horstretch>
+                          <verstretch>0</verstretch>
+                         </sizepolicy>
+                        </property>
+                        <property name="minimumSize">
+                         <size>
+                          <width>10</width>
+                          <height>0</height>
+                         </size>
+                        </property>
+                        <property name="maximumSize">
+                         <size>
+                          <width>35</width>
+                          <height>16777215</height>
+                         </size>
+                        </property>
+                        <property name="text">
+                         <string/>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="2" column="0">
+                       <widget class="QLabel" name="unsung_lyrics_stroke_w_label">
+                        <property name="text">
+                         <string>Stroke width</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="1" column="2">
+                       <spacer name="unsung_options_spacer">
+                        <property name="orientation">
+                         <enum>Qt::Orientation::Horizontal</enum>
+                        </property>
+                        <property name="sizeHint" stdset="0">
+                         <size>
+                          <width>40</width>
+                          <height>20</height>
+                         </size>
+                        </property>
+                       </spacer>
+                      </item>
+                     </layout>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QGroupBox" name="sung_lyrics_box">
+                     <property name="title">
+                      <string>Sung Lyrics</string>
+                     </property>
+                     <layout class="QGridLayout" name="gridLayout_4">
+                      <item row="1" column="1">
+                       <widget class="QPushButton" name="sung_lyrics_stroke_button">
+                        <property name="text">
+                         <string/>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="2" column="1">
+                       <widget class="QSpinBox" name="sung_lyrics_stroke_w_sbox">
+                        <property name="minimumSize">
+                         <size>
+                          <width>0</width>
+                          <height>30</height>
+                         </size>
+                        </property>
+                        <property name="maximumSize">
+                         <size>
+                          <width>60</width>
+                          <height>16777215</height>
+                         </size>
+                        </property>
+                        <property name="maximum">
+                         <number>100</number>
+                        </property>
+                        <property name="value">
+                         <number>2</number>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="0" column="0">
+                       <widget class="QLabel" name="sung_lyrics_fill_label">
+                        <property name="text">
+                         <string>Fill</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="1" column="0">
+                       <widget class="QLabel" name="sung_lyrics_stroke_label">
+                        <property name="text">
+                         <string>Stroke</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="0" column="1">
+                       <widget class="QPushButton" name="sung_lyrics_fill_button">
+                        <property name="text">
+                         <string/>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="2" column="0">
+                       <widget class="QLabel" name="sung_lyrics_stroke_w_label">
+                        <property name="text">
+                         <string>Stroke width</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="1" column="2">
+                       <spacer name="sung_options_spacer">
+                        <property name="orientation">
+                         <enum>Qt::Orientation::Horizontal</enum>
+                        </property>
+                        <property name="sizeHint" stdset="0">
+                         <size>
+                          <width>40</width>
+                          <height>20</height>
+                         </size>
+                        </property>
+                       </spacer>
+                      </item>
+                     </layout>
+                    </widget>
+                   </item>
+                  </layout>
+                 </widget>
+                </widget>
+               </item>
+              </layout>
              </widget>
              <widget class="QWidget" name="advanced_tab">
               <attribute name="title">
@@ -871,21 +1004,21 @@ QGroupBox {
     <item>
      <widget class="QFrame" name="timeline_frame">
       <property name="sizePolicy">
-       <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+       <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
         <horstretch>0</horstretch>
-        <verstretch>0</verstretch>
+        <verstretch>2</verstretch>
        </sizepolicy>
       </property>
       <property name="minimumSize">
        <size>
         <width>0</width>
-        <height>250</height>
+        <height>150</height>
        </size>
       </property>
       <property name="maximumSize">
        <size>
         <width>16777215</width>
-        <height>400</height>
+        <height>16777215</height>
        </size>
       </property>
       <property name="frameShape">
@@ -1121,6 +1254,12 @@ QGroupBox {
        </item>
        <item>
         <widget class="QFrame" name="timeline_view">
+         <property name="minimumSize">
+          <size>
+           <width>0</width>
+           <height>0</height>
+          </size>
+         </property>
          <property name="frameShape">
           <enum>QFrame::Shape::Box</enum>
          </property>
