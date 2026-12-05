@@ -15,6 +15,10 @@ from array import array
 FADE_OUT = 0.25
 FADE_IN = 0.25
 
+CD_FADE = 0.25     # thời gian fade riêng của countdown signal
+
+REPLACE_AT = 0.3   # line kế đã hát được bao nhiêu phần (0.3 = 30%) thì line cũ mới đổi
+
 FADE_IN = 0.25
 BREAK_GAP = 4.0    # khoảng lặng giữa 2 đoạn từ bao nhiêu giây trở lên thì tính là dạo nhạc
 
@@ -85,11 +89,13 @@ class VideoPreview(QFrame):
         self.cd_last_alpha = 1.0   # độ mờ riêng của chấm cuối (dùng cho Fade)
 
         self.cd_use_char = False   # True = lấy màu theo character của dòng
+        self.cd_pixmap = None
         self.cd_row = 0            # dòng đang có countdown signal
         
         self.ci_provider = None    # hàm (row) -> True nếu dòng đó có Character Indicator
         self.ci_size = 40
         self.ci_stroke_w = 2
+        self.ci_pixmap = None
 
     def video_rect(self):
         scale = min(self.width() / self.video_w, self.height() / self.video_h)
@@ -199,9 +205,17 @@ class VideoPreview(QFrame):
         self.cd_use_char = use_char
         self.update()
 
+    def set_countdown_pixmap(self, pixmap):
+        self.cd_pixmap = pixmap
+        self.update()
+
     def set_ci_style(self, size, stroke_w):
         self.ci_size = size
         self.ci_stroke_w = stroke_w
+        self.update()
+
+    def set_ci_pixmap(self, pixmap):
+        self.ci_pixmap = pixmap
         self.update()    
 
     def set_countdown(self, visible, total, alpha, row, last_alpha=1.0):
@@ -303,17 +317,27 @@ class VideoPreview(QFrame):
             painter.setOpacity(self.alphas[index])
             painter.translate(rect.x() + x * scale, rect.y() + y * scale)
             if self.ci_provider and self.ci_provider(self.line_rows[index]):
+                ci_pix = self.ci_pixmap
                 left = self.align_offset(index, metrics, text) * st["aspect"] / 100
                 radius = self.ci_size * scale / 2
-                border = self.ci_stroke_w * scale
+                border = 0 if ci_pix is not None else self.ci_stroke_w * scale
                 gap = max(6 * scale, self.ci_size * scale * 0.3)
                 cx = left - gap - radius - border
                 cy = -(metrics.capHeight() or metrics.ascent() * 0.7) / 2
-                painter.setPen(Qt.NoPen)
-                painter.setBrush(st["sung_stroke"])
-                painter.drawEllipse(QPointF(cx, cy), radius + border, radius + border)
-                painter.setBrush(st["sung_fill"])
-                painter.drawEllipse(QPointF(cx, cy), radius, radius)
+                if ci_pix is not None:
+                    painter.setRenderHint(QPainter.SmoothPixmapTransform)
+                    side = self.ci_size * scale
+                    factor = min(side / ci_pix.width(), side / ci_pix.height())
+                    target_w = ci_pix.width() * factor
+                    target_h = ci_pix.height() * factor
+                    target = QRectF(cx - target_w / 2, cy - target_h / 2, target_w, target_h)
+                    painter.drawPixmap(target, ci_pix, QRectF(ci_pix.rect()))
+                else:
+                    painter.setPen(Qt.NoPen)
+                    painter.setBrush(st["sung_stroke"])
+                    painter.drawEllipse(QPointF(cx, cy), radius + border, radius + border)
+                    painter.setBrush(st["sung_fill"])
+                    painter.drawEllipse(QPointF(cx, cy), radius, radius)
             painter.scale(st["aspect"] / 100, 1)
             painter.translate(self.align_offset(index, metrics, text), 0)
             path, unsung_outline, sung_outline = self.line_paths(
@@ -338,13 +362,24 @@ class VideoPreview(QFrame):
             radius = self.cd_size * scale / 2
             border = self.cd_stroke_w * scale
             spacing = self.cd_size * 1.5
+            pix = self.cd_pixmap
+            if pix is not None:
+                painter.setRenderHint(QPainter.SmoothPixmapTransform)
+                side = self.cd_size * scale
+                factor = min(side / pix.width(), side / pix.height())
+                target_w = pix.width() * factor
+                target_h = pix.height() * factor
             for i in range(self.cd_visible):
                 dot_alpha = self.cd_alpha
                 if i == self.cd_visible - 1:              # chấm cuối cùng (đang biến mất)
                     dot_alpha *= self.cd_last_alpha
                 painter.setOpacity(dot_alpha)
-                cx = rect.x() + (self.cd_x + (i - (self.cd_total - 1) / 2) * spacing) * scale
+                cx = rect.x() + (self.cd_x + i * spacing) * scale
                 cy = rect.y() + self.cd_y * scale
+                if pix is not None:
+                    target = QRectF(cx - target_w / 2, cy - target_h / 2, target_w, target_h)
+                    painter.drawPixmap(target, pix, QRectF(pix.rect()))
+                    continue
                 painter.setPen(Qt.NoPen)
                 painter.setBrush(self.cd_stroke)
                 painter.drawEllipse(QPointF(cx, cy), radius + border, radius + border)
@@ -2085,6 +2120,9 @@ def section_end_out(k, starts, ends, total):
         return ends[k] + break_hold()
     return break_time(k, starts, ends)
 
+def swap_time(k, starts, ends):
+    """Lúc line k đã hát được REPLACE_AT phần: line cũ cùng ngăn bắt đầu đổi."""
+    return starts[k] + REPLACE_AT * (ends[k] - starts[k])
 
 def show_in(n, starts, ends):
     """Lúc row n bắt đầu fade in. None nếu chưa biết."""
@@ -2098,8 +2136,9 @@ def show_in(n, starts, ends):
     bt = break_time(n - 2, starts, ends)     # n là line thứ hai của đoạn mới
     if bt is not None:
         return max(appear_time(n - 1, starts), bt + FADE_OUT)
-    s = starts.get(n - 1)                    # bình thường: hiện sau khi line cũ fade out xong
-    return None if s is None else s + FADE_OUT
+    if (n - 1) not in starts or (n - 1) not in ends:
+        return None                          # line trước chưa record xong: chưa biết
+    return swap_time(n - 1, starts, ends) + FADE_OUT      # hiện sau khi line cũ mờ xong
 
 
 def show_out(r, starts, ends, total):
@@ -2110,8 +2149,8 @@ def show_out(r, starts, ends, total):
     t = section_end_out(r + 1, starts, ends, total)    # r là line kế cuối của đoạn
     if t is not None:
         return t
-    if r + 2 < total and (r + 1) in starts:            # bình thường: fade khi line kế bắt đầu hát
-        return starts[r + 1]
+    if r + 2 < total and (r + 1) in starts and (r + 1) in ends:      # bình thường: fade khi line kế hát được REPLACE_AT
+        return swap_time(r + 1, starts, ends)
     return None
 
 
@@ -2122,9 +2161,11 @@ def slot_state(slot, now, starts, ends, total):
         t_in = show_in(r, starts, ends)
         if t_in is None or t_in > now:
             break
-        alpha = min(1.0, (now - t_in) / FADE_IN)
+        alpha = 1.0 if FADE_IN <= 0 else min(1.0, (now - t_in) / FADE_IN)
         t_out = show_out(r, starts, ends, total)
         if t_out is not None and now >= t_out:
+            if FADE_OUT <= 0:
+                continue
             alpha = min(alpha, 1.0 - (now - t_out) / FADE_OUT)
             if alpha <= 0:
                 continue
@@ -2166,8 +2207,8 @@ def countdown_state(now, starts, ends):
         remain = end - now
         visible = min(total, math.ceil(remain))
         if fade:
-            alpha = min(1.0, (now - t_in) / FADE_IN)
-            last_alpha = max(0.0, min(1.0, (remain - (visible - 1)) / FADE_OUT))
+            alpha = min(1.0, (now - t_in) / CD_FADE)
+            last_alpha = max(0.0, min(1.0, (remain - (visible - 1)) / CD_FADE))
         else:
             alpha = 1.0
             last_alpha = 1.0
@@ -2244,9 +2285,14 @@ refresh_preview_text()
 cd_style = {"fill": QColor(255, 255, 255), "stroke": QColor(0, 0, 0)}
 cd_color_buttons = {"fill": window.cd_color_button, "stroke": window.cd_stroke_button}
 
+cd_image = {"path": "", "pixmap": None}
+
 def update_countdown_style(*args):
     use_char = window.cd_color_mode_box.currentIndex() == 1
     window.cd_color_button.setEnabled(not use_char)
+    custom = window.cd_type_box.currentIndex() == 1
+    pixmap = cd_image["pixmap"] if custom else None
+    window.video_preview_frame.set_countdown_pixmap(pixmap)
     window.video_preview_frame.set_countdown_style(
         window.cd_x_sbox.value(), window.cd_y_sbox.value(), window.cd_size_sbox.value(),
         cd_style["fill"], cd_style["stroke"], window.cd_stroke_w_sbox.value(), use_char)
@@ -2268,11 +2314,44 @@ for box in (window.cd_x_sbox, window.cd_y_sbox, window.cd_size_sbox, window.cd_s
     box.valueChanged.connect(update_countdown_style)
 
 window.cd_color_mode_box.currentIndexChanged.connect(update_countdown_style)
+window.cd_type_box.currentIndexChanged.connect(update_countdown_style)
 window.cd_transition_box.currentIndexChanged.connect(refresh_preview_text)
 window.cd_count_sbox.valueChanged.connect(refresh_preview_text)
 window.cd_duration_sbox.valueChanged.connect(refresh_preview_text)
 update_countdown_style()
 
+
+
+def load_cd_image(path):
+    pixmap = QPixmap(path)
+    if pixmap.isNull():
+        return False
+    cd_image["path"] = path
+    cd_image["pixmap"] = pixmap
+    window.cd_image_label.setText(os.path.basename(path))
+    return True
+
+def pick_cd_image():
+    path, _ = QFileDialog.getOpenFileName(
+        window, "Choose countdown image", "",
+        "Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp);;All files (*)")
+    if not path:
+        return
+    if not load_cd_image(path):
+        QMessageBox.warning(window, "Countdown image", "Can't open this image.")
+        return
+    update_countdown_style()
+    on_setting_changed()
+
+window.cd_image_button.clicked.connect(pick_cd_image)
+
+def update_cd_type(*args):
+    custom = window.cd_type_box.currentIndex() == 1
+    window.cd_image_button.setEnabled(custom)
+    window.cd_image_label.setEnabled(custom)
+
+window.cd_type_box.currentIndexChanged.connect(update_cd_type)
+update_cd_type()
 
 # ---------- Character Indicator ----------
 def row_has_ci(row):
@@ -2281,12 +2360,65 @@ def row_has_ci(row):
 
 window.video_preview_frame.ci_provider = row_has_ci
 
+ci_image = {"path": "", "pixmap": None}
+
 def update_ci_style(*args):
+    custom = window.ci_type_box.currentIndex() == 1
+    pixmap = ci_image["pixmap"] if custom else None
+    window.video_preview_frame.set_ci_pixmap(pixmap)
     window.video_preview_frame.set_ci_style(window.ci_size_sbox.value(), window.ci_stroke_sbox.value())
 
 window.ci_size_sbox.valueChanged.connect(update_ci_style)
 window.ci_stroke_sbox.valueChanged.connect(update_ci_style)
 update_ci_style()
+
+def load_ci_image(path):
+    pixmap = QPixmap(path)
+    if pixmap.isNull():
+        return False
+    ci_image["path"] = path
+    ci_image["pixmap"] = pixmap
+    window.ci_image_label.setText(os.path.basename(path))
+    return True
+
+def pick_ci_image():
+    path, _ = QFileDialog.getOpenFileName(
+        window, "Choose character indicator image", "",
+        "Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp);;All files (*)")
+    if not path:
+        return
+    if not load_ci_image(path):
+        QMessageBox.warning(window, "Character Indicator", "Can't open this image.")
+        return
+    update_ci_style()
+    on_setting_changed()
+
+window.ci_image_button.clicked.connect(pick_ci_image)
+
+def update_ci_type(*args):
+    custom = window.ci_type_box.currentIndex() == 1
+    window.ci_image_button.setEnabled(custom)
+    window.ci_image_label.setEnabled(custom)
+    window.ci_stroke_sbox.setEnabled(not custom)
+    window.ci_stroke_label.setEnabled(not custom)
+
+window.ci_type_box.currentIndexChanged.connect(update_ci_type)
+window.ci_type_box.currentIndexChanged.connect(update_ci_style)
+update_ci_type()
+
+def update_transition(*args):
+    global FADE_IN, FADE_OUT
+    fade = window.transition_type_box.currentIndex() == 1       # 0 = Default (cắt), 1 = Fade
+    window.transition_duration_sbox.setEnabled(fade)
+    if fade:
+        FADE_OUT = FADE_IN = window.transition_duration_sbox.value() / 1000 / 2
+    else:
+        FADE_OUT = FADE_IN = 0.0
+    refresh_preview_text()
+
+window.transition_type_box.currentIndexChanged.connect(update_transition)
+window.transition_duration_sbox.valueChanged.connect(update_transition)
+update_transition()
 
 # ---------- Advanced (lưu / nạp) ----------
 adv_spins = {                        # key lưu trong file -> tên widget
@@ -2333,6 +2465,7 @@ def apply_advanced_settings(d):
             cd_color_buttons[color_key].setStyleSheet(f"background-color: {cd_style[color_key].name()};")
     update_countdown_style()        # đồng bộ preview + bật/tắt nút màu theo chế độ
     update_ci_style()               # Character Indicator cũng phải cập nhật lại
+    update_transition()             # nạp xong thì áp lại kiểu chuyển dòng
 
 # ---------- Lyrics panel <-> Timeline ----------
 def row_at_time(seconds):
