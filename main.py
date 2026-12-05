@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QS
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent, QRect
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
-from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF
+from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF, QFont
 from PySide6.QtSvg import QSvgRenderer
 from array import array
 
@@ -29,6 +29,11 @@ class VideoPreview(QFrame):
         super().__init__(parent)
         self.video_w = 1920
         self.video_h = 1080
+        self.lines = [["Line 1 sample", 640, 600], ["Line 2 sample", 640, 670]]
+        self.font_family = "Noto Sans"
+        self.font_size = 32
+        self.font_bold = True
+        self.font_aspect = 100
 
     def video_rect(self):
         scale = min(self.width() / self.video_w, self.height() / self.video_h)
@@ -38,10 +43,48 @@ class VideoPreview(QFrame):
         y = (self.height() - h) // 2
         return QRect(x, y, w, h)
 
-    def paintEvent(self, event):
+    def set_resolution(self, w, h):
+        self.video_w = max(1, w)
+        self.video_h = max(1, h)
+        self.update()
+
+    def set_line_pos(self, index, x, y):
+        self.lines[index][1] = x
+        self.lines[index][2] = y
+        self.update()        
+
+    def set_font_settings(self, family, size, bold, aspect):
+        self.font_family = family
+        self.font_size = max(1, size)
+        self.font_bold = bold
+        self.font_aspect = max(1, aspect)
+        self.update()    
+
+    def paintEvent(self, event):  #vẽ background transparent cho nền video
         super().paintEvent(event)
         painter = QPainter(self)
-        painter.fillRect(self.video_rect(), QColor(0, 0, 0))
+        rect = self.video_rect()
+        painter.setClipRect(rect)
+        size = 16
+        light = QColor(130, 130, 130)
+        dark = QColor(95, 95, 95)
+        for row in range(rect.height() // size + 1):
+            for col in range(rect.width() // size + 1):
+                color = light if (row + col) % 2 == 0 else dark
+                painter.fillRect(rect.x() + col * size, rect.y() + row * size, size, size, color)
+
+        scale = rect.width() / self.video_w
+        font = QFont(self.font_family)
+        font.setPixelSize(max(1, int(self.font_size * scale)))
+        font.setBold(self.font_bold)
+        painter.setFont(font)
+        painter.setPen(QColor(255, 255, 255))
+        for text, x, y in self.lines:
+            painter.save()
+            painter.translate(rect.x() + x * scale, rect.y() + y * scale)
+            painter.scale(self.font_aspect / 100, 1)
+            painter.drawText(QPointF(0, 0), text)
+            painter.restore()
 
 
 # ---------- Khởi động app và nạp giao diện ----------
@@ -58,6 +101,36 @@ ui_file.close()
 # Lấy các mảnh giao diện đã vẽ trong Designer
 lyrics = window.lyrics_list
 add_button = window.add_lyrics_button
+
+def update_preview_resolution(*args):
+    window.video_preview_frame.set_resolution(window.width_res_sbox_2.value(), window.height_res_box_2.value())
+
+def update_line_pos(*args):
+    preview = window.video_preview_frame
+    preview.set_line_pos(0, window.line_1_x_box_2.value(), window.line_1_y_box_2.value())
+    preview.set_line_pos(1, window.line_2_x_box_2.value(), window.line_2_y_box_2.value())
+
+def update_font_settings(*args):
+    window.video_preview_frame.set_font_settings(
+        window.font_change_box.currentFont().family(),
+        window.font_size_sbox.value(),
+        window.bold_checkbox.isChecked(),
+        window.font_aspect_sbox.value(),
+    )
+
+window.font_change_box.currentFontChanged.connect(update_font_settings)
+window.font_size_sbox.valueChanged.connect(update_font_settings)
+window.bold_checkbox.toggled.connect(update_font_settings)
+window.font_aspect_sbox.valueChanged.connect(update_font_settings)
+update_font_settings()
+
+for box in (window.line_1_x_box_2, window.line_1_y_box_2, window.line_2_x_box_2, window.line_2_y_box_2):
+    box.valueChanged.connect(update_line_pos)
+update_line_pos()
+
+window.width_res_sbox_2.valueChanged.connect(update_preview_resolution)
+window.height_res_box_2.valueChanged.connect(update_preview_resolution)
+update_preview_resolution()
 
 # ---------- Các hàm "làm việc gì" ----------
 def make_item(raw):                                    #nhóm xử lí dấu "/" tách âm tiết
