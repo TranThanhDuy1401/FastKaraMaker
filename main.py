@@ -2009,6 +2009,8 @@ def on_position_changed(ms):
     if player.playbackState() != QMediaPlayer.PlayingState:
         timeline.set_position(ms / 1000)         # không phát: cập nhật như cũ
         refresh_preview_text()
+    elif not timeline.dragging:
+        follow_timeline_with_lyrics(new)         # đang phát: lyrics panel theo dòng hiện tại
 
 def on_playback_state(state):
     clock["pos"] = player.position() / 1000      # bấm play lại: bắt đầu tính từ vị trí thật
@@ -2366,7 +2368,6 @@ def follow_timeline_with_lyrics(seconds):
     lyrics.scrollToItem(lyrics.item(row), QAbstractItemView.PositionAtCenter)
 
 lyrics.itemClicked.connect(on_lyrics_clicked)
-timeline.seek_requested.connect(follow_timeline_with_lyrics)
 
 
 # ---------- TẠM THỜI: đo thời gian vẽ (xoá sau khi đo xong) ----------
