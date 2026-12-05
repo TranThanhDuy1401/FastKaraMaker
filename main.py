@@ -601,6 +601,31 @@ def make_item(raw):                                    #nhóm xử lí dấu "/"
 def raw_text(item):
     return item.data(Qt.UserRole)
 
+def item_meta(item):
+    """Character + Signal của 1 dòng, để lưu vào file / snapshot undo."""
+    return {"char": item.data(CHAR_ROLE) or "", "signal": bool(item.data(SIGNAL_ROLE))}
+
+def apply_item_meta(item, meta):
+    if not meta:
+        return
+    item.setData(CHAR_ROLE, meta.get("char", ""))
+    item.setData(SIGNAL_ROLE, bool(meta.get("signal", False)))
+
+def lyrics_meta_list():
+    return [item_meta(lyrics.item(r)) for r in range(lyrics.count())]
+
+def fill_lyrics(lines, metas=None):
+    """Nạp lại toàn bộ lyrics (kèm Character/Signal nếu có)."""
+    metas = metas or []
+    lyrics.clear()
+    for n, line in enumerate(lines):
+        item = make_item(line)
+        if n < len(metas):
+            apply_item_meta(item, metas[n])
+        lyrics.addItem(item)
+    lyrics.viewport().update()
+    refresh_preview_text()
+
 def line_units(raw):
     units = []
     for word in raw.split():
@@ -624,10 +649,15 @@ def edit_selected(item=None):                    #hộp thoại chỉnh lời
     same_place = rows == list(range(rows[0], rows[0] + len(rows)))
     if not (same_place and len(new_lines) == len(rows)):
         remap_blocks(rows, len(new_lines))
+    old_metas = [item_meta(window.lyrics_list.item(r)) for r in rows]
+    keep_meta = len(new_lines) == len(rows)       # số dòng không đổi thì giữ Character/Signal
     for r in reversed(rows):
         window.lyrics_list.takeItem(r)
     for n, line in enumerate(new_lines):
-        window.lyrics_list.insertItem(rows[0] + n, make_item(line))
+        item = make_item(line)
+        if keep_meta:
+            apply_item_meta(item, old_metas[n])
+        window.lyrics_list.insertItem(rows[0] + n, item)
     timeline.update()
 
 
@@ -661,6 +691,9 @@ def delete_selected():               #xoá lời đang chọn
 def set_character(name):
     rows = sorted(window.lyrics_list.row(i) for i in window.lyrics_list.selectedItems())
     item = window.lyrics_list.item(rows[0])
+    if (item.data(CHAR_ROLE) or "") == name:
+        return
+    push_undo()
     item.setData(CHAR_ROLE, name)
     window.lyrics_list.viewport().update()
     refresh_preview_text()
@@ -1492,10 +1525,12 @@ def project_to_dict():
         "version": 1,
         "music": player.source().toLocalFile(),
         "lyrics": [raw_text(lyrics.item(r)) for r in range(lyrics.count())],
+        "line_meta": lyrics_meta_list(),               # Character + Signal từng dòng
         "blocks": blocks,
         "characters": characters_to_list(),            
         "current_character": char_state["current"],
         "basic": read_basic_settings(), 
+        "advanced": read_advanced_settings(),
     }
 
 def write_project(path):
@@ -1544,13 +1579,11 @@ def load_project():
         data = json.load(f)
         project["path"] = path
 
-    lyrics.clear()
-    for line in data["lyrics"]:
-        lyrics.addItem(make_item(line))
-
     blocks[:] = [list(b) for b in data["blocks"]]
     load_characters(data.get("characters"), data.get("current_character"))
+    fill_lyrics(data["lyrics"], data.get("line_meta"))
     apply_basic_settings(data.get("basic") or {}) 
+    apply_advanced_settings(data.get("advanced") or {})
     timeline.update()
 
     music = data["music"]
@@ -1670,6 +1703,12 @@ def new_project():
     lyrics.clear()
     blocks.clear()
     init_characters()
+    project["path"] = None
+    player.stop()
+    player.setSource(QUrl())
+    loader.reset()
+    timeline.update()
+    window.statusBar().showMessage("New project")
 
     # ---------- Basic (dùng chung toàn project) ----------
 basic_spins = {                      # key lưu trong file -> tên widget
@@ -1696,13 +1735,6 @@ def apply_basic_settings(d):
     if "rtl" in d:
         window.rtl_check_2.setChecked(d["rtl"])
 
-    project["path"] = None
-    player.stop()
-    player.setSource(QUrl())
-    loader.reset()
-    timeline.update()
-    window.statusBar().showMessage("New project")
-
     if "align_mode" in d:
         window.align_mode_box.blockSignals(True)       # chặn để khỏi ghi đè X vừa nạp từ file
         window.align_mode_box.setCurrentIndex(d["align_mode"])
@@ -1713,14 +1745,13 @@ def apply_basic_settings(d):
 def take_snapshot():
     return {
         "lyrics": [raw_text(lyrics.item(r)) for r in range(lyrics.count())],
+        "line_meta": lyrics_meta_list(),
         "blocks": [list(b) for b in blocks],
     }
 
 def restore_snapshot(snap):
-    lyrics.clear()
-    for line in snap["lyrics"]:
-        lyrics.addItem(make_item(line))
     blocks[:] = [list(b) for b in snap["blocks"]]
+    fill_lyrics(snap["lyrics"], snap.get("line_meta"))
     timeline.update()    
 
 
@@ -1893,7 +1924,7 @@ def has_signal(row):
     item = lyrics.item(row)
     return item is not None and bool(item.data(SIGNAL_ROLE))
 
-CD_END_GAP = 0.1    # chấm cuối biến mất trước lúc hát bao nhiêu giây
+CD_END_GAP = 0.5    # chấm cuối biến mất trước lúc hát bao nhiêu giây
 
 def signal_lead():
     return window.cd_count_sbox.value() + window.cd_duration_sbox.value() / 1000 + CD_END_GAP    
@@ -2064,6 +2095,48 @@ window.cd_color_mode_box.currentIndexChanged.connect(update_countdown_style)
 window.cd_count_sbox.valueChanged.connect(refresh_preview_text)
 window.cd_duration_sbox.valueChanged.connect(refresh_preview_text)
 update_countdown_style()
+
+# ---------- Advanced (lưu / nạp) ----------
+adv_spins = {                        # key lưu trong file -> tên widget
+    "cd_duration": "cd_duration_sbox",
+    "cd_count": "cd_count_sbox",
+    "cd_x": "cd_x_sbox",
+    "cd_y": "cd_y_sbox",
+    "cd_size": "cd_size_sbox",
+    "cd_stroke_w": "cd_stroke_w_sbox",
+    "transition_duration": "transition_duration_sbox",
+}
+adv_combos = {
+    "cd_type": "cd_type_box",
+    "cd_color_mode": "cd_color_mode_box",
+    "transition_type": "transition_type_box",
+}
+
+def read_advanced_settings():
+    d = {key: getattr(window, name).value() for key, name in adv_spins.items()}
+    d.update({key: getattr(window, name).currentIndex() for key, name in adv_combos.items()})
+    d["cd_fill"] = cd_style["fill"].name()
+    d["cd_stroke"] = cd_style["stroke"].name()
+    return d
+
+def apply_advanced_settings(d):
+    # chặn signal để khỏi vẽ lại preview nhiều lần khi nạp từng ô
+    widgets = [getattr(window, n) for n in list(adv_spins.values()) + list(adv_combos.values())]
+    for w in widgets:
+        w.blockSignals(True)
+    for key, name in adv_spins.items():
+        if key in d:
+            getattr(window, name).setValue(d[key])
+    for key, name in adv_combos.items():
+        if key in d:
+            getattr(window, name).setCurrentIndex(d[key])
+    for w in widgets:
+        w.blockSignals(False)
+    for key, color_key in (("cd_fill", "fill"), ("cd_stroke", "stroke")):
+        if key in d:
+            cd_style[color_key] = QColor(d[key])
+            cd_color_buttons[color_key].setStyleSheet(f"background-color: {cd_style[color_key].name()};")
+    update_countdown_style()        # đồng bộ preview + bật/tắt nút màu theo chế độ
 
 # ---------- Lyrics panel <-> Timeline ----------
 def row_at_time(seconds):
