@@ -4,7 +4,7 @@ import json
 import os
 import time
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog, QAbstractItemView
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog, QAbstractItemView, QGroupBox, QTabWidget, QTabBar
 from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent, QRect
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
 from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF, QFont, QPainterPath, QPen, QFontMetricsF, QPainterPathStroker
@@ -1584,14 +1584,50 @@ timeline.set_peaks(loader.peaks)
 timeline.set_stereo_peaks(loader.peaks_left, loader.peaks_right)
 loader.updated.connect(timeline.update)
 update_record_button()                     #hiện nút record khi app đã mở
+
+
+
 class ThemeFilter(QObject):
     def eventFilter(self, obj, event):
-        if event.type() == QEvent.PaletteChange:
-            update_record_button()
+        if event.type() in (
+            QEvent.PaletteChange,
+            QEvent.StyleChange,
+        ):
+            if obj == window.record_button:
+                update_record_button()
+
+            if obj in settings_widgets:
+                obj.setPalette(app.palette())
+                obj.update()
+
         return False
 
+
 theme_filter = ThemeFilter()
+
 window.record_button.installEventFilter(theme_filter)
+
+settings_widgets = [window.settings_tab]
+settings_widgets += window.settings_tab.findChildren(QWidget)
+
+for widget in settings_widgets:
+    widget.installEventFilter(theme_filter)
+
+
+def refresh_settings_theme(palette=None):
+    current_palette = app.palette()
+
+    for widget in settings_widgets:
+        widget.setPalette(current_palette)
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+        widget.update()
+
+
+app.paletteChanged.connect(refresh_settings_theme)
+
+refresh_settings_theme()
+
 
 # ---------- Đồng hồ mượt ----------
 clock = {"pos": 0.0, "t": 0.0}
