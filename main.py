@@ -3,11 +3,11 @@ import math
 import json
 import os
 import time
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog
 from PySide6.QtUiTools import QUiLoader
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog
 from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent, QRect
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
-from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF, QFont, QPainterPath, QPen
+from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF, QFont, QPainterPath, QPen, QFontMetricsF
 from PySide6.QtSvg import QSvgRenderer
 from array import array
 
@@ -42,6 +42,9 @@ class VideoPreview(QFrame):
         self.sung_stroke = QColor(0, 0, 0)
         self.sung_stroke_w = 2
 
+        self.segments = [[], []]
+        self.now = 0.0
+
     def video_rect(self):
         scale = min(self.width() / self.video_w, self.height() / self.video_h)
         w = int(self.video_w * scale)
@@ -49,6 +52,27 @@ class VideoPreview(QFrame):
         x = (self.width() - w) // 2
         y = (self.height() - h) // 2
         return QRect(x, y, w, h)
+
+    def draw_styled(self, painter, path, fill, stroke, stroke_w, scale):
+        if stroke_w > 0:
+            pen = QPen(stroke, stroke_w * 2 * scale)
+            pen.setJoinStyle(Qt.RoundJoin)
+            painter.strokePath(path, pen)
+        painter.fillPath(path, fill)
+
+    def wipe_boundary(self, index, metrics):
+        boundary = 0.0
+        segments = self.segments[index]
+        for prefix, text, start, end in segments:
+            left = metrics.horizontalAdvance(prefix)
+            right = metrics.horizontalAdvance(prefix + text)
+            if self.now >= end:
+                boundary = right
+            elif self.now > start:
+                return left + (right - left) * (self.now - start) / (end - start)
+            else:
+                return boundary
+        return 1000000.0 if segments else 0.0
 
     def set_resolution(self, w, h):
         self.video_w = max(1, w)
@@ -60,17 +84,13 @@ class VideoPreview(QFrame):
         self.lines[index][2] = y
         self.update()
 
-    def set_texts(self, line1, line2):
-        self.lines[0][0] = line1
-        self.lines[1][0] = line2
-        self.update()
+    def set_line(self, index, text, segments):
+        self.lines[index][0] = text
+        self.segments[index] = segments
 
-    def set_texts(self, line1, line2):   #hàm tránh việc vẽ vô ích khi chữ đã chạy xong
-        if self.lines[0][0] == line1 and self.lines[1][0] == line2:
-            return
-        self.lines[0][0] = line1
-        self.lines[1][0] = line2
-        self.update()        
+    def set_time(self, now):
+        self.now = now
+        self.update()       
 
     def set_font_settings(self, family, size, bold, aspect):
         self.font_family = family
@@ -101,18 +121,19 @@ class VideoPreview(QFrame):
         font = QFont(self.font_family)
         font.setPixelSize(max(1, int(self.font_size * scale)))
         font.setBold(self.font_bold)
+        metrics = QFontMetricsF(font)
         painter.setRenderHint(QPainter.Antialiasing)
-        for text, x, y in self.lines:
+        for index, (text, x, y) in enumerate(self.lines):
             painter.save()
             painter.translate(rect.x() + x * scale, rect.y() + y * scale)
             painter.scale(self.font_aspect / 100, 1)
             path = QPainterPath()
             path.addText(0, 0, font, text)
-            if self.unsung_stroke_w > 0:
-                pen = QPen(self.unsung_stroke, self.unsung_stroke_w * 2 * scale)
-                pen.setJoinStyle(Qt.RoundJoin)
-                painter.strokePath(path, pen)
-            painter.fillPath(path, self.unsung_fill)
+            self.draw_styled(painter, path, self.unsung_fill, self.unsung_stroke, self.unsung_stroke_w, scale)
+            boundary = self.wipe_boundary(index, metrics)
+            if boundary > 0:
+                painter.setClipRect(QRectF(-1000, -1000, 1000 + boundary, 2000), Qt.IntersectClip)
+                self.draw_styled(painter, path, self.sung_fill, self.sung_stroke, self.sung_stroke_w, scale)
             painter.restore()
 
 
@@ -1319,10 +1340,36 @@ def current_row(seconds):
     started = [row for row, start in first_starts.items() if start <= seconds]
     return max(started) if started else 0
 
+
+def row_segments(row):
+    if row >= lyrics.count():
+        return "", []
+    row_blocks = sorted((b for b in blocks if b[3] == row), key=lambda b: b[1])
+    if not row_blocks:
+        return lyrics.item(row).text(), []
+    units = line_units(raw_text(lyrics.item(row)))
+    if len(units) == len(row_blocks):
+        ends_word = [u[1] for u in units]
+    else:
+        ends_word = [True] * len(row_blocks)
+    full = ""
+    segments = []
+    for i, (text, start, end, _) in enumerate(row_blocks):
+        segments.append((full, text, start, end))
+        full += text
+        if ends_word[i] and i < len(row_blocks) - 1:
+            full += " "
+    return full, segments    
+
+
 def refresh_preview_text(*args):
-    pair = current_row(player.position() / 1000) // 2 * 2
-    texts = [lyrics.item(r).text() if r < lyrics.count() else "" for r in (pair, pair + 1)]
-    window.video_preview_frame.set_texts(texts[0], texts[1])
+    now = player.position() / 1000
+    pair = current_row(now) // 2 * 2
+    preview = window.video_preview_frame
+    for i in (0, 1):
+        text, segments = row_segments(pair + i)
+        preview.set_line(i, text, segments)
+    preview.set_time(now)
 
 lyrics.model().rowsInserted.connect(refresh_preview_text)
 lyrics.model().rowsRemoved.connect(refresh_preview_text)
