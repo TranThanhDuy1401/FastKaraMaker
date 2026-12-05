@@ -4,7 +4,7 @@ import json
 import os
 import time
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog, QAbstractItemView, QGroupBox, QTabWidget, QTabBar
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog, QAbstractItemView, QGroupBox, QTabWidget, QTabBar, QStyledItemDelegate, QStyleOptionViewItem, QLabel, QHBoxLayout
 from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent, QRect
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
 from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF, QFont, QPainterPath, QPen, QFontMetricsF, QPainterPathStroker
@@ -61,6 +61,9 @@ class VideoPreview(QFrame):
         self.align_mode = 0          # 0 = căn giữa, 1 = line 1 trái / line 2 phải
         self.now = 0.0
 
+        self.line_rows = [0, 1]
+        self.style_provider = None
+
     def video_rect(self):
         scale = min(self.width() / self.video_w, self.height() / self.video_h)
         w = int(self.video_w * scale)
@@ -77,12 +80,12 @@ class VideoPreview(QFrame):
         stroker.setJoinStyle(Qt.RoundJoin)
         return stroker.createStroke(path)
 
-    def line_paths(self, text, font, scale):
-        """Trả về (nét chữ, viền chưa hát, viền đã hát). Dựng một lần rồi cất lại."""
-        unsung_w = self.unsung_stroke_w * 2 * scale
-        sung_w = self.sung_stroke_w * 2 * scale
-        key = (text, self.font_family, font.pixelSize(), self.font_bold,
+    def line_paths(self, text, font, scale, unsung_stroke_w, sung_stroke_w):
+        unsung_w = unsung_stroke_w * 2 * scale
+        sung_w = sung_stroke_w * 2 * scale
+        key = (text, font.family(), font.pixelSize(), font.bold(),
                round(unsung_w, 2), round(sung_w, 2))
+
         entry = self.path_cache.get(key)
         if entry is None:
             if len(self.path_cache) > 300:
@@ -125,6 +128,23 @@ class VideoPreview(QFrame):
     def set_line(self, index, text, segments):
         self.lines[index][0] = text
         self.segments[index] = segments
+
+    def set_line_row(self, index, row):
+        self.line_rows[index] = row
+
+    def line_style(self, index):
+        d = self.style_provider(self.line_rows[index]) if self.style_provider else None
+        if d is None:
+            return {"font": self.font_family, "size": self.font_size, "bold": self.font_bold,
+                    "aspect": self.font_aspect,
+                    "unsung_fill": self.unsung_fill, "unsung_stroke": self.unsung_stroke,
+                    "unsung_stroke_w": self.unsung_stroke_w,
+                    "sung_fill": self.sung_fill, "sung_stroke": self.sung_stroke,
+                    "sung_stroke_w": self.sung_stroke_w}
+        out = dict(d)
+        for key in ("unsung_fill", "unsung_stroke", "sung_fill", "sung_stroke"):
+            out[key] = QColor(d[key])
+        return out        
 
 
     def set_align_mode(self, mode):
@@ -181,25 +201,27 @@ class VideoPreview(QFrame):
         painter.drawPixmap(rect.x(), rect.y(), self.checker_pixmap(rect))
 
         scale = rect.width() / self.video_w
-        font = QFont(self.font_family)
-        font.setPixelSize(max(1, int(self.font_size * scale)))
-        font.setBold(self.font_bold)
-        metrics = QFontMetricsF(font)
         painter.setRenderHint(QPainter.Antialiasing)
         for index, (text, x, y) in enumerate(self.lines):
             if self.alphas[index] <= 0 or not text:
                 continue
+            st = self.line_style(index)
+            font = QFont(st["font"])
+            font.setPixelSize(max(1, int(st["size"] * scale)))
+            font.setBold(st["bold"])
+            metrics = QFontMetricsF(font)
             painter.save()
             painter.setOpacity(self.alphas[index])
             painter.translate(rect.x() + x * scale, rect.y() + y * scale)
-            painter.scale(self.font_aspect / 100, 1)
+            painter.scale(st["aspect"] / 100, 1)
             painter.translate(self.align_offset(index, metrics, text), 0)
-            path, unsung_outline, sung_outline = self.line_paths(text, font, scale)      # MỚI
-            self.draw_styled(painter, path, unsung_outline, self.unsung_fill, self.unsung_stroke)
+            path, unsung_outline, sung_outline = self.line_paths(
+                text, font, scale, st["unsung_stroke_w"], st["sung_stroke_w"])
+            self.draw_styled(painter, path, unsung_outline, st["unsung_fill"], st["unsung_stroke"])
             boundary = self.wipe_boundary(index, metrics)
             if boundary > 0:
                 painter.setClipRect(QRectF(-1000, -1000, 1000 + boundary, 2000), Qt.IntersectClip)
-                self.draw_styled(painter, path, sung_outline, self.sung_fill, self.sung_stroke)
+                self.draw_styled(painter, path, sung_outline, st["sung_fill"], st["sung_stroke"])
             painter.restore()
 
 
@@ -442,7 +464,53 @@ window.add_character_button.clicked.connect(add_character)
 window.rename_char_button.clicked.connect(rename_character)
 window.del_char_button.clicked.connect(delete_character)
 init_characters()
+CHAR_ROLE = Qt.UserRole + 1     # ngăn dữ liệu chứa tên character của dòng
+CHAR_COL_WIDTH = 80            # độ rộng cột Character (pixel)
 
+class LyricDelegate(QStyledItemDelegate):
+    def paint(self, painter, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        lyric_text = opt.text
+        opt.text = ""
+        widget = opt.widget
+        widget.style().drawControl(QStyle.CE_ItemViewItem, opt, painter, widget)
+
+        char_name = index.data(CHAR_ROLE) or ""
+        if option.state & QStyle.State_Selected:
+            color = opt.palette.highlightedText().color()
+        else:
+            color = opt.palette.text().color()
+        painter.setPen(color)
+
+
+        rect = opt.rect
+        char_rect = rect.adjusted(6, 0, 0, 0)
+        char_rect.setWidth(CHAR_COL_WIDTH - 12)
+        lyric_rect = rect.adjusted(CHAR_COL_WIDTH + 6, 0, 0, 0)
+
+        fm = opt.fontMetrics
+        char_name = fm.elidedText(char_name, Qt.ElideRight, char_rect.width())
+        painter.drawText(char_rect, Qt.AlignVCenter | Qt.AlignLeft, char_name)
+        painter.drawText(lyric_rect, Qt.AlignVCenter | Qt.AlignLeft, lyric_text)
+
+        painter.drawLine(rect.left() + CHAR_COL_WIDTH, rect.top(), rect.left() + CHAR_COL_WIDTH, rect.bottom())
+
+
+window.lyrics_list.setItemDelegate(LyricDelegate(window.lyrics_list))
+
+header = QWidget()
+header_layout = QHBoxLayout(header)
+header_layout.setContentsMargins(0, 0, 0, 0)
+header_layout.setSpacing(0)
+
+char_header = QLabel("Character")
+char_header.setFixedWidth(CHAR_COL_WIDTH)
+lyric_header = QLabel("Lyrics")
+header_layout.addWidget(char_header)
+header_layout.addWidget(lyric_header)
+
+window.lyrics_panel.layout().insertWidget(0, header)
 # ---------- Các hàm "làm việc gì" ----------
 def make_item(raw):                                    #nhóm xử lí dấu "/" tách âm tiết
     item = QListWidgetItem(raw.replace("/", ""))
@@ -509,19 +577,56 @@ def delete_selected():               #xoá lời đang chọn
     remap_blocks(rows, 0)
     timeline.update()
 
+def set_character(name):
+    rows = sorted(window.lyrics_list.row(i) for i in window.lyrics_list.selectedItems())
+    item = window.lyrics_list.item(rows[0])
+    item.setData(CHAR_ROLE, name)
+    window.lyrics_list.viewport().update()
+    refresh_preview_text()
+
+def row_character(row):
+    while row >= 0:
+        item = window.lyrics_list.item(row)
+        if item is not None and item.data(CHAR_ROLE):
+            return item.data(CHAR_ROLE)
+        row -= 1
+    return window.character_box.itemText(0)
+
+def style_for_row(row):
+    name = row_character(row)
+    if name == char_state["current"]:
+        return None
+    return characters.get(name)
+
+window.video_preview_frame.style_provider = style_for_row        
 
 
-def show_menu(pos):                                          #mở menu nhỏ khi click chuột phải lên 1 hoặc nhiều lời
+
+def show_menu(pos):                                #hiện menu khi click vào 1 hoặc nhiều lời
     if not window.lyrics_list.selectedItems():
         return
     menu = QMenu(window.lyrics_list)
     edit_action = menu.addAction("Edit")
     delete_action = menu.addAction("Delete")
+
+    char_menu = menu.addMenu("Set character")
+    char_actions = {}
+    box = window.character_box
+    for i in range(box.count()):
+        name = box.itemText(i)
+        char_actions[char_menu.addAction(name)] = name
+    char_menu.addSeparator()
+    clear_action = char_menu.addAction("(No character)")
+
     chosen = menu.exec(window.lyrics_list.mapToGlobal(pos))
     if chosen == edit_action:
         edit_selected()
     elif chosen == delete_action:
         delete_selected()
+    elif chosen == clear_action:
+        set_character("")
+    elif chosen in char_actions:
+        set_character(char_actions[chosen])
 
 def update_add_button(*args):
     add_button.setVisible(lyrics.count() == 0)
@@ -615,6 +720,7 @@ class TimelineView(QWidget):
 
     def __init__(self):   # hàm xử lí playhead time
         super().__init__()
+        self.setFocusPolicy(Qt.ClickFocus)
         self.setMouseTracking(True)
         self.view_start = 0.0
         self.pixels_per_second = 100
@@ -732,6 +838,7 @@ class TimelineView(QWidget):
 
 
     def mousePressEvent(self, event):
+        self.setFocus()
         x = event.position().x()
 
         if event.button() != Qt.LeftButton or x < self.LABEL_WIDTH:
@@ -1781,6 +1888,7 @@ def refresh_preview_text(*args):
         row, alpha = slot_state(i, now, starts, ends, lyrics.count())
         text, segments = row_segments(row)
         preview.set_line(i, text, segments)
+        preview.set_line_row(i, row)
         preview.set_alpha(i, alpha)
     preview.set_time(now)
 
