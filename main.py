@@ -65,6 +65,19 @@ class VideoPreview(QFrame):
         self.style_provider = None
         self.rtl = False
 
+        self.cd_x = 640
+        self.cd_y = 540
+        self.cd_size = 60
+        self.cd_fill = QColor(255, 255, 255)
+        self.cd_stroke = QColor(0, 0, 0)
+        self.cd_stroke_w = 2
+        self.cd_visible = 0        # số chấm đang hiện
+        self.cd_total = 3          # tổng số chấm (để biết chỗ của từng chấm)
+        self.cd_alpha = 1.0
+
+        self.cd_use_char = False   # True = lấy màu theo character của dòng
+        self.cd_row = 0            # dòng đang có countdown signal
+
     def video_rect(self):
         scale = min(self.width() / self.video_w, self.height() / self.video_h)
         w = int(self.video_w * scale)
@@ -133,8 +146,8 @@ class VideoPreview(QFrame):
     def set_line_row(self, index, row):
         self.line_rows[index] = row
 
-    def line_style(self, index):
-        d = self.style_provider(self.line_rows[index]) if self.style_provider else None
+    def style_of_row(self, row):
+        d = self.style_provider(row) if self.style_provider else None
         if d is None:
             return {"font": self.font_family, "size": self.font_size, "bold": self.font_bold,
                     "aspect": self.font_aspect,
@@ -145,7 +158,10 @@ class VideoPreview(QFrame):
         out = dict(d)
         for key in ("unsung_fill", "unsung_stroke", "sung_fill", "sung_stroke"):
             out[key] = QColor(d[key])
-        return out        
+        return out
+
+    def line_style(self, index):
+        return self.style_of_row(self.line_rows[index])     
 
 
     def set_align_mode(self, mode):
@@ -154,7 +170,19 @@ class VideoPreview(QFrame):
 
     def set_rtl(self, value):
         self.rtl = value
-        self.update()    
+        self.update()
+
+    def set_countdown_style(self, x, y, size, fill, stroke, stroke_w, use_char):
+        self.cd_x, self.cd_y, self.cd_size = x, y, size
+        self.cd_fill, self.cd_stroke, self.cd_stroke_w = fill, stroke, stroke_w
+        self.cd_use_char = use_char
+        self.update()
+
+    def set_countdown(self, visible, total, alpha, row):
+        self.cd_visible = visible
+        self.cd_total = total
+        self.cd_alpha = alpha
+        self.cd_row = row       
 
     def align_offset(self, index, metrics, text):
         width = metrics.horizontalAdvance(text)
@@ -232,6 +260,25 @@ class VideoPreview(QFrame):
                     clip = QRectF(-1000, -1000, 1000 + boundary, 2000)
                 painter.setClipRect(clip, Qt.IntersectClip)
                 self.draw_styled(painter, path, sung_outline, st["sung_fill"], st["sung_stroke"])
+            painter.restore()
+
+        if self.cd_visible > 0 and self.cd_alpha > 0:
+            fill = self.cd_fill
+            if self.cd_use_char:
+                fill = self.style_of_row(self.cd_row)["sung_fill"]
+            painter.save()
+            painter.setOpacity(self.cd_alpha)
+            radius = self.cd_size * scale / 2
+            border = self.cd_stroke_w * scale
+            spacing = self.cd_size * 1.5
+            for i in range(self.cd_visible):
+                cx = rect.x() + (self.cd_x + (i - (self.cd_total - 1) / 2) * spacing) * scale
+                cy = rect.y() + self.cd_y * scale
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(self.cd_stroke)
+                painter.drawEllipse(QPointF(cx, cy), radius + border, radius + border)
+                painter.setBrush(fill)
+                painter.drawEllipse(QPointF(cx, cy), radius, radius)
             painter.restore()
 
 
@@ -482,7 +529,9 @@ window.rename_char_button.clicked.connect(rename_character)
 window.del_char_button.clicked.connect(delete_character)
 init_characters()
 CHAR_ROLE = Qt.UserRole + 1     # ngăn dữ liệu chứa tên character của dòng
-CHAR_COL_WIDTH = 80            # độ rộng cột Character (pixel)
+SIGNAL_ROLE = Qt.UserRole + 2   # ngăn dữ liệu: dòng này có countdown signal không (True/False)
+SIGNAL_COL_WIDTH = 40           # độ rộng cột Signal (pixel)
+CHAR_COL_WIDTH = 80             # độ rộng cột Character (pixel)
 
 class LyricDelegate(QStyledItemDelegate):
     def paint(self, painter, option, index):
@@ -500,18 +549,28 @@ class LyricDelegate(QStyledItemDelegate):
             color = opt.palette.text().color()
         painter.setPen(color)
 
-
         rect = opt.rect
-        char_rect = rect.adjusted(6, 0, 0, 0)
+        signal_end = rect.left() + SIGNAL_COL_WIDTH
+        char_end = signal_end + CHAR_COL_WIDTH
+        char_rect = rect.adjusted(SIGNAL_COL_WIDTH + 6, 0, 0, 0)
         char_rect.setWidth(CHAR_COL_WIDTH - 12)
-        lyric_rect = rect.adjusted(CHAR_COL_WIDTH + 6, 0, 0, 0)
+        lyric_rect = rect.adjusted(SIGNAL_COL_WIDTH + CHAR_COL_WIDTH + 6, 0, 0, 0)
+
+        if index.data(SIGNAL_ROLE):
+            painter.save()
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(230, 60, 60))
+            painter.drawEllipse(QPointF(rect.left() + SIGNAL_COL_WIDTH / 2, rect.center().y()), 4, 4)
+            painter.restore()
 
         fm = opt.fontMetrics
         char_name = fm.elidedText(char_name, Qt.ElideRight, char_rect.width())
         painter.drawText(char_rect, Qt.AlignVCenter | Qt.AlignLeft, char_name)
         painter.drawText(lyric_rect, Qt.AlignVCenter | Qt.AlignLeft, lyric_text)
 
-        painter.drawLine(rect.left() + CHAR_COL_WIDTH, rect.top(), rect.left() + CHAR_COL_WIDTH, rect.bottom())
+        painter.drawLine(signal_end, rect.top(), signal_end, rect.bottom())
+        painter.drawLine(char_end, rect.top(), char_end, rect.bottom())
 
 
 window.lyrics_list.setItemDelegate(LyricDelegate(window.lyrics_list))
@@ -521,13 +580,18 @@ header_layout = QHBoxLayout(header)
 header_layout.setContentsMargins(0, 0, 0, 0)
 header_layout.setSpacing(0)
 
+signal_header = QLabel("Signal")
+signal_header.setFixedWidth(SIGNAL_COL_WIDTH)
+signal_header.setToolTip("Countdown signal")
 char_header = QLabel("Character")
 char_header.setFixedWidth(CHAR_COL_WIDTH)
 lyric_header = QLabel("Lyrics")
+header_layout.addWidget(signal_header)
 header_layout.addWidget(char_header)
 header_layout.addWidget(lyric_header)
 
 window.lyrics_panel.layout().insertWidget(0, header)
+
 # ---------- Các hàm "làm việc gì" ----------
 def make_item(raw):                                    #nhóm xử lí dấu "/" tách âm tiết
     item = QListWidgetItem(raw.replace("/", ""))
@@ -601,6 +665,14 @@ def set_character(name):
     window.lyrics_list.viewport().update()
     refresh_preview_text()
 
+def toggle_signal():
+    rows = sorted(window.lyrics_list.row(i) for i in window.lyrics_list.selectedItems())
+    item = window.lyrics_list.item(rows[0])
+    push_undo()
+    item.setData(SIGNAL_ROLE, not item.data(SIGNAL_ROLE))
+    window.lyrics_list.viewport().update()
+    refresh_preview_text()
+
 def row_character(row):
     while row >= 0:
         item = window.lyrics_list.item(row)
@@ -635,6 +707,10 @@ def show_menu(pos):                                #hiện menu khi click vào 1
     char_menu.addSeparator()
     clear_action = char_menu.addAction("(No character)")
 
+    rows = sorted(window.lyrics_list.row(i) for i in window.lyrics_list.selectedItems())
+    marked = window.lyrics_list.item(rows[0]).data(SIGNAL_ROLE)
+    signal_action = menu.addAction("Remove countdown signal here" if marked else "Set countdown signal here")
+
     chosen = menu.exec(window.lyrics_list.mapToGlobal(pos))
     if chosen == edit_action:
         edit_selected()
@@ -644,6 +720,8 @@ def show_menu(pos):                                #hiện menu khi click vào 1
         set_character("")
     elif chosen in char_actions:
         set_character(char_actions[chosen])
+    elif chosen == signal_action:
+        toggle_signal()
 
 def update_add_button(*args):
     add_button.setVisible(lyrics.count() == 0)
@@ -1811,14 +1889,35 @@ def row_times():
     return starts, ends
 
 
+def has_signal(row):
+    item = lyrics.item(row)
+    return item is not None and bool(item.data(SIGNAL_ROLE))
+
+CD_END_GAP = 0.1    # chấm cuối biến mất trước lúc hát bao nhiêu giây
+
+def signal_lead():
+    return window.cd_count_sbox.value() + window.cd_duration_sbox.value() / 1000 + CD_END_GAP    
+
+def signal_lead():
+    return window.cd_count_sbox.value() + window.cd_duration_sbox.value() / 1000
+
+def appear_time(row, starts):
+    if has_signal(row):
+        return starts[row] - signal_lead()
+    return starts[row] - pre_roll()    
+
+
+
 def break_time(k, starts, ends):
     """Sau row k có khoảng dạo nhạc không? Có thì trả về lúc 2 line cuối bắt đầu fade out."""
     if k not in ends or (k + 1) not in starts:
         return None
-    if starts[k + 1] - ends[k] < BREAK_GAP:
+    if starts[k + 1] - ends[k] < BREAK_GAP and not has_signal(k + 1):
         return None
-    # giữ break_hold() giây rồi fade out, nhưng phải fade xong trước lúc dòng kế tiếp bắt đầu hát
-    return min(ends[k] + break_hold(), starts[k + 1] - FADE_OUT - FADE_IN)
+    # giữ break_hold() giây rồi fade out, nhưng phải fade xong trước lúc dòng kế tiếp hiện
+    next_in = appear_time(k + 1, starts) if has_signal(k + 1) else starts[k + 1]
+    t = min(ends[k] + break_hold(), next_in - FADE_OUT - FADE_IN)
+    return max(t, ends[k])
 
 
 def section_end_out(k, starts, ends, total):
@@ -1835,13 +1934,13 @@ def show_in(n, starts, ends):
     if n < 2:
         if 0 not in starts:
             return -1e9                      # chưa record dòng đầu: hiện luôn để căn layout
-        return starts[0] - pre_roll()        # 2 line đầu hiện trước lúc hát
+        return appear_time(0, starts)        # 2 line đầu hiện trước lúc hát
     bt = break_time(n - 1, starts, ends)     # n là line đầu của đoạn mới
     if bt is not None:
-        return max(starts[n] - pre_roll(), bt + FADE_OUT)
+        return max(appear_time(n, starts), bt + FADE_OUT)
     bt = break_time(n - 2, starts, ends)     # n là line thứ hai của đoạn mới
     if bt is not None:
-        return max(starts[n - 1] - pre_roll(), bt + FADE_OUT)
+        return max(appear_time(n - 1, starts), bt + FADE_OUT)
     s = starts.get(n - 1)                    # bình thường: hiện sau khi line cũ fade out xong
     return None if s is None else s + FADE_OUT
 
@@ -1896,6 +1995,21 @@ def row_segments(row):
             full += " "
     return full, segments    
 
+def countdown_state(now, starts, ends):
+    """Trả về (số chấm đang hiện, tổng số chấm, độ mờ, dòng có signal) tại thời điểm now."""
+    total = window.cd_count_sbox.value()
+    for row in starts:
+        if not has_signal(row):
+            continue
+        t_in = show_in(row, starts, ends)
+        end = starts[row] - CD_END_GAP
+        if t_in is None or not (t_in <= now < end):
+            continue
+        visible = min(total, math.ceil(end - now))
+        alpha = min(1.0, (now - t_in) / FADE_IN)
+        return visible, total, alpha, row
+    return 0, total, 1.0, 0
+
 
 def refresh_preview_text(*args):
     now = current_time()
@@ -1907,6 +2021,8 @@ def refresh_preview_text(*args):
         preview.set_line(i, text, segments)
         preview.set_line_row(i, row)
         preview.set_alpha(i, alpha)
+    visible, total, alpha, cd_row = countdown_state(now, starts, ends)
+    preview.set_countdown(visible, total, alpha, cd_row)
     preview.set_time(now)
 
 lyrics.model().rowsInserted.connect(refresh_preview_text)
@@ -1918,6 +2034,36 @@ window.step_out_sbox_2.valueChanged.connect(refresh_preview_text)
 
 #player.positionChanged.connect(refresh_preview_text)
 refresh_preview_text()
+
+cd_style = {"fill": QColor(255, 255, 255), "stroke": QColor(0, 0, 0)}
+cd_color_buttons = {"fill": window.cd_color_button, "stroke": window.cd_stroke_button}
+
+def update_countdown_style(*args):
+    use_char = window.cd_color_mode_box.currentIndex() == 1
+    window.cd_color_button.setEnabled(not use_char)
+    window.video_preview_frame.set_countdown_style(
+        window.cd_x_sbox.value(), window.cd_y_sbox.value(), window.cd_size_sbox.value(),
+        cd_style["fill"], cd_style["stroke"], window.cd_stroke_w_sbox.value(), use_char)
+    refresh_preview_text()
+
+def pick_cd_color(key):
+    color = QColorDialog.getColor(cd_style[key], window, "Choose color")
+    if color.isValid():
+        cd_style[key] = color
+        cd_color_buttons[key].setStyleSheet(f"background-color: {color.name()};")
+        update_countdown_style()
+
+for key, button in cd_color_buttons.items():
+    button.setStyleSheet(f"background-color: {cd_style[key].name()};")
+    button.clicked.connect(lambda checked=False, k=key: pick_cd_color(k))
+
+for box in (window.cd_x_sbox, window.cd_y_sbox, window.cd_size_sbox, window.cd_stroke_w_sbox):
+    box.valueChanged.connect(update_countdown_style)
+
+window.cd_color_mode_box.currentIndexChanged.connect(update_countdown_style)
+window.cd_count_sbox.valueChanged.connect(refresh_preview_text)
+window.cd_duration_sbox.valueChanged.connect(refresh_preview_text)
+update_countdown_style()
 
 # ---------- Lyrics panel <-> Timeline ----------
 def row_at_time(seconds):
