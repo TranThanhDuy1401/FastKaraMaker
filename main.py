@@ -75,8 +75,14 @@ class VideoPreview(QFrame):
         self.cd_total = 3          # tổng số chấm (để biết chỗ của từng chấm)
         self.cd_alpha = 1.0
 
+        self.cd_last_alpha = 1.0   # độ mờ riêng của chấm cuối (dùng cho Fade)
+
         self.cd_use_char = False   # True = lấy màu theo character của dòng
         self.cd_row = 0            # dòng đang có countdown signal
+        
+        self.ci_provider = None    # hàm (row) -> True nếu dòng đó có Character Indicator
+        self.ci_size = 40
+        self.ci_stroke_w = 2
 
     def video_rect(self):
         scale = min(self.width() / self.video_w, self.height() / self.video_h)
@@ -178,11 +184,17 @@ class VideoPreview(QFrame):
         self.cd_use_char = use_char
         self.update()
 
-    def set_countdown(self, visible, total, alpha, row):
+    def set_ci_style(self, size, stroke_w):
+        self.ci_size = size
+        self.ci_stroke_w = stroke_w
+        self.update()    
+
+    def set_countdown(self, visible, total, alpha, row, last_alpha=1.0):
         self.cd_visible = visible
         self.cd_total = total
         self.cd_alpha = alpha
-        self.cd_row = row       
+        self.cd_row = row
+        self.cd_last_alpha = last_alpha    
 
     def align_offset(self, index, metrics, text):
         width = metrics.horizontalAdvance(text)
@@ -246,6 +258,18 @@ class VideoPreview(QFrame):
             painter.save()
             painter.setOpacity(self.alphas[index])
             painter.translate(rect.x() + x * scale, rect.y() + y * scale)
+            if self.ci_provider and self.ci_provider(self.line_rows[index]):
+                left = self.align_offset(index, metrics, text) * st["aspect"] / 100
+                radius = self.ci_size * scale / 2
+                border = self.ci_stroke_w * scale
+                gap = max(6 * scale, self.ci_size * scale * 0.3)
+                cx = left - gap - radius - border
+                cy = -(metrics.capHeight() or metrics.ascent() * 0.7) / 2
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(st["sung_stroke"])
+                painter.drawEllipse(QPointF(cx, cy), radius + border, radius + border)
+                painter.setBrush(st["sung_fill"])
+                painter.drawEllipse(QPointF(cx, cy), radius, radius)
             painter.scale(st["aspect"] / 100, 1)
             painter.translate(self.align_offset(index, metrics, text), 0)
             path, unsung_outline, sung_outline = self.line_paths(
@@ -267,11 +291,14 @@ class VideoPreview(QFrame):
             if self.cd_use_char:
                 fill = self.style_of_row(self.cd_row)["sung_fill"]
             painter.save()
-            painter.setOpacity(self.cd_alpha)
             radius = self.cd_size * scale / 2
             border = self.cd_stroke_w * scale
             spacing = self.cd_size * 1.5
             for i in range(self.cd_visible):
+                dot_alpha = self.cd_alpha
+                if i == self.cd_visible - 1:              # chấm cuối cùng (đang biến mất)
+                    dot_alpha *= self.cd_last_alpha
+                painter.setOpacity(dot_alpha)
                 cx = rect.x() + (self.cd_x + (i - (self.cd_total - 1) / 2) * spacing) * scale
                 cy = rect.y() + self.cd_y * scale
                 painter.setPen(Qt.NoPen)
@@ -338,6 +365,7 @@ def pick_color(key):
         style[key] = color
         color_buttons[key].setStyleSheet(f"background-color: {color.name()};")
         update_styles()
+        on_setting_changed()
 
 for key, button in color_buttons.items():
     button.setStyleSheet(f"background-color: {style[key].name()};")
@@ -407,7 +435,7 @@ def read_char_settings():
         "sung_stroke_w": window.sung_lyrics_stroke_w_sbox.value(),
     }
 
-def apply_char_settings(d):
+def _apply_char_settings(d):
     """Đổ settings của một character ngược lại vào các widget."""
     d = {**read_char_settings(), **d}    # key nào thiếu thì giữ giá trị hiện tại
     window.font_change_box.setCurrentFont(QFont(d["font"]))
@@ -421,6 +449,14 @@ def apply_char_settings(d):
         color_buttons[key].setStyleSheet(f"background-color: {style[key].name()};")
     update_font_settings()
     update_styles()
+
+def apply_char_settings(d):
+    was = settings_hist["applying"]
+    settings_hist["applying"] = True          # bật cờ: đang nạp, đừng ghi undo
+    try:
+        _apply_char_settings(d)
+    finally:
+        settings_hist["applying"] = was       # trả cờ về như cũ, kể cả khi có lỗi
 
 def store_current_character():
     """Cất settings đang hiện trên widget vào character đang chọn."""
@@ -446,6 +482,7 @@ def on_character_changed(index):
         store_current_character()            # cất character cũ trước khi đổi
         char_state["current"] = name
         apply_char_settings(characters[name])
+        sync_settings_baseline()
 
 def add_character():
     name, ok = QInputDialog.getText(window, "New character", "Character name:")
@@ -463,6 +500,7 @@ def add_character():
     box.setCurrentIndex(box.count() - 1)
     box.blockSignals(False)
     char_state["current"] = name
+    sync_settings_baseline()
 
 def rename_character():
     old = char_state["current"]
@@ -481,6 +519,13 @@ def rename_character():
     box.blockSignals(False)
     char_state["current"] = name
 
+    for r in range(window.lyrics_list.count()):          # đổi tên trên các dòng lyrics
+        item = window.lyrics_list.item(r)
+        if item.data(CHAR_ROLE) == old:
+            item.setData(CHAR_ROLE, name)
+    window.lyrics_list.viewport().update()
+    refresh_preview_text()
+
 def delete_character():
     box = window.character_box
     if box.count() <= 1:
@@ -498,6 +543,7 @@ def delete_character():
     box.blockSignals(False)
     char_state["current"] = box.currentText()
     apply_char_settings(characters[char_state["current"]])
+    sync_settings_baseline()
 
 def characters_to_list():
     """Dùng khi lưu project. Giữ đúng thứ tự trong combo box."""
@@ -530,6 +576,7 @@ window.del_char_button.clicked.connect(delete_character)
 init_characters()
 CHAR_ROLE = Qt.UserRole + 1     # ngăn dữ liệu chứa tên character của dòng
 SIGNAL_ROLE = Qt.UserRole + 2   # ngăn dữ liệu: dòng này có countdown signal không (True/False)
+CI_ROLE = Qt.UserRole + 3       # ngăn dữ liệu: dòng này có Character Indicator không (True/False)
 SIGNAL_COL_WIDTH = 40           # độ rộng cột Signal (pixel)
 CHAR_COL_WIDTH = 80             # độ rộng cột Character (pixel)
 
@@ -556,13 +603,22 @@ class LyricDelegate(QStyledItemDelegate):
         char_rect.setWidth(CHAR_COL_WIDTH - 12)
         lyric_rect = rect.adjusted(SIGNAL_COL_WIDTH + CHAR_COL_WIDTH + 6, 0, 0, 0)
 
-        if index.data(SIGNAL_ROLE):
+        has_signal = bool(index.data(SIGNAL_ROLE))
+        has_ci = bool(index.data(CI_ROLE))
+
+        if has_signal:
             painter.save()
             painter.setRenderHint(QPainter.Antialiasing)
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(230, 60, 60))
-            painter.drawEllipse(QPointF(rect.left() + SIGNAL_COL_WIDTH / 2, rect.center().y()), 4, 4)
+            dot_x = rect.left() + (10 if has_ci else SIGNAL_COL_WIDTH / 2)
+            painter.drawEllipse(QPointF(dot_x, rect.center().y()), 4, 4)
             painter.restore()
+
+        if has_ci:
+            ci_rect = QRect(rect.left() + (18 if has_signal else 0), rect.top(),
+                            SIGNAL_COL_WIDTH - (18 if has_signal else 0), rect.height())
+            painter.drawText(ci_rect, Qt.AlignCenter, "CI")
 
         fm = opt.fontMetrics
         char_name = fm.elidedText(char_name, Qt.ElideRight, char_rect.width())
@@ -602,14 +658,17 @@ def raw_text(item):
     return item.data(Qt.UserRole)
 
 def item_meta(item):
-    """Character + Signal của 1 dòng, để lưu vào file / snapshot undo."""
-    return {"char": item.data(CHAR_ROLE) or "", "signal": bool(item.data(SIGNAL_ROLE))}
+    """Character + Signal + Character Indicator của 1 dòng, để lưu vào file / snapshot undo."""
+    return {"char": item.data(CHAR_ROLE) or "",
+            "signal": bool(item.data(SIGNAL_ROLE)),
+            "ci": bool(item.data(CI_ROLE))}
 
 def apply_item_meta(item, meta):
     if not meta:
         return
     item.setData(CHAR_ROLE, meta.get("char", ""))
     item.setData(SIGNAL_ROLE, bool(meta.get("signal", False)))
+    item.setData(CI_ROLE, bool(meta.get("ci", False)))
 
 def lyrics_meta_list():
     return [item_meta(lyrics.item(r)) for r in range(lyrics.count())]
@@ -706,6 +765,15 @@ def toggle_signal():
     window.lyrics_list.viewport().update()
     refresh_preview_text()
 
+def toggle_ci():
+    rows = sorted(window.lyrics_list.row(i) for i in window.lyrics_list.selectedItems())
+    new_value = not window.lyrics_list.item(rows[0]).data(CI_ROLE)   # dựa vào dòng đầu tiên
+    push_undo()
+    for r in rows:
+        window.lyrics_list.item(r).setData(CI_ROLE, new_value)
+    window.lyrics_list.viewport().update()
+    refresh_preview_text()
+
 def row_character(row):
     while row >= 0:
         item = window.lyrics_list.item(row)
@@ -743,6 +811,8 @@ def show_menu(pos):                                #hiện menu khi click vào 1
     rows = sorted(window.lyrics_list.row(i) for i in window.lyrics_list.selectedItems())
     marked = window.lyrics_list.item(rows[0]).data(SIGNAL_ROLE)
     signal_action = menu.addAction("Remove countdown signal here" if marked else "Set countdown signal here")
+    ci_marked = window.lyrics_list.item(rows[0]).data(CI_ROLE)
+    ci_action = menu.addAction("Remove character indicator here" if ci_marked else "Add character indicator here")
 
     chosen = menu.exec(window.lyrics_list.mapToGlobal(pos))
     if chosen == edit_action:
@@ -755,6 +825,8 @@ def show_menu(pos):                                #hiện menu khi click vào 1
         set_character(char_actions[chosen])
     elif chosen == signal_action:
         toggle_signal()
+    elif chosen == ci_action:
+        toggle_ci()
 
 def update_add_button(*args):
     add_button.setVisible(lyrics.count() == 0)
@@ -1593,6 +1665,7 @@ def load_project():
         locate_music(music)
 
     window.statusBar().showMessage(f"Opened: {path}")
+    reset_settings_history()
 
 # ===========================================================
 
@@ -1709,6 +1782,7 @@ def new_project():
     loader.reset()
     timeline.update()
     window.statusBar().showMessage("New project")
+    reset_settings_history()
 
     # ---------- Basic (dùng chung toàn project) ----------
 basic_spins = {                      # key lưu trong file -> tên widget
@@ -1747,12 +1821,15 @@ def take_snapshot():
         "lyrics": [raw_text(lyrics.item(r)) for r in range(lyrics.count())],
         "line_meta": lyrics_meta_list(),
         "blocks": [list(b) for b in blocks],
+        "settings": read_all_settings(),                 
     }
 
 def restore_snapshot(snap):
+    if "settings" in snap:                               
+        apply_all_settings(snap["settings"])             
     blocks[:] = [list(b) for b in snap["blocks"]]
     fill_lyrics(snap["lyrics"], snap.get("line_meta"))
-    timeline.update()    
+    timeline.update()  
 
 
 history = {"undo": [], "redo": []}
@@ -2027,8 +2104,9 @@ def row_segments(row):
     return full, segments    
 
 def countdown_state(now, starts, ends):
-    """Trả về (số chấm đang hiện, tổng số chấm, độ mờ, dòng có signal) tại thời điểm now."""
+    """Trả về (số chấm đang hiện, tổng số chấm, độ mờ cả nhóm, dòng có signal, độ mờ chấm cuối)."""
     total = window.cd_count_sbox.value()
+    fade = window.cd_transition_box.currentIndex() == 1      # 0 = None, 1 = Fade
     for row in starts:
         if not has_signal(row):
             continue
@@ -2036,10 +2114,16 @@ def countdown_state(now, starts, ends):
         end = starts[row] - CD_END_GAP
         if t_in is None or not (t_in <= now < end):
             continue
-        visible = min(total, math.ceil(end - now))
-        alpha = min(1.0, (now - t_in) / FADE_IN)
-        return visible, total, alpha, row
-    return 0, total, 1.0, 0
+        remain = end - now
+        visible = min(total, math.ceil(remain))
+        if fade:
+            alpha = min(1.0, (now - t_in) / FADE_IN)
+            last_alpha = max(0.0, min(1.0, (remain - (visible - 1)) / FADE_OUT))
+        else:
+            alpha = 1.0
+            last_alpha = 1.0
+        return visible, total, alpha, row, last_alpha
+    return 0, total, 1.0, 0, 1.0
 
 
 def refresh_preview_text(*args):
@@ -2052,8 +2136,8 @@ def refresh_preview_text(*args):
         preview.set_line(i, text, segments)
         preview.set_line_row(i, row)
         preview.set_alpha(i, alpha)
-    visible, total, alpha, cd_row = countdown_state(now, starts, ends)
-    preview.set_countdown(visible, total, alpha, cd_row)
+    visible, total, alpha, cd_row, last_alpha = countdown_state(now, starts, ends)
+    preview.set_countdown(visible, total, alpha, cd_row, last_alpha)
     preview.set_time(now)
 
 lyrics.model().rowsInserted.connect(refresh_preview_text)
@@ -2083,6 +2167,7 @@ def pick_cd_color(key):
         cd_style[key] = color
         cd_color_buttons[key].setStyleSheet(f"background-color: {color.name()};")
         update_countdown_style()
+        on_setting_changed()
 
 for key, button in cd_color_buttons.items():
     button.setStyleSheet(f"background-color: {cd_style[key].name()};")
@@ -2092,9 +2177,25 @@ for box in (window.cd_x_sbox, window.cd_y_sbox, window.cd_size_sbox, window.cd_s
     box.valueChanged.connect(update_countdown_style)
 
 window.cd_color_mode_box.currentIndexChanged.connect(update_countdown_style)
+window.cd_transition_box.currentIndexChanged.connect(refresh_preview_text)
 window.cd_count_sbox.valueChanged.connect(refresh_preview_text)
 window.cd_duration_sbox.valueChanged.connect(refresh_preview_text)
 update_countdown_style()
+
+
+# ---------- Character Indicator ----------
+def row_has_ci(row):
+    item = lyrics.item(row)
+    return item is not None and bool(item.data(CI_ROLE))
+
+window.video_preview_frame.ci_provider = row_has_ci
+
+def update_ci_style(*args):
+    window.video_preview_frame.set_ci_style(window.ci_size_sbox.value(), window.ci_stroke_sbox.value())
+
+window.ci_size_sbox.valueChanged.connect(update_ci_style)
+window.ci_stroke_sbox.valueChanged.connect(update_ci_style)
+update_ci_style()
 
 # ---------- Advanced (lưu / nạp) ----------
 adv_spins = {                        # key lưu trong file -> tên widget
@@ -2105,11 +2206,14 @@ adv_spins = {                        # key lưu trong file -> tên widget
     "cd_size": "cd_size_sbox",
     "cd_stroke_w": "cd_stroke_w_sbox",
     "transition_duration": "transition_duration_sbox",
+    "ci_size": "ci_size_sbox",
+    "ci_stroke": "ci_stroke_sbox",
 }
 adv_combos = {
     "cd_type": "cd_type_box",
     "cd_color_mode": "cd_color_mode_box",
     "transition_type": "transition_type_box",
+    "cd_transition": "cd_transition_box",
 }
 
 def read_advanced_settings():
@@ -2137,6 +2241,7 @@ def apply_advanced_settings(d):
             cd_style[color_key] = QColor(d[key])
             cd_color_buttons[color_key].setStyleSheet(f"background-color: {cd_style[color_key].name()};")
     update_countdown_style()        # đồng bộ preview + bật/tắt nút màu theo chế độ
+    update_ci_style()               # Character Indicator cũng phải cập nhật lại
 
 # ---------- Lyrics panel <-> Timeline ----------
 def row_at_time(seconds):
@@ -2192,6 +2297,68 @@ def measure_paint(cls, name):
 
 measure_paint(TimelineView, "timeline")
 measure_paint(VideoPreview, "preview")
+
+# ================ Undo / Redo cho Settings ==================
+SETTINGS_MERGE = 0.7      # các thay đổi cách nhau dưới 0.7s gộp thành 1 bước undo
+settings_hist = {"baseline": None, "last": 0.0, "applying": False}
+
+def read_all_settings():
+    store_current_character()
+    return {
+        "basic": read_basic_settings(),
+        "advanced": read_advanced_settings(),
+        "characters": [{"name": c["name"], "settings": dict(c["settings"])} for c in characters_to_list()],
+        "current_character": char_state["current"],
+    }
+
+def sync_settings_baseline():
+    settings_hist["baseline"] = read_all_settings()
+
+def apply_all_settings(d):
+    settings_hist["applying"] = True          # chặn on_setting_changed khi đang nạp
+    try:
+        load_characters(d["characters"], d["current_character"])
+        apply_basic_settings(d["basic"])
+        apply_advanced_settings(d["advanced"])
+    finally:
+        settings_hist["applying"] = False
+    settings_hist["last"] = 0.0
+    sync_settings_baseline()
+
+def on_setting_changed(*args):
+    if settings_hist["applying"] or settings_hist["baseline"] is None:
+        return
+    now = time.monotonic()
+    if now - settings_hist["last"] > SETTINGS_MERGE:        # bắt đầu một đợt chỉnh mới
+        snap = take_snapshot()
+        snap["settings"] = settings_hist["baseline"]        # settings TRƯỚC khi đổi
+        history["undo"].append(snap)
+        if len(history["undo"]) > HISTORY_LIMIT:
+            history["undo"].pop(0)
+        history["redo"].clear()
+    settings_hist["last"] = now
+    sync_settings_baseline()
+
+def reset_settings_history():
+    history["undo"].clear()
+    history["redo"].clear()
+    settings_hist["last"] = 0.0
+    sync_settings_baseline()
+
+for name in (list(basic_spins.values()) + list(adv_spins.values())
+             + ["font_size_sbox", "font_aspect_sbox",
+                "unsung_lyrics_stroke_w_sbox", "sung_lyrics_stroke_w_sbox"]):
+    getattr(window, name).valueChanged.connect(on_setting_changed)
+for name in adv_combos.values():
+    getattr(window, name).currentIndexChanged.connect(on_setting_changed)
+window.align_mode_box.currentIndexChanged.connect(on_setting_changed)
+window.font_change_box.currentFontChanged.connect(on_setting_changed)
+window.bold_checkbox.toggled.connect(on_setting_changed)
+window.rtl_check_2.toggled.connect(on_setting_changed)
+
+sync_settings_baseline()      # chụp mốc đầu tiên, để ở CUỐI khối
+
+
 
 # ---------- Hiện cửa sổ ----------
 window.show()

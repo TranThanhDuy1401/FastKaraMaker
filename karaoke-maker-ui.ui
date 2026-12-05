@@ -1073,65 +1073,24 @@ QGroupBox {
                       <string>Countdown Signal</string>
                      </property>
                      <layout class="QGridLayout" name="gridLayout_cd">
-                      <item row="0" column="0">
-                       <widget class="QLabel" name="cd_duration_label">
+                      <item row="6" column="0">
+                       <widget class="QLabel" name="cd_size_label">
                         <property name="text">
-                         <string>Duration</string>
+                         <string>Size</string>
                         </property>
                        </widget>
                       </item>
-                      <item row="0" column="1">
-                       <widget class="QSpinBox" name="cd_duration_sbox">
-                        <property name="minimumSize">
-                         <size>
-                          <width>0</width>
-                          <height>30</height>
-                         </size>
-                        </property>
-                        <property name="suffix">
-                         <string> ms</string>
-                        </property>
-                        <property name="minimum">
-                         <number>0</number>
-                        </property>
-                        <property name="maximum">
-                         <number>10000</number>
-                        </property>
-                        <property name="value">
-                         <number>3000</number>
-                        </property>
-                       </widget>
-                      </item>
-                      <item row="1" column="0">
-                       <widget class="QLabel" name="cd_count_label">
+                      <item row="4" column="0">
+                       <widget class="QLabel" name="cd_x_label">
                         <property name="text">
-                         <string>Number of signals</string>
+                         <string>X</string>
                         </property>
                        </widget>
                       </item>
-                      <item row="1" column="1">
-                       <widget class="QSpinBox" name="cd_count_sbox">
-                        <property name="minimumSize">
-                         <size>
-                          <width>0</width>
-                          <height>30</height>
-                         </size>
-                        </property>
-                        <property name="minimum">
-                         <number>3</number>
-                        </property>
-                        <property name="maximum">
-                         <number>5</number>
-                        </property>
-                        <property name="value">
-                         <number>3</number>
-                        </property>
-                       </widget>
-                      </item>
-                      <item row="2" column="0">
-                       <widget class="QLabel" name="cd_type_label">
+                      <item row="8" column="0">
+                       <widget class="QLabel" name="cd_stroke_label">
                         <property name="text">
-                         <string>Type</string>
+                         <string>Stroke color</string>
                         </property>
                        </widget>
                       </item>
@@ -1155,10 +1114,104 @@ QGroupBox {
                         </item>
                        </widget>
                       </item>
+                      <item row="0" column="0">
+                       <widget class="QLabel" name="cd_duration_label">
+                        <property name="text">
+                         <string>Duration</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="8" column="1">
+                       <widget class="QPushButton" name="cd_stroke_button">
+                        <property name="minimumSize">
+                         <size>
+                          <width>0</width>
+                          <height>30</height>
+                         </size>
+                        </property>
+                        <property name="maximumSize">
+                         <size>
+                          <width>30</width>
+                          <height>16777215</height>
+                         </size>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="5" column="1">
+                       <widget class="QSpinBox" name="cd_y_sbox">
+                        <property name="minimumSize">
+                         <size>
+                          <width>0</width>
+                          <height>30</height>
+                         </size>
+                        </property>
+                        <property name="minimum">
+                         <number>0</number>
+                        </property>
+                        <property name="maximum">
+                         <number>10000</number>
+                        </property>
+                        <property name="value">
+                         <number>540</number>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="9" column="1">
+                       <widget class="QSpinBox" name="cd_stroke_w_sbox">
+                        <property name="minimumSize">
+                         <size>
+                          <width>0</width>
+                          <height>30</height>
+                         </size>
+                        </property>
+                        <property name="minimum">
+                         <number>0</number>
+                        </property>
+                        <property name="maximum">
+                         <number>50</number>
+                        </property>
+                        <property name="value">
+                         <number>2</number>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="2" column="0">
+                       <widget class="QLabel" name="cd_type_label">
+                        <property name="text">
+                         <string>Type</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="1" column="0">
+                       <widget class="QLabel" name="cd_count_label">
+                        <property name="text">
+                         <string>Number of signals</string>
+                        </property>
+                       </widget>
+                      </item>
                       <item row="3" column="0">
                        <widget class="QLabel" name="cd_image_label_title">
                         <property name="text">
                          <string>Image</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="6" column="1">
+                       <widget class="QSpinBox" name="cd_size_sbox">
+                        <property name="minimumSize">
+                         <size>
+                          <width>0</width>
+                          <height>30</height>
+                         </size>
+                        </property>
+                        <property name="minimum">
+                         <number>1</number>
+                        </property>
+                        <property name="maximum">
+                         <number>1000</number>
+                        </property>
+                        <property name="value">
+                         <number>60</number>
                         </property>
                        </widget>
                       </item>
@@ -1186,88 +1239,10 @@ QGroupBox {
                         </item>
                        </layout>
                       </item>
-                      <item row="4" column="0">
-                       <widget class="QLabel" name="cd_x_label">
+                      <item row="9" column="0">
+                       <widget class="QLabel" name="cd_stroke_w_label">
                         <property name="text">
-                         <string>X</string>
-                        </property>
-                       </widget>
-                      </item>
-                      <item row="4" column="1">
-                       <widget class="QSpinBox" name="cd_x_sbox">
-                        <property name="minimumSize">
-                         <size>
-                          <width>0</width>
-                          <height>30</height>
-                         </size>
-                        </property>
-                        <property name="minimum">
-                         <number>0</number>
-                        </property>
-                        <property name="maximum">
-                         <number>10000</number>
-                        </property>
-                        <property name="value">
-                         <number>640</number>
-                        </property>
-                       </widget>
-                      </item>
-                      <item row="5" column="0">
-                       <widget class="QLabel" name="cd_y_label">
-                        <property name="text">
-                         <string>Y</string>
-                        </property>
-                       </widget>
-                      </item>
-                      <item row="5" column="1">
-                       <widget class="QSpinBox" name="cd_y_sbox">
-                        <property name="minimumSize">
-                         <size>
-                          <width>0</width>
-                          <height>30</height>
-                         </size>
-                        </property>
-                        <property name="minimum">
-                         <number>0</number>
-                        </property>
-                        <property name="maximum">
-                         <number>10000</number>
-                        </property>
-                        <property name="value">
-                         <number>540</number>
-                        </property>
-                       </widget>
-                      </item>
-                      <item row="6" column="0">
-                       <widget class="QLabel" name="cd_size_label">
-                        <property name="text">
-                         <string>Size</string>
-                        </property>
-                       </widget>
-                      </item>
-                      <item row="6" column="1">
-                       <widget class="QSpinBox" name="cd_size_sbox">
-                        <property name="minimumSize">
-                         <size>
-                          <width>0</width>
-                          <height>30</height>
-                         </size>
-                        </property>
-                        <property name="minimum">
-                         <number>1</number>
-                        </property>
-                        <property name="maximum">
-                         <number>1000</number>
-                        </property>
-                        <property name="value">
-                         <number>60</number>
-                        </property>
-                       </widget>
-                      </item>
-                      <item row="7" column="0">
-                       <widget class="QLabel" name="cd_color_label">
-                        <property name="text">
-                         <string>Color</string>
+                         <string>Stroke width</string>
                         </property>
                        </widget>
                       </item>
@@ -1314,38 +1289,63 @@ QGroupBox {
                         </item>
                        </layout>
                       </item>
-                      <item row="8" column="0">
-                       <widget class="QLabel" name="cd_stroke_label">
+                      <item row="5" column="0">
+                       <widget class="QLabel" name="cd_y_label">
                         <property name="text">
-                         <string>Stroke color</string>
+                         <string>Y</string>
                         </property>
                        </widget>
                       </item>
-                      <item row="8" column="1">
-                       <widget class="QPushButton" name="cd_stroke_button">
+                      <item row="0" column="1">
+                       <widget class="QSpinBox" name="cd_duration_sbox">
                         <property name="minimumSize">
                          <size>
                           <width>0</width>
                           <height>30</height>
                          </size>
                         </property>
-                        <property name="maximumSize">
+                        <property name="suffix">
+                         <string> ms</string>
+                        </property>
+                        <property name="minimum">
+                         <number>0</number>
+                        </property>
+                        <property name="maximum">
+                         <number>10000</number>
+                        </property>
+                        <property name="value">
+                         <number>3000</number>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="7" column="0">
+                       <widget class="QLabel" name="cd_color_label">
+                        <property name="text">
+                         <string>Color</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="1" column="1">
+                       <widget class="QSpinBox" name="cd_count_sbox">
+                        <property name="minimumSize">
                          <size>
-                          <width>30</width>
-                          <height>16777215</height>
+                          <width>0</width>
+                          <height>30</height>
                          </size>
                         </property>
-                       </widget>
-                      </item>
-                      <item row="9" column="0">
-                       <widget class="QLabel" name="cd_stroke_w_label">
-                        <property name="text">
-                         <string>Stroke width</string>
+                        <property name="minimum">
+                         <number>3</number>
+                        </property>
+                        <property name="maximum">
+                         <number>5</number>
+                        </property>
+                        <property name="value">
+                         <number>3</number>
                         </property>
                        </widget>
                       </item>
-                      <item row="9" column="1">
-                       <widget class="QSpinBox" name="cd_stroke_w_sbox">
+                      <item row="4" column="1">
+                       <widget class="QSpinBox" name="cd_x_sbox">
                         <property name="minimumSize">
                          <size>
                           <width>0</width>
@@ -1356,11 +1356,32 @@ QGroupBox {
                          <number>0</number>
                         </property>
                         <property name="maximum">
-                         <number>50</number>
+                         <number>10000</number>
                         </property>
                         <property name="value">
-                         <number>2</number>
+                         <number>640</number>
                         </property>
+                       </widget>
+                      </item>
+                      <item row="10" column="0">
+                       <widget class="QLabel" name="cd_transition_label">
+                        <property name="text">
+                         <string>Transition</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="10" column="1">
+                       <widget class="QComboBox" name="cd_transition_box">
+                        <item>
+                         <property name="text">
+                          <string>None</string>
+                         </property>
+                        </item>
+                        <item>
+                         <property name="text">
+                          <string>Fade</string>
+                         </property>
+                        </item>
                        </widget>
                       </item>
                      </layout>
@@ -1426,6 +1447,67 @@ QGroupBox {
                           <string>Fade</string>
                          </property>
                         </item>
+                       </widget>
+                      </item>
+                     </layout>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QGroupBox" name="ci_box">
+                     <property name="title">
+                      <string>Character Indicator</string>
+                     </property>
+                     <layout class="QGridLayout" name="gridLayout_ci">
+                      <item row="0" column="0">
+                       <widget class="QLabel" name="ci_size_label">
+                        <property name="text">
+                         <string>Size</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="0" column="1">
+                       <widget class="QSpinBox" name="ci_size_sbox">
+                        <property name="minimumSize">
+                         <size>
+                          <width>0</width>
+                          <height>30</height>
+                         </size>
+                        </property>
+                        <property name="minimum">
+                         <number>1</number>
+                        </property>
+                        <property name="maximum">
+                         <number>1000</number>
+                        </property>
+                        <property name="value">
+                         <number>40</number>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="1" column="0">
+                       <widget class="QLabel" name="ci_stroke_label">
+                        <property name="text">
+                         <string>Stroke</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="1" column="1">
+                       <widget class="QSpinBox" name="ci_stroke_sbox">
+                        <property name="minimumSize">
+                         <size>
+                          <width>0</width>
+                          <height>30</height>
+                         </size>
+                        </property>
+                        <property name="minimum">
+                         <number>0</number>
+                        </property>
+                        <property name="maximum">
+                         <number>50</number>
+                        </property>
+                        <property name="value">
+                         <number>2</number>
+                        </property>
                        </widget>
                       </item>
                      </layout>
