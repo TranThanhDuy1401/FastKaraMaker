@@ -7,7 +7,7 @@ from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog, QAbstractItemView
 from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent, QRect
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
-from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF, QFont, QPainterPath, QPen, QFontMetricsF
+from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF, QFont, QPainterPath, QPen, QFontMetricsF, QPainterPathStroker
 from PySide6.QtSvg import QSvgRenderer
 from array import array
 
@@ -55,6 +55,9 @@ class VideoPreview(QFrame):
 
         self.segments = [[], []]
         self.alphas = [1.0, 1.0]      #alpha để fade out in lyrics khi chuyển lời mới
+        self.checker = None            # ảnh nền caro đã vẽ sẵn
+        self.checker_size = None
+        self.path_cache = {}     
         self.align_mode = 0          # 0 = căn giữa, 1 = line 1 trái / line 2 phải
         self.now = 0.0
 
@@ -66,11 +69,33 @@ class VideoPreview(QFrame):
         y = (self.height() - h) // 2
         return QRect(x, y, w, h)
 
-    def draw_styled(self, painter, path, fill, stroke, stroke_w, scale):
-        if stroke_w > 0:
-            pen = QPen(stroke, stroke_w * 2 * scale)
-            pen.setJoinStyle(Qt.RoundJoin)
-            painter.strokePath(path, pen)
+    def make_outline(self, path, width):
+        if width <= 0:
+            return None
+        stroker = QPainterPathStroker()
+        stroker.setWidth(width)
+        stroker.setJoinStyle(Qt.RoundJoin)
+        return stroker.createStroke(path)
+
+    def line_paths(self, text, font, scale):
+        """Trả về (nét chữ, viền chưa hát, viền đã hát). Dựng một lần rồi cất lại."""
+        unsung_w = self.unsung_stroke_w * 2 * scale
+        sung_w = self.sung_stroke_w * 2 * scale
+        key = (text, self.font_family, font.pixelSize(), self.font_bold,
+               round(unsung_w, 2), round(sung_w, 2))
+        entry = self.path_cache.get(key)
+        if entry is None:
+            if len(self.path_cache) > 300:
+                self.path_cache.clear()
+            path = QPainterPath()
+            path.addText(0, 0, font, text)
+            entry = (path, self.make_outline(path, unsung_w), self.make_outline(path, sung_w))
+            self.path_cache[key] = entry
+        return entry
+
+    def draw_styled(self, painter, path, outline, fill, stroke):
+        if outline is not None:
+            painter.fillPath(outline, stroke)
         painter.fillPath(path, fill)
 
     def wipe_boundary(self, index, metrics):
@@ -131,18 +156,29 @@ class VideoPreview(QFrame):
         self.sung_fill, self.sung_stroke, self.sung_stroke_w = sung
         self.update()        
 
+    def checker_pixmap(self, rect):
+        size = (rect.width(), rect.height())
+        if self.checker is None or self.checker_size != size:
+            pix = QPixmap(rect.width(), rect.height())
+            p = QPainter(pix)
+            tile = 16
+            light = QColor(130, 130, 130)
+            dark = QColor(95, 95, 95)
+            for row in range(rect.height() // tile + 1):
+                for col in range(rect.width() // tile + 1):
+                    color = light if (row + col) % 2 == 0 else dark
+                    p.fillRect(col * tile, row * tile, tile, tile, color)
+            p.end()
+            self.checker = pix
+            self.checker_size = size
+        return self.checker
+
     def paintEvent(self, event):  #vẽ background transparent cho nền video
         super().paintEvent(event)
         painter = QPainter(self)
         rect = self.video_rect()
         painter.setClipRect(rect)
-        size = 16
-        light = QColor(130, 130, 130)
-        dark = QColor(95, 95, 95)
-        for row in range(rect.height() // size + 1):
-            for col in range(rect.width() // size + 1):
-                color = light if (row + col) % 2 == 0 else dark
-                painter.fillRect(rect.x() + col * size, rect.y() + row * size, size, size, color)
+        painter.drawPixmap(rect.x(), rect.y(), self.checker_pixmap(rect))
 
         scale = rect.width() / self.video_w
         font = QFont(self.font_family)
@@ -151,20 +187,19 @@ class VideoPreview(QFrame):
         metrics = QFontMetricsF(font)
         painter.setRenderHint(QPainter.Antialiasing)
         for index, (text, x, y) in enumerate(self.lines):
-            if self.alphas[index] <= 0 or not text:     # MỚI: line đã mờ hẳn hoặc rỗng thì khỏi vẽ
-                continue                                
+            if self.alphas[index] <= 0 or not text:
+                continue
             painter.save()
-            painter.setOpacity(self.alphas[index])      # áp độ mờ cho line này
+            painter.setOpacity(self.alphas[index])
             painter.translate(rect.x() + x * scale, rect.y() + y * scale)
             painter.scale(self.font_aspect / 100, 1)
             painter.translate(self.align_offset(index, metrics, text), 0)
-            path = QPainterPath()
-            path.addText(0, 0, font, text)
-            self.draw_styled(painter, path, self.unsung_fill, self.unsung_stroke, self.unsung_stroke_w, scale)
+            path, unsung_outline, sung_outline = self.line_paths(text, font, scale)      # MỚI
+            self.draw_styled(painter, path, unsung_outline, self.unsung_fill, self.unsung_stroke)
             boundary = self.wipe_boundary(index, metrics)
             if boundary > 0:
                 painter.setClipRect(QRectF(-1000, -1000, 1000 + boundary, 2000), Qt.IntersectClip)
-                self.draw_styled(painter, path, self.sung_fill, self.sung_stroke, self.sung_stroke_w, scale)
+                self.draw_styled(painter, path, sung_outline, self.sung_fill, self.sung_stroke)
             painter.restore()
 
 
@@ -929,12 +964,8 @@ class TimelineView(QWidget):
             lane = row % 2
             rect = QRectF(x1, lane * lane_h + 2, max(x2 - x1, 2), lane_h - 4)
             painter.fillRect(rect, palette.color(QPalette.ColorRole.Highlight))
-            rect = QRectF(x1, lane * lane_h + 2, max(x2 - x1, 2), lane_h - 4)
-            painter.fillRect(rect, palette.color(QPalette.ColorRole.Highlight))
             painter.setPen(palette.color(QPalette.ColorRole.Highlight).darker(160))
             painter.drawRect(rect)
-            painter.save()
-
             painter.save()
             painter.setClipRect(rect)
             painter.setPen(palette.color(QPalette.ColorRole.HighlightedText))
@@ -977,7 +1008,7 @@ timeline_layout.setContentsMargins(0, 0, 0, 0)
 timeline_layout.addWidget(timeline)
 
 
-player.positionChanged.connect(lambda ms: timeline.set_position(ms / 1000)) # kết nối playhead time với bộ phát nhạc
+#player.positionChanged.connect(lambda ms: timeline.set_position(ms / 1000)) # kết nối playhead time với bộ phát nhạc
 player.durationChanged.connect(lambda ms: timeline.set_duration(ms / 1000))
 timeline.seek_requested.connect(lambda s: player.setPosition(int(s * 1000)))
 
@@ -1016,7 +1047,7 @@ def grow_live_block(ms):
     if live is not None:
         live[2] = ms / 1000
         timeline.update()
-player.positionChanged.connect(grow_live_block)
+#player.positionChanged.connect(grow_live_block)
 
 
 
@@ -1063,7 +1094,7 @@ def start_recording():
 
 def stop_recording():
     if rec["live"] is not None:
-        rec["live"][2] = player.position() / 1000
+        rec["live"][2] = current_time()
         rec["live"] = None
     rec["on"] = False
     update_record_button()
@@ -1075,7 +1106,7 @@ def stop_recording():
 def space_down():
     if rec["holding"]:
         return
-    now = player.position() / 1000
+    now = current_time()
     if rec["live"] is not None:
         rec["live"][2] = now
     row, text, _ = rec["units"][rec["index"]]
@@ -1098,7 +1129,7 @@ def space_up():
     rec["holding"] = False
     if not rec["live_last"]:
         return
-    rec["live"][2] = player.position() / 1000
+    rec["live"][2] = current_time()
     rec["live"] = None
     timeline.update()
     if rec["index"] >= len(rec["units"]):
@@ -1562,6 +1593,50 @@ class ThemeFilter(QObject):
 theme_filter = ThemeFilter()
 window.record_button.installEventFilter(theme_filter)
 
+# ---------- Đồng hồ mượt ----------
+clock = {"pos": 0.0, "t": 0.0}
+
+def current_time():
+    """Vị trí phát hiện tại (giây). Đang phát thì tự nội suy giữa 2 lần nhạc báo vị trí."""
+    if player.playbackState() != QMediaPlayer.PlayingState:
+        return player.position() / 1000
+    pos = clock["pos"] + (time.perf_counter() - clock["t"]) * player.playbackRate()
+    if player.duration() > 0:
+        pos = min(pos, player.duration() / 1000)
+    return pos
+
+def on_position_changed(ms):
+    new = ms / 1000
+    if player.playbackState() == QMediaPlayer.PlayingState:
+        est = current_time()
+        if abs(new - est) < 0.25:
+            new = est + (new - est) * 0.2        # sai ít thì sửa dần, không giật lùi
+    clock["pos"] = new                           # sai nhiều (tua nhạc) thì lấy luôn
+    clock["t"] = time.perf_counter()
+    if player.playbackState() != QMediaPlayer.PlayingState:
+        timeline.set_position(ms / 1000)         # không phát: cập nhật như cũ
+        refresh_preview_text()
+
+def on_playback_state(state):
+    clock["pos"] = player.position() / 1000      # bấm play lại: bắt đầu tính từ vị trí thật
+    clock["t"] = time.perf_counter()
+
+def frame_tick():
+    if player.playbackState() != QMediaPlayer.PlayingState:
+        return
+    now = current_time()
+    timeline.set_position(now)
+    grow_live_block(int(now * 1000))             # khối đang record cũng dài ra mượt
+    refresh_preview_text()
+
+player.positionChanged.connect(on_position_changed)
+player.playbackStateChanged.connect(on_playback_state)
+frame_timer = QTimer()
+frame_timer.setTimerType(Qt.PreciseTimer)
+frame_timer.setInterval(16)                      # ~60 lần mỗi giây
+frame_timer.timeout.connect(frame_tick)
+frame_timer.start()
+
 def pre_roll():
     return window.step_in_sbox_2.value() / 1000      # ms -> giây
 
@@ -1663,7 +1738,7 @@ def row_segments(row):
 
 
 def refresh_preview_text(*args):
-    now = player.position() / 1000
+    now = current_time()
     starts, ends = row_times()
     preview = window.video_preview_frame
     for i in (0, 1):
@@ -1680,7 +1755,7 @@ lyrics.model().modelReset.connect(refresh_preview_text)
 window.step_in_sbox_2.valueChanged.connect(refresh_preview_text)
 window.step_out_sbox_2.valueChanged.connect(refresh_preview_text)
 
-player.positionChanged.connect(refresh_preview_text)
+#player.positionChanged.connect(refresh_preview_text)
 refresh_preview_text()
 
 # ---------- Lyrics panel <-> Timeline ----------
@@ -1718,6 +1793,25 @@ def follow_timeline_with_lyrics(seconds):
 
 lyrics.itemClicked.connect(on_lyrics_clicked)
 timeline.seek_requested.connect(follow_timeline_with_lyrics)
+
+
+# ---------- TẠM THỜI: đo thời gian vẽ (xoá sau khi đo xong) ----------
+def measure_paint(cls, name):
+    original = cls.paintEvent
+    stats = {"n": 0, "total": 0.0}
+    def wrapper(self, event):
+        t0 = time.perf_counter()
+        original(self, event)
+        stats["total"] += time.perf_counter() - t0
+        stats["n"] += 1
+        if stats["n"] == 60:
+            print(f"{name}: {stats['total'] / 60 * 1000:.1f} ms mỗi lần vẽ")
+            stats["n"] = 0
+            stats["total"] = 0.0
+    cls.paintEvent = wrapper
+
+measure_paint(TimelineView, "timeline")
+measure_paint(VideoPreview, "preview")
 
 # ---------- Hiện cửa sổ ----------
 window.show()
