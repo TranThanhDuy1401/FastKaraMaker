@@ -46,6 +46,7 @@ class VideoPreview(QFrame):
         self.font_family = "Noto Sans"
         self.font_size = 32
         self.font_bold = True
+        self.font_italic = False
         self.font_aspect = 100
         
         
@@ -123,7 +124,7 @@ class VideoPreview(QFrame):
     def line_paths(self, text, font, scale, unsung_stroke_w, sung_stroke_w):
         unsung_w = unsung_stroke_w * 2 * scale
         sung_w = sung_stroke_w * 2 * scale
-        key = (text, font.family(), font.pixelSize(), font.bold(),
+        key = (text, font.family(), font.pixelSize(), font.bold(), font.italic(),
                round(unsung_w, 2), round(sung_w, 2))
 
         entry = self.path_cache.get(key)
@@ -164,16 +165,23 @@ class VideoPreview(QFrame):
         self.sung_stroke_angle = sung
         self.update()
 
-    def wipe_boundary(self, index, metrics):
+    def wipe_boundary(self, index, metrics, end_margin=0.0):
+        # end_margin: phần viền/đổ bóng/độ nghiêng thò ra ngoài advance của chữ cuối từ/cuối dòng,
+        # để wipe quẹt hết luôn phần đó thay vì dừng ở mép glyph rồi để lại một chút màu unsung
         boundary = 0.0
         segments = self.segments[index]
-        for prefix, text, start, end in segments:
+        last = len(segments) - 1
+        for n, (prefix, text, start, end) in enumerate(segments):
             left = metrics.horizontalAdvance(prefix)
             right = metrics.horizontalAdvance(prefix + text)
+            # chỉ kéo dài ở cuối từ (phía sau có dấu cách) hoặc cuối dòng; giữa từ thì không,
+            # để khỏi tô sớm sang viền của âm tiết kế bên
+            if n == last or len(segments[n + 1][0]) > len(prefix + text):
+                right += end_margin
             if self.now >= end:
-                boundary = right
+                boundary = max(boundary, right)
             elif self.now > start:
-                return left + (right - left) * (self.now - start) / (end - start)
+                return max(boundary, left + (right - left) * (self.now - start) / (end - start))
             else:
                 return boundary
         return 1000000.0 if segments else 0.0
@@ -207,6 +215,7 @@ class VideoPreview(QFrame):
         d = self.style_provider(row) if self.style_provider else None
         if d is None:
             return {"font": self.font_family, "size": self.font_size, "bold": self.font_bold,
+                    "italic": self.font_italic,
                     "aspect": self.font_aspect,
                     "unsung_fill": self.unsung_fill, "unsung_stroke": self.unsung_stroke,
                     "unsung_stroke_w": self.unsung_stroke_w,
@@ -283,10 +292,11 @@ class VideoPreview(QFrame):
         self.now = now
         self.update()       
 
-    def set_font_settings(self, family, size, bold, aspect):
+    def set_font_settings(self, family, size, bold, aspect, italic=False):
         self.font_family = family
         self.font_size = max(1, size)
         self.font_bold = bold
+        self.font_italic = italic
         self.font_aspect = max(1, aspect)
         self.update()
 
@@ -328,6 +338,7 @@ class VideoPreview(QFrame):
             font = QFont(st["font"])
             font.setPixelSize(max(1, int(st["size"] * scale)))
             font.setBold(st["bold"])
+            font.setItalic(st.get("italic", False))
             metrics = QFontMetricsF(font)
 
             if self.record_mode:
@@ -390,7 +401,12 @@ class VideoPreview(QFrame):
             unsung_shift = self.stroke_shift(self.unsung_stroke_angle, self.unsung_stroke_w, scale,
                                               self.unsung_shadow_x, self.unsung_shadow_y)   
             self.draw_styled(painter, path, unsung_outline, st["unsung_fill"], st["unsung_stroke"], unsung_shift)   
-            boundary = self.wipe_boundary(index, metrics)
+            sung_shift = self.stroke_shift(self.sung_stroke_angle, self.sung_stroke_w, scale,
+                                           self.sung_shadow_x, self.sung_shadow_y)
+            end_margin = (max(self.unsung_stroke_w, self.sung_stroke_w) * scale
+                          + abs(sung_shift.x()) + abs(unsung_shift.x())
+                          + (font.pixelSize() * 0.25 if font.italic() else 0))
+            boundary = self.wipe_boundary(index, metrics, end_margin)
             if boundary > 0:
                 if self.rtl:
                     width = metrics.horizontalAdvance(text)
@@ -466,6 +482,7 @@ def update_font_settings(*args):
         window.font_size_sbox.value(),
         window.bold_checkbox.isChecked(),
         window.font_aspect_sbox.value(),
+        window.italic_checkbox.isChecked(),
     )
 
 style = {
@@ -563,6 +580,7 @@ update_stroke_fx()
 window.font_change_box.currentFontChanged.connect(update_font_settings)
 window.font_size_sbox.valueChanged.connect(update_font_settings)
 window.bold_checkbox.toggled.connect(update_font_settings)
+window.italic_checkbox.toggled.connect(update_font_settings)
 window.font_aspect_sbox.valueChanged.connect(update_font_settings)
 
 def update_rtl(*args):
@@ -612,6 +630,7 @@ def read_char_settings():
         "font": window.font_change_box.currentFont().family(),
         "size": window.font_size_sbox.value(),
         "bold": window.bold_checkbox.isChecked(),
+        "italic": window.italic_checkbox.isChecked(),
         "aspect": window.font_aspect_sbox.value(),
         "unsung_fill": style["unsung_fill"].name(),
         "unsung_stroke": style["unsung_stroke"].name(),
@@ -625,10 +644,11 @@ def read_char_settings():
 
 def _apply_char_settings(d):
     """Đổ settings của một character ngược lại vào các widget."""
-    d = {**read_char_settings(), **d}    # key nào thiếu thì giữ giá trị hiện tại
+    d = {**read_char_settings(), "italic": False, **d}    # key nào thiếu thì giữ giá trị hiện tại
     window.font_change_box.setCurrentFont(QFont(d["font"]))
     window.font_size_sbox.setValue(d["size"])
     window.bold_checkbox.setChecked(d["bold"])
+    window.italic_checkbox.setChecked(d["italic"])
     window.font_aspect_sbox.setValue(d["aspect"])
     for key in color_buttons:
         style[key] = QColor(d[key])
@@ -2823,6 +2843,7 @@ for name in adv_combos.values():
 window.align_mode_box.currentIndexChanged.connect(on_setting_changed)
 window.font_change_box.currentFontChanged.connect(on_setting_changed)
 window.bold_checkbox.toggled.connect(on_setting_changed)
+window.italic_checkbox.toggled.connect(on_setting_changed)
 window.ci_type_box.currentIndexChanged.connect(on_setting_changed)
 window.unsung_lyrics_adv_stroke_check.toggled.connect(on_setting_changed)
 window.sung_lyrics_adv_stroke_check.toggled.connect(on_setting_changed)
