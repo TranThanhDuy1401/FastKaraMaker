@@ -7,9 +7,11 @@ from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog, QAbstractItemView, QGroupBox, QTabWidget, QTabBar, QStyledItemDelegate, QStyleOptionViewItem, QLabel, QHBoxLayout, QLabel, QHBoxLayout, QDialog, QPushButton, QDialogButtonBox, QComboBox, QSlider
 from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent, QRect
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
-from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF, QFont, QPainterPath, QPen, QFontMetricsF, QPainterPathStroker
+from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF, QFont, QPainterPath, QPen, QFontMetricsF, QPainterPathStroker, QImage, QAction
 from PySide6.QtSvg import QSvgRenderer
 from array import array
+import video_export        # the Export Video Overlay windows
+import overlay_formats     # export formats and ffmpeg commands
 
 # Thời gian fade của chữ (giây): fade out xong rồi mới fade in dòng mới
 FADE_OUT = 0.25
@@ -24,15 +26,19 @@ BREAK_GAP = 4.0    # khoảng lặng giữa 2 đoạn từ bao nhiêu giây tr�
 
 
 
+# Header .ass theo đúng file mặc định của Aegisub: chỉ có 1 style "Default", {w}/{h} là độ phân giải video
 ASS_HEADER = """[Script Info]
+Title: Default Aegisub file
 ScriptType: v4.00+
-PlayResX: 1280
-PlayResY: 720
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: None
+PlayResX: {w}
+PlayResY: {h}
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Line1,Arial,48,&H0000FFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,2,20,20,120,1
-Style: Line2,Arial,48,&H0000FFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,2,20,20,50,1
+Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"""
@@ -72,6 +78,8 @@ class VideoPreview(QFrame):
         self.align_mode = 0          # 0 = căn giữa, 1 = line 1 trái / line 2 phải
         self.now = 0.0
         self.record_mode = False
+        self.frame_cache_key = None       # frame cache for export: same look as the last frame -> reuse its bytes
+        self.frame_cache_bytes = None
 
         self.rec_x = 60               # Cố định khi ở record mode
         self.rec_y = [880, 980]
@@ -328,7 +336,12 @@ class VideoPreview(QFrame):
         rect = self.video_rect()
         painter.setClipRect(rect)
         painter.drawPixmap(rect.x(), rect.y(), self.checker_pixmap(rect))
+        self.paint_scene(painter, rect)
 
+    def paint_scene(self, painter, rect):
+        # Draws the lyrics and the countdown dots inside `rect`.
+        # Used by paintEvent (the preview) and by render_overlay_frame (video export),
+        # so the exported video looks exactly like the preview.
         scale = rect.width() / self.video_w
         painter.setRenderHint(QPainter.Antialiasing)
         for index, (text, x, y) in enumerate(self.lines):
@@ -339,12 +352,14 @@ class VideoPreview(QFrame):
             font.setPixelSize(max(1, int(st["size"] * scale)))
             font.setBold(st["bold"])
             font.setItalic(st.get("italic", False))
+            font.setHintingPreference(QFont.PreferNoHinting)     # no pixel-snapping of glyph outlines
             metrics = QFontMetricsF(font)
 
             if self.record_mode:
                 rec_font = QFont("Noto Sans")
                 rec_font.setPixelSize(max(1, int(st["size"] * scale)))
                 rec_font.setBold(True)
+                rec_font.setHintingPreference(QFont.PreferNoHinting)
                 rec_metrics = QFontMetricsF(rec_font)
                 white = QColor(255, 255, 255)
                 painter.save()
@@ -451,6 +466,56 @@ class VideoPreview(QFrame):
                 painter.setBrush(fill)
                 painter.drawEllipse(QPointF(cx, cy), radius, radius)
             painter.restore()
+
+    def frame_key(self, background):
+        # Boils down everything that changes how paint_scene looks into one tuple.
+        # Two frames with the same key are pixel-identical, so the second one can reuse the first one's bytes.
+        # An empty frame (nothing on screen) always gives the same key: (w, h, background, ()).
+        bg = background.rgba() if background is not None else None
+        parts = []
+        for index, (text, x, y) in enumerate(self.lines):
+            if self.alphas[index] <= 0 or not text:      # same test as paint_scene: this line is not drawn
+                continue
+            states = []                                  # per segment: 0 = not sung, 1 = being sung, 2 = done
+            moving = None
+            for prefix, seg_text, start, end in self.segments[index]:
+                if self.now >= end:
+                    states.append(2)
+                elif self.now > start:
+                    states.append(1)
+                    moving = self.now                    # wipe is moving: every frame is different
+                else:
+                    states.append(0)
+            parts.append((index, text, self.alphas[index], self.line_rows[index], tuple(states), moving))
+        if self.cd_visible > 0 and self.cd_alpha > 0:    # same test as paint_scene: countdown dots are drawn
+            parts.append(("cd", self.cd_visible, self.cd_total, self.cd_alpha, self.cd_last_alpha,
+                          getattr(self, "cd_row", 0)))
+        return (self.video_w, self.video_h, bg, tuple(parts))
+
+    def clear_frame_cache(self):
+        # Call before and after an export: styles may have changed in between
+        self.frame_cache_key = None
+        self.frame_cache_bytes = None
+
+    def render_overlay_frame(self, background=None):
+        # Draws ONE full-size frame (video_w x video_h) without the checkerboard.
+        # background=None -> transparent; background=QColor -> solid color (the Key Color).
+        # Returns raw RGBA bytes with straight (not premultiplied) alpha, the way ffmpeg expects.
+        # If this frame looks exactly like the previous one (empty gaps, lyrics just sitting there),
+        # the previous bytes are returned and nothing is drawn.
+        key = self.frame_key(background)
+        if key == self.frame_cache_key:
+            return self.frame_cache_bytes
+        image = QImage(self.video_w, self.video_h, QImage.Format_ARGB32_Premultiplied)
+        image.fill(background if background is not None else Qt.transparent)
+        painter = QPainter(image)
+        self.paint_scene(painter, QRect(0, 0, self.video_w, self.video_h))
+        painter.end()
+        image = image.convertToFormat(QImage.Format_RGBA8888)
+        data = bytes(image.constBits())
+        self.frame_cache_key = key
+        self.frame_cache_bytes = data
+        return data
 
 
 # ---------- Khởi động app và nạp giao diện ----------
@@ -1129,6 +1194,15 @@ class TimelineView(QWidget):
     seek_requested = Signal(float)
     zoom_requested = Signal(int, float)
     edge_drag_started = Signal()
+    step_requested = Signal(int)          # -1 = lùi 1 frame, +1 = tiến 1 frame
+
+    def keyPressEvent(self, event):       # mũi tên trái/phải khi đang focus timeline: nhích playhead 1 frame
+        if (event.key() in (Qt.Key_Left, Qt.Key_Right)
+                and not (event.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))):
+            self.step_requested.emit(-1 if event.key() == Qt.Key_Left else 1)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def __init__(self):   # hàm xử lí playhead time
         super().__init__()
@@ -1783,15 +1857,28 @@ def make_record_icon(color): #làm nút record
     return QIcon(pixmap)
 
 
-def update_record_button():  # cập nhật màu nút icon record
+blink = {"show": True}                 # True = chấm đỏ đang hiện, False = đang ẩn
+blink_timer = QTimer()
+blink_timer.setInterval(500)           # 0.5 giây
+
+def blink_tick():                      # mỗi 0.5s đảo hiện/ẩn rồi vẽ lại nút
+    blink["show"] = not blink["show"]
+    update_record_button()
+
+blink_timer.timeout.connect(blink_tick)
+
+def update_record_button():  # cập nhật màu + chữ nút record
     if rec["on"]:
-        color = "#e53935"
-        window.record_button.setText("Record Mode")
-        window.record_button.setMaximumWidth(130)
+        if not blink_timer.isActive():          # vừa vào record mode: bắt đầu nhấp nháy
+            blink["show"] = True
+            blink_timer.start()
+        color = "#e53935" if blink["show"] else "transparent"
+        window.record_button.setText("Recording")
     else:
-        color = window.record_button.palette().color(QPalette.ColorRole.ButtonText).name()
-        window.record_button.setText("Start Recording")
-        window.record_button.setMaximumWidth(130)
+        blink_timer.stop()                      # view mode: đỏ đứng yên
+        color = "#e53935"
+        window.record_button.setText("Record")
+    window.record_button.setMaximumWidth(130)
     window.record_button.setIcon(make_record_icon(color))
 
 
@@ -2019,6 +2106,116 @@ def export_subtitle(ext, label, builder):
     window.statusBar().showMessage(f"Exported: {path}")      
 
 
+# ================ Export Video Overlay ==================
+def overlay_text_colors():
+    """Every color the lyrics and the countdown can use (for the Key Color warning)."""
+    colors = [QColor(c) for c in style.values()]
+    for settings in characters.values():
+        for key in ("unsung_fill", "unsung_stroke", "sung_fill", "sung_stroke"):
+            colors.append(QColor(settings[key]))
+    colors.append(QColor(cd_style["fill"]))
+    colors.append(QColor(cd_style["stroke"]))
+    return colors
+
+def overlay_duration():
+    """Length of the overlay in seconds: the whole song, or until the last lyric has faded out."""
+    starts, ends = row_times()
+    song = player.duration() / 1000 if player.duration() > 0 else 0.0
+    lyrics_end = (max(ends.values()) + break_hold() + FADE_OUT + 0.5) if ends else 0.0
+    return max(song, lyrics_end)
+
+def export_video_overlay():
+    if rec["on"]:
+        QMessageBox.information(window, "Export Video Overlay", "Stop recording first.")
+        return
+    if not blocks:
+        QMessageBox.information(window, "Export Video Overlay", "Nothing to export yet. Record some lyrics first.")
+        return
+    player.pause()
+    preview = window.video_preview_frame
+    width, height = preview.video_w, preview.video_h
+    music = player.source().toLocalFile()
+    has_audio = bool(music) and os.path.exists(music)
+
+    # Step 1: the options window
+    dialog = video_export.ExportOverlayDialog(window, width, height, overlay_text_colors(), has_audio)
+    if not dialog.exec():                           # 0 = Cancel was pressed
+        return
+    fmt = dialog.current_format()
+
+    # Step 2: ask where to save
+    base = (os.path.splitext(os.path.basename(music))[0] + "_overlay") if music else "overlay"
+    folder = os.path.dirname(music) if music else ""
+    if fmt["kind"] == "sequence":
+        parent_dir = QFileDialog.getExistingDirectory(window, "Choose a folder for the PNG sequence", folder)
+        if not parent_dir:
+            return
+        out_dir = os.path.join(parent_dir, base + "_frames")
+        cleanup = None if os.path.exists(out_dir) else out_dir      # only delete a folder we created
+        os.makedirs(out_dir, exist_ok=True)
+        out_target = os.path.join(out_dir, base + "_%06d.png")
+        shown_path = out_dir
+    else:
+        path, _ = QFileDialog.getSaveFileName(window, "Export Video Overlay", os.path.join(folder, base + fmt["ext"]),
+                                              f"{fmt['label']} (*{fmt['ext']})")
+        if not path:
+            return
+        if not path.lower().endswith(fmt["ext"]):
+            path += fmt["ext"]
+        out_target = cleanup = shown_path = path
+
+    # Step 3: build the ffmpeg command
+    key = dialog.key_color()
+    audio_args = overlay_formats.audio_args_for(fmt, dialog.encoders) if dialog.with_audio else None
+    command = overlay_formats.build_command(
+        dialog.ffmpeg, fmt, width, height, dialog.fps_text(), out_target,
+        key_rgb=(key.red(), key.green(), key.blue()),
+        audio_path=music if audio_args else None, audio_args=audio_args)
+
+    # Step 4: draw every frame and send it to ffmpeg
+    fps = dialog.fps_float()
+    total_frames = max(1, math.ceil(overlay_duration() * fps))
+    starts, ends = row_times()
+    background = None if fmt["alpha"] else key
+
+    timing = {"show_time": 0.0, "draw": 0.0, "frames": 0}
+
+    def render(n):
+        t0 = time.perf_counter()
+        show_time(n / fps, starts, ends)            # put the preview at the time of frame n
+        t1 = time.perf_counter()
+        data = preview.render_overlay_frame(background)
+        t2 = time.perf_counter()
+        timing["show_time"] += t1 - t0
+        timing["draw"] += t2 - t1
+        timing["frames"] += 1
+        return data
+
+    export_started = time.perf_counter()
+    progress = video_export.ExportProgressDialog(window, command, total_frames, width * height * 4, render, cleanup)
+    preview.clear_frame_cache()                     # styles may have changed since the last export
+    result = progress.start()
+    preview.clear_frame_cache()                     # free the memory of the last frame
+    total_time = time.perf_counter() - export_started
+    print("---- Export timing ----")
+    print(f"total               : {total_time:.1f} s for {timing['frames']} frames")
+    print(f"show_time (state)   : {timing['show_time']:.1f} s")
+    print(f"draw (Qt + convert) : {timing['draw']:.1f} s")
+    print(f"waiting for ffmpeg  : {progress.blocked_ticks} blocked ticks")
+    refresh_preview_text()                          # put the preview back at the playhead
+    if result:                                      # 1 = export finished
+        window.statusBar().showMessage(f"Exported: {shown_path}")
+        QMessageBox.information(window, "Export Video Overlay", f"Export finished:\n{shown_path}")
+
+# Menu items (added in code, so the .ui file does not need to change)
+export_video_action = QAction("Export Video... (coming soon)", window)
+export_video_action.setEnabled(False)
+export_overlay_action = QAction("Export Video Overlay...", window)
+window.menuFile.addAction(export_video_action)
+window.menuFile.addAction(export_overlay_action)
+export_overlay_action.triggered.connect(export_video_overlay)
+
+
 # ==========================================================
 def ass_time(seconds):                      #nhóm xử lí xuất file .ass
     total_cs = int(round(seconds * 100))
@@ -2062,13 +2259,13 @@ def ass_line_text(row, row_blocks):
 
 
 def build_ass():
-    lines = [ASS_HEADER]
+    lines = [ASS_HEADER.format(w=window.width_res_sbox_2.value(), h=window.height_res_box_2.value())]
     by_row = group_blocks_by_row()
     for row in sorted(by_row):
         row_blocks = by_row[row]
         start = row_blocks[0][1]
         end = row_blocks[-1][2]
-        style = "Line1" if row % 2 == 0 else "Line2"
+        style = "Default"
         text = ass_line_text(row, row_blocks)
         lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},{style},,0,0,0,,{text}")
     return "\n".join(lines)    
@@ -2338,6 +2535,30 @@ def frame_tick():
 
 player.positionChanged.connect(on_position_changed)
 player.playbackStateChanged.connect(on_playback_state)
+
+# ---------- Nhích playhead từng frame (mũi tên trái/phải trong timeline) ----------
+VIDEO_FPS = 30                                   # 1 frame = 1 / VIDEO_FPS giây; đổi số này nếu video của bạn là 60fps...
+
+def step_frame(direction):
+    if rec["on"] or player.duration() <= 0:      # đang record hoặc chưa có nhạc: không làm gì
+        return
+    if player.playbackState() == QMediaPlayer.PlayingState:
+        cur = current_time()                     # lấy vị trí nội suy trước khi pause cho chính xác
+        player.pause()
+    else:
+        cur = timeline.position                  # đang pause: lấy vị trí playhead hiện tại
+    frames = cur * VIDEO_FPS
+    if direction > 0:
+        target_frame = math.floor(frames + 0.25) + 1     # bám theo lưới frame để không bị trôi do làm tròn ms
+    else:
+        target_frame = math.ceil(frames - 0.25) - 1
+    target = min(max(target_frame / VIDEO_FPS, 0.0), player.duration() / 1000)
+    player.setPosition(int(round(target * 1000)))
+    timeline.set_position(target)
+    update_seek_bar(target)
+    refresh_preview_text()
+
+timeline.step_requested.connect(step_frame)
 frame_timer = QTimer()
 frame_timer.setTimerType(Qt.PreciseTimer)
 frame_timer.setInterval(16)                      # ~60 lần mỗi giây
@@ -2398,11 +2619,11 @@ def swap_time(k, starts, ends):
     """Lúc line k đã hát được REPLACE_AT phần: line cũ cùng ngăn bắt đầu đổi."""
     return starts[k] + REPLACE_AT * (ends[k] - starts[k])
 
-def show_in(n, starts, ends):
-    """Lúc row n bắt đầu fade in. None nếu chưa biết."""
+def planned_show_in(n, starts, ends):
+    """Lúc row n fade in theo thứ tự các dòng trước nó. None nếu không đoán được (thiếu dòng trước)."""
     if n < 2:
         if 0 not in starts:
-            return -1e9                      # chưa record dòng đầu: hiện luôn để căn layout
+            return None
         return appear_time(0, starts)        # 2 line đầu hiện trước lúc hát
     bt = break_time(n - 1, starts, ends)     # n là line đầu của đoạn mới
     if bt is not None:
@@ -2411,16 +2632,31 @@ def show_in(n, starts, ends):
     if bt is not None:
         return max(appear_time(n - 1, starts), bt + FADE_OUT)
     if (n - 1) not in starts or (n - 1) not in ends:
-        return None                          # line trước chưa record xong: chưa biết
+        return None                          # line trước chưa record
     return swap_time(n - 1, starts, ends) + FADE_OUT      # hiện sau khi line cũ mờ xong
 
 
-def show_out(r, starts, ends, total):
-    """Lúc row r bắt đầu fade out. None nếu nằm yên."""
+def show_in(n, starts, ends):
+    """Lúc row n bắt đầu fade in. None nếu dòng này chưa record (không hiện)."""
+    if not starts:
+        return -1e9 if n < 2 else None       # chưa record gì: hiện 2 dòng đầu để căn layout
+    if n not in starts:
+        return None                          # dòng này chưa record: không hiện
+    t = planned_show_in(n, starts, ends)
+    if t is None:                            # không có dòng trước để dựa vào: hiện ngay trước lúc hát
+        t = appear_time(n, starts)
+    return t
+
+
+def planned_show_out(r, starts, ends, total):
     t = section_end_out(r, starts, ends, total)        # r là line cuối của đoạn
+    if t is None and r in ends and (r + 1) not in starts:
+        t = ends[r] + break_hold()                     # line cuối của cụm đã record (dòng kế chưa record): giữ một lúc rồi mờ
     if t is not None:
         return t
     t = section_end_out(r + 1, starts, ends, total)    # r là line kế cuối của đoạn
+    if t is None and (r + 1) in ends and (r + 2) not in starts:
+        t = ends[r + 1] + break_hold()                  # line cuối đã record (Line 1 hay Line 2 đều vậy): line cũ đợi nó, rồi mờ chung một lượt
     if t is not None:
         return t
     if r + 2 < total and (r + 1) in starts and (r + 1) in ends:      # bình thường: fade khi line kế hát được REPLACE_AT
@@ -2428,12 +2664,22 @@ def show_out(r, starts, ends, total):
     return None
 
 
+def show_out(r, starts, ends, total):
+    """Lúc row r bắt đầu fade out."""
+    t = planned_show_out(r, starts, ends, total)
+    if t is None and r in ends:              # không có gì thay thế dòng này: giữ một lúc rồi mờ như lời cuối
+        t = ends[r] + break_hold()
+    return t
+
+
 def slot_state(slot, now, starts, ends, total):
     """Trả về (row đang hiện ở slot, độ mờ) tại thời điểm now.
     Slot 0 chứa các row chẵn, slot 1 chứa các row lẻ."""
     for r in range(slot, total, 2):
         t_in = show_in(r, starts, ends)
-        if t_in is None or t_in > now:
+        if t_in is None:
+            continue                         # dòng chưa record: bỏ qua, xem dòng kế của ngăn này
+        if t_in > now:
             break
         alpha = 1.0 if FADE_IN <= 0 else min(1.0, (now - t_in) / FADE_IN)
         t_out = show_out(r, starts, ends, total)
@@ -2517,6 +2763,20 @@ def record_line(row):
     return full, pieces
 
 
+def show_time(now, starts, ends):
+    """Puts the preview in the state it has at time `now` (seconds).
+    Used by the live preview and by Export Video Overlay."""
+    preview = window.video_preview_frame
+    for i in (0, 1):
+        row, alpha = slot_state(i, now, starts, ends, lyrics.count())
+        text, segments = row_segments(row)
+        preview.set_line(i, text, segments)
+        preview.set_line_row(i, row)
+        preview.set_alpha(i, alpha)
+    visible, total, alpha, cd_row, last_alpha = countdown_state(now, starts, ends)
+    preview.set_countdown(visible, total, alpha, cd_row, last_alpha)
+    preview.set_time(now)
+
 def refresh_preview_text(*args):
     now = current_time()
     preview = window.video_preview_frame
@@ -2536,15 +2796,7 @@ def refresh_preview_text(*args):
         preview.set_time(now)
         return
     starts, ends = row_times()
-    for i in (0, 1):
-        row, alpha = slot_state(i, now, starts, ends, lyrics.count())
-        text, segments = row_segments(row)
-        preview.set_line(i, text, segments)
-        preview.set_line_row(i, row)
-        preview.set_alpha(i, alpha)
-    visible, total, alpha, cd_row, last_alpha = countdown_state(now, starts, ends)
-    preview.set_countdown(visible, total, alpha, cd_row, last_alpha)
-    preview.set_time(now)
+    show_time(now, starts, ends)
 
 lyrics.model().rowsInserted.connect(refresh_preview_text)
 lyrics.model().rowsRemoved.connect(refresh_preview_text)

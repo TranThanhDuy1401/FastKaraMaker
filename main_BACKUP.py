@@ -24,15 +24,19 @@ BREAK_GAP = 4.0    # khoảng lặng giữa 2 đoạn từ bao nhiêu giây tr�
 
 
 
+# Header .ass theo đúng file mặc định của Aegisub: chỉ có 1 style "Default", {w}/{h} là độ phân giải video
 ASS_HEADER = """[Script Info]
+Title: Default Aegisub file
 ScriptType: v4.00+
-PlayResX: 1280
-PlayResY: 720
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: None
+PlayResX: {w}
+PlayResY: {h}
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Line1,Arial,48,&H0000FFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,2,20,20,120,1
-Style: Line2,Arial,48,&H0000FFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,2,20,20,50,1
+Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"""
@@ -166,20 +170,22 @@ class VideoPreview(QFrame):
         self.update()
 
     def wipe_boundary(self, index, metrics, end_margin=0.0):
-        # end_margin: phần viền/đổ bóng/độ nghiêng thò ra ngoài advance của chữ cuối dòng,
-        # để wipe quẹt hết luôn phần đó thay vì dừng ở mép glyph rồi "bật" màu đột ngột
+        # end_margin: phần viền/đổ bóng/độ nghiêng thò ra ngoài advance của chữ cuối từ/cuối dòng,
+        # để wipe quẹt hết luôn phần đó thay vì dừng ở mép glyph rồi để lại một chút màu unsung
         boundary = 0.0
         segments = self.segments[index]
         last = len(segments) - 1
         for n, (prefix, text, start, end) in enumerate(segments):
             left = metrics.horizontalAdvance(prefix)
             right = metrics.horizontalAdvance(prefix + text)
-            if n == last:
+            # chỉ kéo dài ở cuối từ (phía sau có dấu cách) hoặc cuối dòng; giữa từ thì không,
+            # để khỏi tô sớm sang viền của âm tiết kế bên
+            if n == last or len(segments[n + 1][0]) > len(prefix + text):
                 right += end_margin
             if self.now >= end:
-                boundary = right
+                boundary = max(boundary, right)
             elif self.now > start:
-                return left + (right - left) * (self.now - start) / (end - start)
+                return max(boundary, left + (right - left) * (self.now - start) / (end - start))
             else:
                 return boundary
         return 1000000.0 if segments else 0.0
@@ -1127,6 +1133,15 @@ class TimelineView(QWidget):
     seek_requested = Signal(float)
     zoom_requested = Signal(int, float)
     edge_drag_started = Signal()
+    step_requested = Signal(int)          # -1 = lùi 1 frame, +1 = tiến 1 frame
+
+    def keyPressEvent(self, event):       # mũi tên trái/phải khi đang focus timeline: nhích playhead 1 frame
+        if (event.key() in (Qt.Key_Left, Qt.Key_Right)
+                and not (event.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))):
+            self.step_requested.emit(-1 if event.key() == Qt.Key_Left else 1)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def __init__(self):   # hàm xử lí playhead time
         super().__init__()
@@ -2060,13 +2075,13 @@ def ass_line_text(row, row_blocks):
 
 
 def build_ass():
-    lines = [ASS_HEADER]
+    lines = [ASS_HEADER.format(w=window.width_res_sbox_2.value(), h=window.height_res_box_2.value())]
     by_row = group_blocks_by_row()
     for row in sorted(by_row):
         row_blocks = by_row[row]
         start = row_blocks[0][1]
         end = row_blocks[-1][2]
-        style = "Line1" if row % 2 == 0 else "Line2"
+        style = "Default"
         text = ass_line_text(row, row_blocks)
         lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},{style},,0,0,0,,{text}")
     return "\n".join(lines)    
@@ -2336,6 +2351,30 @@ def frame_tick():
 
 player.positionChanged.connect(on_position_changed)
 player.playbackStateChanged.connect(on_playback_state)
+
+# ---------- Nhích playhead từng frame (mũi tên trái/phải trong timeline) ----------
+VIDEO_FPS = 30                                   # 1 frame = 1 / VIDEO_FPS giây; đổi số này nếu video của bạn là 60fps...
+
+def step_frame(direction):
+    if rec["on"] or player.duration() <= 0:      # đang record hoặc chưa có nhạc: không làm gì
+        return
+    if player.playbackState() == QMediaPlayer.PlayingState:
+        cur = current_time()                     # lấy vị trí nội suy trước khi pause cho chính xác
+        player.pause()
+    else:
+        cur = timeline.position                  # đang pause: lấy vị trí playhead hiện tại
+    frames = cur * VIDEO_FPS
+    if direction > 0:
+        target_frame = math.floor(frames + 0.25) + 1     # bám theo lưới frame để không bị trôi do làm tròn ms
+    else:
+        target_frame = math.ceil(frames - 0.25) - 1
+    target = min(max(target_frame / VIDEO_FPS, 0.0), player.duration() / 1000)
+    player.setPosition(int(round(target * 1000)))
+    timeline.set_position(target)
+    update_seek_bar(target)
+    refresh_preview_text()
+
+timeline.step_requested.connect(step_frame)
 frame_timer = QTimer()
 frame_timer.setTimerType(Qt.PreciseTimer)
 frame_timer.setInterval(16)                      # ~60 lần mỗi giây
