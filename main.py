@@ -4,7 +4,7 @@ import json
 import os
 import time
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog, QAbstractItemView, QGroupBox, QTabWidget, QTabBar, QStyledItemDelegate, QStyleOptionViewItem, QLabel, QHBoxLayout, QLabel, QHBoxLayout, QDialog, QPushButton, QDialogButtonBox, QComboBox
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog, QAbstractItemView, QGroupBox, QTabWidget, QTabBar, QStyledItemDelegate, QStyleOptionViewItem, QLabel, QHBoxLayout, QLabel, QHBoxLayout, QDialog, QPushButton, QDialogButtonBox, QComboBox, QSlider
 from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent, QRect
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
 from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF, QFont, QPainterPath, QPen, QFontMetricsF, QPainterPathStroker
@@ -1652,8 +1652,12 @@ def make_record_icon(color): #làm nút record
 def update_record_button():  # cập nhật màu nút icon record
     if rec["on"]:
         color = "#e53935"
+        window.record_button.setText("Record Mode")
+        window.record_button.setMaximumWidth(130)
     else:
         color = window.record_button.palette().color(QPalette.ColorRole.ButtonText).name()
+        window.record_button.setText("Start Recording")
+        window.record_button.setMaximumWidth(130)
     window.record_button.setIcon(make_record_icon(color))
 
 
@@ -2096,6 +2100,56 @@ app.paletteChanged.connect(refresh_settings_theme)
 
 refresh_settings_theme()
 
+# ---------- Thanh nhạc dưới preview ----------
+
+class JumpSlider(QSlider):
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            value = QStyle.sliderValueFromPosition(self.minimum(), self.maximum(), int(event.position().x()), self.width())
+            self.setValue(value)
+            self.sliderMoved.emit(value)
+        super().mousePressEvent(event)
+
+seek_bar = JumpSlider(Qt.Horizontal)
+seek_bar.setFocusPolicy(Qt.NoFocus)
+seek_bar.setRange(0, 0)
+
+splitter = window.main_h_splitter
+index = splitter.indexOf(window.video_preview_frame)
+container = QWidget()
+box = QVBoxLayout(container)
+box.setContentsMargins(0, 0, 0, 0)
+box.addWidget(window.video_preview_frame, 1)
+start_label = QLabel("00:00:00")
+start_label.setMinimumWidth(start_label.fontMetrics().horizontalAdvance("88:88:88"))
+end_label = QLabel("00:00:00")
+bar_row = QHBoxLayout()
+bar_row.addWidget(start_label)
+bar_row.addWidget(seek_bar)
+bar_row.addWidget(end_label)
+box.addLayout(bar_row)
+splitter.insertWidget(index, container)
+
+def format_hms(seconds):
+    seconds = int(seconds)
+    h = seconds // 3600
+    m = seconds % 3600 // 60
+    s = seconds % 60
+    return f"{h:02d}:{m:02d}:{s:02d}"
+
+def on_duration_for_bar(ms):
+    seek_bar.setRange(0, ms)
+    end_label.setText(format_hms(ms / 1000))
+
+player.durationChanged.connect(on_duration_for_bar)
+
+def update_seek_bar(seconds):
+    start_label.setText(format_hms(seconds))
+    if seek_bar.isSliderDown():
+        return
+    seek_bar.setValue(int(seconds * 1000))
+
+seek_bar.sliderMoved.connect(player.setPosition)
 
 # ---------- Đồng hồ mượt ----------
 clock = {"pos": 0.0, "t": 0.0}
@@ -2119,6 +2173,7 @@ def on_position_changed(ms):
     clock["t"] = time.perf_counter()
     if player.playbackState() != QMediaPlayer.PlayingState:
         timeline.set_position(ms / 1000)         # không phát: cập nhật như cũ
+        update_seek_bar(ms / 1000)
         refresh_preview_text()
     elif not timeline.dragging:
         follow_timeline_with_lyrics(new)         # đang phát: lyrics panel theo dòng hiện tại
@@ -2132,6 +2187,7 @@ def frame_tick():
         return
     now = current_time()
     timeline.set_position(now)
+    update_seek_bar(now)
     grow_live_block(int(now * 1000))             # khối đang record cũng dài ra mượt
     refresh_preview_text()
 
@@ -2165,9 +2221,6 @@ CD_END_GAP = 0.5    # chấm cuối biến mất trước lúc hát bao nhiêu g
 
 def signal_lead():
     return window.cd_count_sbox.value() + window.cd_duration_sbox.value() / 1000 + CD_END_GAP    
-
-def signal_lead():
-    return window.cd_count_sbox.value() + window.cd_duration_sbox.value() / 1000
 
 def appear_time(row, starts):
     if has_signal(row):
@@ -2578,24 +2631,6 @@ def follow_timeline_with_lyrics(seconds):
 
 lyrics.itemClicked.connect(on_lyrics_clicked)
 
-
-# ---------- TẠM THỜI: đo thời gian vẽ (xoá sau khi đo xong) ----------
-def measure_paint(cls, name):
-    original = cls.paintEvent
-    stats = {"n": 0, "total": 0.0}
-    def wrapper(self, event):
-        t0 = time.perf_counter()
-        original(self, event)
-        stats["total"] += time.perf_counter() - t0
-        stats["n"] += 1
-        if stats["n"] == 60:
-            print(f"{name}: {stats['total'] / 60 * 1000:.1f} ms mỗi lần vẽ")
-            stats["n"] = 0
-            stats["total"] = 0.0
-    cls.paintEvent = wrapper
-
-measure_paint(TimelineView, "timeline")
-measure_paint(VideoPreview, "preview")
 
 # ================ Undo / Redo cho Settings ==================
 SETTINGS_MERGE = 0.7      # các thay đổi cách nhau dưới 0.7s gộp thành 1 bước undo
