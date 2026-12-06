@@ -6,7 +6,7 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>1980</width>
+    <width>1271</width>
     <height>950</height>
    </rect>
   </property>
@@ -266,7 +266,7 @@ QGroupBox {
            <item>
             <widget class="QTabWidget" name="settings_tab">
              <property name="currentIndex">
-              <number>2</number>
+              <number>0</number>
              </property>
              <widget class="QWidget" name="basic_tab">
               <attribute name="title">
@@ -656,7 +656,7 @@ QGroupBox {
                          <number>10000</number>
                         </property>
                         <property name="value">
-                         <number>2000</number>
+                         <number>1500</number>
                         </property>
                        </widget>
                       </item>
@@ -688,7 +688,7 @@ QGroupBox {
                          <number>10000</number>
                         </property>
                         <property name="value">
-                         <number>2000</number>
+                         <number>1500</number>
                         </property>
                        </widget>
                       </item>
@@ -837,16 +837,23 @@ QGroupBox {
                       <string>Unsung Lyrics</string>
                      </property>
                      <layout class="QGridLayout" name="gridLayout_unsung_lyrics">
-                      <item row="0" column="0">
-                       <widget class="QLabel" name="unsung_lyrics_fill_label">
-                        <property name="maximumSize">
+                      <item row="1" column="2">
+                       <spacer name="unsung_options_spacer">
+                        <property name="orientation">
+                         <enum>Qt::Orientation::Horizontal</enum>
+                        </property>
+                        <property name="sizeHint" stdset="0">
                          <size>
-                          <width>30</width>
-                          <height>16777215</height>
+                          <width>40</width>
+                          <height>20</height>
                          </size>
                         </property>
+                       </spacer>
+                      </item>
+                      <item row="2" column="0">
+                       <widget class="QLabel" name="unsung_lyrics_stroke_w_label">
                         <property name="text">
-                         <string>Fill</string>
+                         <string>Stroke width</string>
                         </property>
                        </widget>
                       </item>
@@ -868,32 +875,7 @@ QGroupBox {
                          <number>100</number>
                         </property>
                         <property name="value">
-                         <number>2</number>
-                        </property>
-                       </widget>
-                      </item>
-                      <item row="1" column="1">
-                       <widget class="QPushButton" name="unsung_lyrics_stroke_button">
-                        <property name="sizePolicy">
-                         <sizepolicy hsizetype="Minimum" vsizetype="Preferred">
-                          <horstretch>0</horstretch>
-                          <verstretch>0</verstretch>
-                         </sizepolicy>
-                        </property>
-                        <property name="minimumSize">
-                         <size>
-                          <width>20</width>
-                          <height>0</height>
-                         </size>
-                        </property>
-                        <property name="maximumSize">
-                         <size>
-                          <width>35</width>
-                          <height>16777215</height>
-                         </size>
-                        </property>
-                        <property name="text">
-                         <string/>
+                         <number>6</number>
                         </property>
                        </widget>
                       </item>
@@ -929,37 +911,33 @@ QGroupBox {
                         </property>
                        </widget>
                       </item>
-                      <item row="2" column="0">
-                       <widget class="QLabel" name="unsung_lyrics_stroke_w_label">
+                      <item row="0" column="0">
+                       <widget class="QLabel" name="unsung_lyrics_fill_label">
+                        <property name="maximumSize">
+                         <size>
+                          <width>30</width>
+                          <height>16777215</height>
+                         </size>
+                        </property>
                         <property name="text">
-                         <string>Stroke width</string>
+                         <string>Fill</string>
                         </property>
                        </widget>
                       </item>
-                      <item row="1" column="2">
-                       <spacer name="unsung_options_spacer">
-                        <property name="orientation">
-                         <enum>Qt::Orientation::Horizontal</enum>
+                      <item row="1" column="1">
+                       <widget class="QPushButton" name="unsung_lyrics_stroke_button">
+                        <property name="sizePolicy">
+                         <sizepolicy hsizetype="Minimum" vsizetype="Preferred">
+                          <horstretch>0</horstretch>
+                          <verstretch>0</verstretch>
+                         </sizepolicy>
                         </property>
-                        <property name="sizeHint" stdset="0">
+                        <property name="minimumSize">
                          <size>
-                          <width>40</width>
-                          <height>20</height>
+                          <width>20</width>
+                          <height>0</height>
                          </size>
                         </property>
-                       </spacer>
-                      </item>
-                     </layout>
-                    </widget>
-                   </item>
-                   <item>
-                    <widget class="QGroupBox" name="sung_lyrics_box">
-                     <property name="title">
-                      <string>Sung Lyrics</string>
-                     </property>
-                     <layout class="QGridLayout" name="gridLayout_4">
-                      <item row="1" column="1">
-                       <widget class="QPushButton" name="sung_lyrics_stroke_button">
                         <property name="maximumSize">
                          <size>
                           <width>35</width>
@@ -971,6 +949,97 @@ QGroupBox {
                         </property>
                        </widget>
                       </item>
+                      <item row="3" column="0" colspan="2">
+                       <widget class="QCheckBox" name="unsung_lyrics_adv_stroke_check">
+                        <property name="text">
+                         <string>Enable advanced stroke options</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="4" column="0">
+                       <widget class="QLabel" name="unsung_lyrics_stroke_angle_label">
+                        <property name="text">
+                         <string>Stroke angle</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="4" column="1">
+                       <widget class="QSpinBox" name="unsung_lyrics_stroke_angle_sbox">
+                        <property name="wrapping">
+                         <bool>true</bool>
+                        </property>
+                        <property name="specialValueText">
+                         <string>Off</string>
+                        </property>
+                        <property name="suffix">
+                         <string>°</string>
+                        </property>
+                        <property name="minimum">
+                         <number>-1</number>
+                        </property>
+                        <property name="maximum">
+                         <number>359</number>
+                        </property>
+                        <property name="value">
+                         <number>-1</number>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="5" column="0">
+                       <widget class="QLabel" name="unsung_lyrics_shadow_x_label">
+                        <property name="text">
+                         <string>X</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="5" column="1">
+                       <widget class="QSpinBox" name="unsung_lyrics_shadow_x_sbox">
+                        <property name="suffix">
+                         <string> px</string>
+                        </property>
+                        <property name="minimum">
+                         <number>-200</number>
+                        </property>
+                        <property name="maximum">
+                         <number>200</number>
+                        </property>
+                        <property name="value">
+                         <number>3</number>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="6" column="0">
+                       <widget class="QLabel" name="unsung_lyrics_shadow_y_label">
+                        <property name="text">
+                         <string>Y</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="6" column="1">
+                       <widget class="QSpinBox" name="unsung_lyrics_shadow_y_sbox">
+                        <property name="suffix">
+                         <string> px</string>
+                        </property>
+                        <property name="minimum">
+                         <number>-200</number>
+                        </property>
+                        <property name="maximum">
+                         <number>200</number>
+                        </property>
+                        <property name="value">
+                         <number>4</number>
+                        </property>
+                       </widget>
+                      </item>
+                     </layout>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QGroupBox" name="sung_lyrics_box">
+                     <property name="title">
+                      <string>Sung Lyrics</string>
+                     </property>
+                     <layout class="QGridLayout" name="gridLayout_4">
                       <item row="2" column="1">
                        <widget class="QSpinBox" name="sung_lyrics_stroke_w_sbox">
                         <property name="minimumSize">
@@ -985,11 +1054,30 @@ QGroupBox {
                           <height>16777215</height>
                          </size>
                         </property>
+                        <property name="wrapping">
+                         <bool>false</bool>
+                        </property>
+                        <property name="specialValueText">
+                         <string/>
+                        </property>
+                        <property name="suffix">
+                         <string/>
+                        </property>
+                        <property name="minimum">
+                         <number>0</number>
+                        </property>
                         <property name="maximum">
                          <number>100</number>
                         </property>
                         <property name="value">
-                         <number>2</number>
+                         <number>6</number>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="1" column="0">
+                       <widget class="QLabel" name="sung_lyrics_stroke_label">
+                        <property name="text">
+                         <string>Stroke</string>
                         </property>
                        </widget>
                       </item>
@@ -1000,10 +1088,23 @@ QGroupBox {
                         </property>
                        </widget>
                       </item>
-                      <item row="1" column="0">
-                       <widget class="QLabel" name="sung_lyrics_stroke_label">
+                      <item row="1" column="2">
+                       <spacer name="sung_options_spacer">
+                        <property name="orientation">
+                         <enum>Qt::Orientation::Horizontal</enum>
+                        </property>
+                        <property name="sizeHint" stdset="0">
+                         <size>
+                          <width>40</width>
+                          <height>20</height>
+                         </size>
+                        </property>
+                       </spacer>
+                      </item>
+                      <item row="2" column="0">
+                       <widget class="QLabel" name="sung_lyrics_stroke_w_label">
                         <property name="text">
-                         <string>Stroke</string>
+                         <string>Stroke width</string>
                         </property>
                        </widget>
                       </item>
@@ -1020,25 +1121,100 @@ QGroupBox {
                         </property>
                        </widget>
                       </item>
-                      <item row="2" column="0">
-                       <widget class="QLabel" name="sung_lyrics_stroke_w_label">
+                      <item row="1" column="1">
+                       <widget class="QPushButton" name="sung_lyrics_stroke_button">
+                        <property name="maximumSize">
+                         <size>
+                          <width>35</width>
+                          <height>16777215</height>
+                         </size>
+                        </property>
                         <property name="text">
-                         <string>Stroke width</string>
+                         <string/>
                         </property>
                        </widget>
                       </item>
-                      <item row="1" column="2">
-                       <spacer name="sung_options_spacer">
-                        <property name="orientation">
-                         <enum>Qt::Orientation::Horizontal</enum>
+                      <item row="3" column="0" colspan="2">
+                       <widget class="QCheckBox" name="sung_lyrics_adv_stroke_check">
+                        <property name="text">
+                         <string>Enable advanced stroke options</string>
                         </property>
-                        <property name="sizeHint" stdset="0">
-                         <size>
-                          <width>40</width>
-                          <height>20</height>
-                         </size>
+                       </widget>
+                      </item>
+                      <item row="4" column="0">
+                       <widget class="QLabel" name="sung_lyrics_stroke_angle_label">
+                        <property name="text">
+                         <string>Stroke angle</string>
                         </property>
-                       </spacer>
+                       </widget>
+                      </item>
+                      <item row="4" column="1">
+                       <widget class="QSpinBox" name="sung_lyrics_stroke_angle_sbox">
+                        <property name="wrapping">
+                         <bool>true</bool>
+                        </property>
+                        <property name="specialValueText">
+                         <string>Off</string>
+                        </property>
+                        <property name="suffix">
+                         <string>°</string>
+                        </property>
+                        <property name="minimum">
+                         <number>-1</number>
+                        </property>
+                        <property name="maximum">
+                         <number>359</number>
+                        </property>
+                        <property name="value">
+                         <number>-1</number>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="5" column="0">
+                       <widget class="QLabel" name="sung_lyrics_shadow_x_label">
+                        <property name="text">
+                         <string>X</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="5" column="1">
+                       <widget class="QSpinBox" name="sung_lyrics_shadow_x_sbox">
+                        <property name="suffix">
+                         <string> px</string>
+                        </property>
+                        <property name="minimum">
+                         <number>-200</number>
+                        </property>
+                        <property name="maximum">
+                         <number>200</number>
+                        </property>
+                        <property name="value">
+                         <number>0</number>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="6" column="0">
+                       <widget class="QLabel" name="sung_lyrics_shadow_y_label">
+                        <property name="text">
+                         <string>Y</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="6" column="1">
+                       <widget class="QSpinBox" name="sung_lyrics_shadow_y_sbox">
+                        <property name="suffix">
+                         <string> px</string>
+                        </property>
+                        <property name="minimum">
+                         <number>-200</number>
+                        </property>
+                        <property name="maximum">
+                         <number>200</number>
+                        </property>
+                        <property name="value">
+                         <number>0</number>
+                        </property>
+                       </widget>
                       </item>
                      </layout>
                     </widget>

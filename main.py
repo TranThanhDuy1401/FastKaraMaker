@@ -56,6 +56,12 @@ class VideoPreview(QFrame):
         self.sung_fill = QColor(255, 255, 0)
         self.sung_stroke = QColor(0, 0, 0)
         self.sung_stroke_w = 2
+        self.unsung_stroke_angle = -1
+        self.sung_stroke_angle = -1
+        self.unsung_shadow_x = 0
+        self.unsung_shadow_y = 0
+        self.sung_shadow_x = 0
+        self.sung_shadow_y = 0
 
         self.segments = [[], []]
         self.alphas = [1.0, 1.0]      #alpha để fade out in lyrics khi chuyển lời mới
@@ -96,6 +102,7 @@ class VideoPreview(QFrame):
         self.ci_size = 40
         self.ci_stroke_w = 2
         self.ci_pixmap = None
+        self.ci_pix_cache = {}      # path -> QPixmap, cho CI của các character không phải cái đang chọn
 
     def video_rect(self):
         scale = min(self.width() / self.video_w, self.height() / self.video_h)
@@ -129,10 +136,33 @@ class VideoPreview(QFrame):
             self.path_cache[key] = entry
         return entry
 
-    def draw_styled(self, painter, path, outline, fill, stroke):
+    def draw_styled(self, painter, path, outline, fill, stroke, shift=QPointF(0, 0)):
         if outline is not None:
+            painter.save()
+            painter.translate(shift)
             painter.fillPath(outline, stroke)
+            painter.restore()
         painter.fillPath(path, fill)
+
+    def stroke_shift(self, angle, width, scale, off_x=0, off_y=0):
+        # Hướng theo angle (khoảng cách = stroke width) + thêm offset X/Y (pixel video)
+        dx = dy = 0.0
+        if angle >= 0:
+            rad = math.radians(angle)
+            dist = width * scale
+            dx = math.cos(rad) * dist
+            dy = -math.sin(rad) * dist
+        return QPointF(dx + off_x * scale, dy + off_y * scale)
+
+    def set_shadow_offsets(self, unsung_x, unsung_y, sung_x, sung_y):
+        self.unsung_shadow_x, self.unsung_shadow_y = unsung_x, unsung_y
+        self.sung_shadow_x, self.sung_shadow_y = sung_x, sung_y
+        self.update()
+
+    def set_stroke_angles(self, unsung, sung):
+        self.unsung_stroke_angle = unsung
+        self.sung_stroke_angle = sung
+        self.update()
 
     def wipe_boundary(self, index, metrics):
         boundary = 0.0
@@ -165,6 +195,14 @@ class VideoPreview(QFrame):
     def set_line_row(self, index, row):
         self.line_rows[index] = row
 
+    def ci_pixmap_for(self, path):
+        if not path:
+            return None
+        if path not in self.ci_pix_cache:
+            pix = QPixmap(path)
+            self.ci_pix_cache[path] = None if pix.isNull() else pix
+        return self.ci_pix_cache[path]
+
     def style_of_row(self, row):
         d = self.style_provider(row) if self.style_provider else None
         if d is None:
@@ -173,10 +211,17 @@ class VideoPreview(QFrame):
                     "unsung_fill": self.unsung_fill, "unsung_stroke": self.unsung_stroke,
                     "unsung_stroke_w": self.unsung_stroke_w,
                     "sung_fill": self.sung_fill, "sung_stroke": self.sung_stroke,
-                    "sung_stroke_w": self.sung_stroke_w}
+                    "sung_stroke_w": self.sung_stroke_w,
+                    "unsung_stroke_angle": self.unsung_stroke_angle,
+                    "sung_stroke_angle": self.sung_stroke_angle,
+                    "ci_size": self.ci_size, "ci_stroke_w": self.ci_stroke_w,
+                    "ci_pixmap": self.ci_pixmap}
         out = dict(d)
         for key in ("unsung_fill", "unsung_stroke", "sung_fill", "sung_stroke"):
             out[key] = QColor(d[key])
+        out["ci_size"] = d.get("ci_size", self.ci_size)
+        out["ci_stroke_w"] = d.get("ci_stroke", self.ci_stroke_w)
+        out["ci_pixmap"] = self.ci_pixmap_for(d.get("ci_image")) if d.get("ci_type") == 1 else None
         return out
 
     def line_style(self, index):
@@ -317,16 +362,16 @@ class VideoPreview(QFrame):
             painter.setOpacity(self.alphas[index])
             painter.translate(rect.x() + x * scale, rect.y() + y * scale)
             if self.ci_provider and self.ci_provider(self.line_rows[index]):
-                ci_pix = self.ci_pixmap
+                ci_pix = st["ci_pixmap"]
                 left = self.align_offset(index, metrics, text) * st["aspect"] / 100
-                radius = self.ci_size * scale / 2
-                border = 0 if ci_pix is not None else self.ci_stroke_w * scale
-                gap = max(6 * scale, self.ci_size * scale * 0.3)
+                radius = st["ci_size"] * scale / 2
+                border = 0 if ci_pix is not None else st["ci_stroke_w"] * scale
+                gap = max(6 * scale, st["ci_size"] * scale * 0.3)
                 cx = left - gap - radius - border
                 cy = -(metrics.capHeight() or metrics.ascent() * 0.7) / 2
                 if ci_pix is not None:
                     painter.setRenderHint(QPainter.SmoothPixmapTransform)
-                    side = self.ci_size * scale
+                    side = st["ci_size"] * scale
                     factor = min(side / ci_pix.width(), side / ci_pix.height())
                     target_w = ci_pix.width() * factor
                     target_h = ci_pix.height() * factor
@@ -341,8 +386,10 @@ class VideoPreview(QFrame):
             painter.scale(st["aspect"] / 100, 1)
             painter.translate(self.align_offset(index, metrics, text), 0)
             path, unsung_outline, sung_outline = self.line_paths(
-                text, font, scale, st["unsung_stroke_w"], st["sung_stroke_w"])
-            self.draw_styled(painter, path, unsung_outline, st["unsung_fill"], st["unsung_stroke"])
+                text, font, scale, self.unsung_stroke_w, self.sung_stroke_w)
+            unsung_shift = self.stroke_shift(self.unsung_stroke_angle, self.unsung_stroke_w, scale,
+                                              self.unsung_shadow_x, self.unsung_shadow_y)   
+            self.draw_styled(painter, path, unsung_outline, st["unsung_fill"], st["unsung_stroke"], unsung_shift)   
             boundary = self.wipe_boundary(index, metrics)
             if boundary > 0:
                 if self.rtl:
@@ -351,7 +398,9 @@ class VideoPreview(QFrame):
                 else:
                     clip = QRectF(-1000, -1000, 1000 + boundary, 2000)
                 painter.setClipRect(clip, Qt.IntersectClip)
-                self.draw_styled(painter, path, sung_outline, st["sung_fill"], st["sung_stroke"])
+                sung_shift = self.stroke_shift(self.sung_stroke_angle, self.sung_stroke_w, scale,
+                                              self.sung_shadow_x, self.sung_shadow_y)   
+                self.draw_styled(painter, path, sung_outline, st["sung_fill"], st["sung_stroke"], sung_shift)   
             painter.restore()
 
         if self.cd_visible > 0 and self.cd_alpha > 0:
@@ -453,6 +502,62 @@ for key, button in color_buttons.items():
 window.unsung_lyrics_stroke_w_sbox.valueChanged.connect(update_styles)
 window.sung_lyrics_stroke_w_sbox.valueChanged.connect(update_styles)
 update_styles()
+
+# ---------- Advanced stroke (dùng chung cho mọi Character) ----------
+stroke_fx_widgets = {          # key lưu trong file -> tên widget
+    "unsung_w": "unsung_lyrics_stroke_w_sbox",
+    "sung_w": "sung_lyrics_stroke_w_sbox",
+    "unsung_enabled": "unsung_lyrics_adv_stroke_check",
+    "unsung_angle": "unsung_lyrics_stroke_angle_sbox",
+    "unsung_x": "unsung_lyrics_shadow_x_sbox",
+    "unsung_y": "unsung_lyrics_shadow_y_sbox",
+    "sung_enabled": "sung_lyrics_adv_stroke_check",
+    "sung_angle": "sung_lyrics_stroke_angle_sbox",
+    "sung_x": "sung_lyrics_shadow_x_sbox",
+    "sung_y": "sung_lyrics_shadow_y_sbox",
+}
+
+def update_stroke_fx(*args):
+    for side in ("unsung", "sung"):          # khoá / mở khoá các ô bên dưới checkbox
+        on = getattr(window, f"{side}_lyrics_adv_stroke_check").isChecked()
+        for part in ("stroke_angle", "shadow_x", "shadow_y"):
+            getattr(window, f"{side}_lyrics_{part}_label").setEnabled(on)
+            getattr(window, f"{side}_lyrics_{part}_sbox").setEnabled(on)
+
+    def effective(side):                     # tắt checkbox = không có angle, không offset
+        if not getattr(window, f"{side}_lyrics_adv_stroke_check").isChecked():
+            return -1, 0, 0
+        return (getattr(window, f"{side}_lyrics_stroke_angle_sbox").value(),
+                getattr(window, f"{side}_lyrics_shadow_x_sbox").value(),
+                getattr(window, f"{side}_lyrics_shadow_y_sbox").value())
+
+    u_angle, u_x, u_y = effective("unsung")
+    s_angle, s_x, s_y = effective("sung")
+    window.video_preview_frame.set_stroke_angles(u_angle, s_angle)
+    window.video_preview_frame.set_shadow_offsets(u_x, u_y, s_x, s_y)
+
+def read_stroke_fx_settings():
+    d = {}
+    for key, name in stroke_fx_widgets.items():
+        w = getattr(window, name)
+        d[key] = w.isChecked() if key.endswith("enabled") else w.value()
+    return d
+
+def apply_stroke_fx_settings(d):
+    for key, name in stroke_fx_widgets.items():
+        if key in d:
+            w = getattr(window, name)
+            if key.endswith("enabled"):
+                w.setChecked(bool(d[key]))
+            else:
+                w.setValue(d[key])
+    update_stroke_fx()
+
+for _key, _name in stroke_fx_widgets.items():
+    _w = getattr(window, _name)
+    (_w.toggled if _key.endswith("enabled") else _w.valueChanged).connect(update_stroke_fx)
+update_stroke_fx()
+
 # ================ nhóm xử lí unsung - sung  ^--- =====================    
 
 window.font_change_box.currentFontChanged.connect(update_font_settings)
@@ -496,6 +601,8 @@ window.align_mode_box.currentIndexChanged.connect(on_align_mode_changed)
 on_align_mode_changed(window.align_mode_box.currentIndex())
 
 # ---------- Character ----------
+ci_image = {"path": "", "pixmap": None}     # ảnh CI của character đang chọn
+CI_LABEL_DEFAULT = window.ci_image_label.text()
 characters = {}                      # tên -> dict settings
 char_state = {"current": None}       # tên character đang được chỉnh
 
@@ -508,10 +615,12 @@ def read_char_settings():
         "aspect": window.font_aspect_sbox.value(),
         "unsung_fill": style["unsung_fill"].name(),
         "unsung_stroke": style["unsung_stroke"].name(),
-        "unsung_stroke_w": window.unsung_lyrics_stroke_w_sbox.value(),
         "sung_fill": style["sung_fill"].name(),
         "sung_stroke": style["sung_stroke"].name(),
-        "sung_stroke_w": window.sung_lyrics_stroke_w_sbox.value(),
+        "ci_type": window.ci_type_box.currentIndex(),
+        "ci_size": window.ci_size_sbox.value(),
+        "ci_stroke": window.ci_stroke_sbox.value(),
+        "ci_image": ci_image["path"],
     }
 
 def _apply_char_settings(d):
@@ -521,13 +630,17 @@ def _apply_char_settings(d):
     window.font_size_sbox.setValue(d["size"])
     window.bold_checkbox.setChecked(d["bold"])
     window.font_aspect_sbox.setValue(d["aspect"])
-    window.unsung_lyrics_stroke_w_sbox.setValue(d["unsung_stroke_w"])
-    window.sung_lyrics_stroke_w_sbox.setValue(d["sung_stroke_w"])
     for key in color_buttons:
         style[key] = QColor(d[key])
         color_buttons[key].setStyleSheet(f"background-color: {style[key].name()};")
+    window.ci_type_box.setCurrentIndex(d["ci_type"])
+    window.ci_size_sbox.setValue(d["ci_size"])
+    window.ci_stroke_sbox.setValue(d["ci_stroke"])
+    set_ci_image(d["ci_image"])
     update_font_settings()
     update_styles()
+    update_ci_type()
+    update_ci_style()
 
 def apply_char_settings(d):
     was = settings_hist["applying"]
@@ -1470,6 +1583,7 @@ def start_recording():
     units = [u for u in build_units(mode) if u[0] >= start_row]
     if not units:
         return
+    push_undo()
     rec["units"] = units
     rec["index"] = 0
     rec["live"] = None
@@ -1765,6 +1879,7 @@ def project_to_dict():
         "current_character": char_state["current"],
         "basic": read_basic_settings(), 
         "advanced": read_advanced_settings(),
+        "stroke_fx": read_stroke_fx_settings(),
     }
 
 def write_project(path):
@@ -1814,10 +1929,20 @@ def load_project():
         project["path"] = path
 
     blocks[:] = [list(b) for b in data["blocks"]]
+    old_adv = data.get("advanced") or {}
+    for item in data.get("characters") or []:         # project cũ: CI từng là cài đặt chung
+        for key in ("ci_size", "ci_stroke"):
+            if key in old_adv:
+                item["settings"].setdefault(key, old_adv[key])
     load_characters(data.get("characters"), data.get("current_character"))
     fill_lyrics(data["lyrics"], data.get("line_meta"))
     apply_basic_settings(data.get("basic") or {}) 
     apply_advanced_settings(data.get("advanced") or {})
+    fx = data.get("stroke_fx")
+    if fx is None:                                   # project cũ: lấy width từ character đang chọn
+        cur = characters.get(char_state["current"]) or {}
+        fx = {k: cur[c] for k, c in (("unsung_w", "unsung_stroke_w"), ("sung_w", "sung_stroke_w")) if c in cur}
+    apply_stroke_fx_settings(fx)
     timeline.update()
 
     music = data["music"]
@@ -2489,8 +2614,6 @@ def row_has_ci(row):
 
 window.video_preview_frame.ci_provider = row_has_ci
 
-ci_image = {"path": "", "pixmap": None}
-
 def update_ci_style(*args):
     custom = window.ci_type_box.currentIndex() == 1
     pixmap = ci_image["pixmap"] if custom else None
@@ -2509,6 +2632,14 @@ def load_ci_image(path):
     ci_image["pixmap"] = pixmap
     window.ci_image_label.setText(os.path.basename(path))
     return True
+
+def set_ci_image(path):
+    """Đặt ảnh CI theo path; path rỗng hoặc mở không được thì về (none)."""
+    if path and load_ci_image(path):
+        return
+    ci_image["path"] = ""
+    ci_image["pixmap"] = None
+    window.ci_image_label.setText(CI_LABEL_DEFAULT)
 
 def pick_ci_image():
     path, _ = QFileDialog.getOpenFileName(
@@ -2558,8 +2689,6 @@ adv_spins = {                        # key lưu trong file -> tên widget
     "cd_size": "cd_size_sbox",
     "cd_stroke_w": "cd_stroke_w_sbox",
     "transition_duration": "transition_duration_sbox",
-    "ci_size": "ci_size_sbox",
-    "ci_stroke": "ci_stroke_sbox",
 }
 adv_combos = {
     "cd_type": "cd_type_box",
@@ -2641,6 +2770,7 @@ def read_all_settings():
     return {
         "basic": read_basic_settings(),
         "advanced": read_advanced_settings(),
+        "stroke_fx": read_stroke_fx_settings(),
         "characters": [{"name": c["name"], "settings": dict(c["settings"])} for c in characters_to_list()],
         "current_character": char_state["current"],
     }
@@ -2654,6 +2784,7 @@ def apply_all_settings(d):
         load_characters(d["characters"], d["current_character"])
         apply_basic_settings(d["basic"])
         apply_advanced_settings(d["advanced"])
+        apply_stroke_fx_settings(d.get("stroke_fx") or {})
     finally:
         settings_hist["applying"] = False
     settings_hist["last"] = 0.0
@@ -2681,13 +2812,20 @@ def reset_settings_history():
 
 for name in (list(basic_spins.values()) + list(adv_spins.values())
              + ["font_size_sbox", "font_aspect_sbox",
-                "unsung_lyrics_stroke_w_sbox", "sung_lyrics_stroke_w_sbox"]):
+                "ci_size_sbox", "ci_stroke_sbox",
+                "unsung_lyrics_stroke_w_sbox", "sung_lyrics_stroke_w_sbox",
+                "unsung_lyrics_stroke_angle_sbox", "sung_lyrics_stroke_angle_sbox",
+                "unsung_lyrics_shadow_x_sbox", "unsung_lyrics_shadow_y_sbox",
+                "sung_lyrics_shadow_x_sbox", "sung_lyrics_shadow_y_sbox"]):
     getattr(window, name).valueChanged.connect(on_setting_changed)
 for name in adv_combos.values():
     getattr(window, name).currentIndexChanged.connect(on_setting_changed)
 window.align_mode_box.currentIndexChanged.connect(on_setting_changed)
 window.font_change_box.currentFontChanged.connect(on_setting_changed)
 window.bold_checkbox.toggled.connect(on_setting_changed)
+window.ci_type_box.currentIndexChanged.connect(on_setting_changed)
+window.unsung_lyrics_adv_stroke_check.toggled.connect(on_setting_changed)
+window.sung_lyrics_adv_stroke_check.toggled.connect(on_setting_changed)
 window.rtl_check_2.toggled.connect(on_setting_changed)
 
 sync_settings_baseline()      # chụp mốc đầu tiên, để ở CUỐI khối
