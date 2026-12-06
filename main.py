@@ -4,7 +4,7 @@ import json
 import os
 import time
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog, QAbstractItemView, QGroupBox, QTabWidget, QTabBar, QStyledItemDelegate, QStyleOptionViewItem, QLabel, QHBoxLayout
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog, QAbstractItemView, QGroupBox, QTabWidget, QTabBar, QStyledItemDelegate, QStyleOptionViewItem, QLabel, QHBoxLayout, QLabel, QHBoxLayout, QDialog, QPushButton, QDialogButtonBox, QComboBox
 from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent, QRect
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
 from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF, QFont, QPainterPath, QPen, QFontMetricsF, QPainterPathStroker
@@ -1422,6 +1422,8 @@ QShortcut(QKeySequence("Ctrl+-"), window).activated.connect(lambda: zoom_step(-1
 
 # ---------- Record Mode ----------
 rec = {"on": False, "units": [], "index": 0, "live": None, "live_last": False, "holding": False, "cleared": set()}
+record_key = "Space"
+theme_mode = "Automatic"
 blocks = []
 timeline.set_blocks(blocks)
 
@@ -1454,13 +1456,13 @@ def build_units(mode):
 def show_current():
     row, text, _ = rec["units"][rec["index"]]
     lyrics.setCurrentRow(row)
-    window.statusBar().showMessage(f"Recording - hold Space for: {text}")   
+    window.statusBar().showMessage(f"Recording - hold {record_key} for: {text}")  
 
 def start_recording():
     if lyrics.count() == 0 or player.source().isEmpty():
         QMessageBox.information(window, "Record", "Add lyrics and open a music file first.")
         return
-    mode, ok = QInputDialog.getItem(window, "Record mode", "Space is the default key for timing lyrics. You can change this in settings.\nChoose a mode:", ["Line by line", "Word by word"], 1, False)
+    mode, ok = QInputDialog.getItem(window, "Record mode", f"Hold {record_key} to time lyrics. You can change this in Edit > Preferences.\nChoose a mode:", ["Line by line", "Word by word"], 1, False)
     if not ok:
         return
     rows = sorted(lyrics.row(i) for i in lyrics.selectedItems())
@@ -1536,7 +1538,11 @@ class SpaceFilter(QObject):
             return False
         if event.type() not in (QEvent.KeyPress, QEvent.KeyRelease):
             return False
-        if event.key() != Qt.Key_Space:
+        if event.key() in (Qt.Key_Left, Qt.Key_Right):
+            if event.type() == QEvent.KeyPress and not event.isAutoRepeat():
+                stop_recording()
+            return True
+        if QKeySequence(event.key()).toString() != record_key:
             return False
         if not event.isAutoRepeat():
             if event.type() == QEvent.KeyPress:
@@ -1556,6 +1562,75 @@ def toggle_record():
 
 window.record_button.clicked.connect(toggle_record)
 QShortcut(QKeySequence("R"), window).activated.connect(toggle_record)
+
+class KeyButton(QPushButton):
+    def __init__(self, key):
+        super().__init__(key)
+        self.key = key
+        self.waiting = False
+        self.clicked.connect(self.start_waiting)
+
+    def start_waiting(self):
+        self.waiting = True
+        self.setText("Press a key...")
+
+    def keyPressEvent(self, event):
+        if not self.waiting:
+            super().keyPressEvent(event)
+            return
+        key = event.key()
+        if key in (Qt.Key_Shift, Qt.Key_Control, Qt.Key_Alt, Qt.Key_Meta):
+            return
+        self.waiting = False
+        if key != Qt.Key_Escape:
+            self.key = QKeySequence(key).toString()
+        self.setText(self.key)
+
+def apply_theme(mode):
+    hints = app.styleHints()
+    if mode == "Light":
+        hints.setColorScheme(Qt.ColorScheme.Light)
+    elif mode == "Dark":
+        hints.setColorScheme(Qt.ColorScheme.Dark)
+    else:
+        hints.setColorScheme(Qt.ColorScheme.Unknown)
+
+def open_preferences():
+    dialog = QDialog(window)
+    dialog.setWindowTitle("Preferences")
+
+    key_row = QHBoxLayout()
+    key_row.addWidget(QLabel("Record lyrics button:"))
+    key_button = KeyButton(record_key)
+    key_row.addWidget(key_button)
+
+    theme_row = QHBoxLayout()
+    theme_row.addWidget(QLabel("Theme:"))
+    theme_box = QComboBox()
+    theme_box.addItems(["Light", "Dark", "Automatic"])
+    theme_box.setCurrentText(theme_mode)
+    theme_row.addWidget(theme_box)
+
+    buttons = QDialogButtonBox(QDialogButtonBox.Apply | QDialogButtonBox.Cancel)
+
+    def apply_changes():
+        global record_key, theme_mode
+        record_key = key_button.key
+        theme_mode = theme_box.currentText()
+        apply_theme(theme_mode)
+        dialog.accept()
+
+    buttons.button(QDialogButtonBox.Apply).clicked.connect(apply_changes)
+    buttons.rejected.connect(dialog.reject)
+
+    layout = QVBoxLayout()
+    layout.addLayout(key_row)
+    layout.addLayout(theme_row)
+    layout.addWidget(buttons)
+    dialog.setLayout(layout)
+    dialog.exec()
+
+window.preferences_action.triggered.connect(open_preferences)
 
 
 #------------- Nhóm vẽ symbol ---------------
