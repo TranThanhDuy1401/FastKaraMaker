@@ -383,7 +383,8 @@ def probe_fps(ffmpeg, video_path):
 
 
 def build_video_command(ffmpeg, fmt, width, height, fps_text, video_path, out_target, duration,
-                        audio_source=None, audio_path=None, audio_args=None, audio_track=0):
+                        audio_source=None, audio_path=None, audio_args=None, audio_track=0,
+                        preview_fps=None, preview_width=640):
     """ffmpeg command for "Export Video": the lyrics (raw RGBA frames on stdin, straight alpha)
     are drawn on top of an existing video file.
 
@@ -393,6 +394,9 @@ def build_video_command(ffmpeg, fmt, width, height, fps_text, video_path, out_ta
     duration     : seconds to export
     audio_source : "music" (audio_path is used), "video" (the audio of video_path) or None
     audio_track  : which audio track of audio_path to use (0 = the first one)
+    preview_fps  : if set, ffmpeg also writes a small JPEG of the finished picture (video + lyrics) this many
+                   times per second to stdout (pipe:1), so the app can show the real result while exporting
+                   without decoding the video a second time.
     """
     cmd = ffmpeg_cmd(ffmpeg) + ["-hide_banner", "-loglevel", "error", "-nostats", "-y"] + fmt.get("hw_init", []) + [
            "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", f"{width}x{height}",
@@ -406,12 +410,22 @@ def build_video_command(ffmpeg, fmt, width, height, fps_text, video_path, out_ta
              f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
              f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,format=rgba[bg];"
              f"[bg][0:v]overlay=0:0:format=auto:shortest=1")
+    post = []                                       # what happens to the picture before the encoder
     if fmt["needs_even"] and (width % 2 or height % 2):
-        graph += ",pad=ceil(iw/2)*2:ceil(ih/2)*2:0:0:color=black"
+        post.append("pad=ceil(iw/2)*2:ceil(ih/2)*2:0:0:color=black")
     if fmt["yuv"]:
-        graph += ",scale=out_color_matrix=bt709:out_range=tv"
-    graph += f",format={fmt['pix']}" + (",hwupload" if fmt.get("hwupload") else "") + "[v]"
-    cmd += ["-filter_complex", graph, "-map", "[v]"]
+        post.append("scale=out_color_matrix=bt709:out_range=tv")
+    post.append(f"format={fmt['pix']}" + (",hwupload" if fmt.get("hwupload") else ""))
+    if preview_fps:
+        graph += ",split=2[mainv][pv];[mainv]" + ",".join(post) + "[v];"
+        graph += f"[pv]fps={preview_fps},scale={int(preview_width)}:-2:flags=fast_bilinear,format=yuvj420p[pvo]"
+    else:
+        graph += "," + ",".join(post) + "[v]"
+    cmd += ["-filter_complex", graph]
+    if preview_fps:                                 # first output: the small preview pictures -> stdout
+        cmd += ["-map", "[pvo]", "-an", "-t", f"{duration:.3f}", "-c:v", "mjpeg", "-q:v", "5",
+                "-flush_packets", "1", "-f", "image2pipe", "pipe:1"]
+    cmd += ["-map", "[v]"]
 
     with_audio = bool(audio_args) and (use_music or audio_source == "video")
     if with_audio:

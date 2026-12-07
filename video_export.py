@@ -665,7 +665,7 @@ class ExportVideoDialog(QDialog, FfmpegChoice):
 class ExportProgressDialog(QDialog):
     """Draws the frames one by one, sends them to ffmpeg, and shows progress with Pause / Cancel."""
 
-    def __init__(self, parent, command, total_frames, frame_bytes, render_frame, cleanup_path=None):
+    def __init__(self, parent, command, total_frames, frame_bytes, render_frame, cleanup_path=None, on_preview=None):
         super().__init__(parent)
         self.setWindowTitle("Exporting video overlay")
         self.setModal(True)
@@ -674,6 +674,8 @@ class ExportProgressDialog(QDialog):
         self.total = total_frames
         self.render_frame = render_frame          # function: frame number -> bytes (raw RGBA)
         self.cleanup_path = cleanup_path          # file or folder to delete if the export fails or is cancelled
+        self.on_preview = on_preview              # function: JPEG bytes -> None (small pictures ffmpeg sends on stdout)
+        self.preview_buffer = b""
         self.max_pending = frame_bytes * 3        # do not send more than ~3 frames ahead of ffmpeg
         self.next_frame = 0
         self.paused = False
@@ -703,6 +705,8 @@ class ExportProgressDialog(QDialog):
         self.proc.setProgram(command[0])
         self.proc.setArguments(command[1:])
         self.proc.readyReadStandardError.connect(self.read_errors)
+        if on_preview:
+            self.proc.readyReadStandardOutput.connect(self.read_preview)
         self.proc.finished.connect(self.on_finished)
         self.proc.errorOccurred.connect(self.on_process_error)
 
@@ -753,6 +757,24 @@ class ExportProgressDialog(QDialog):
             self.timer.start(0)
             self.pause_button.setText("Pause")
         self.update_status()
+
+    def read_preview(self):
+        """ffmpeg writes JPEG pictures one after another on stdout; cut them apart and show the newest one."""
+        self.preview_buffer += bytes(self.proc.readAllStandardOutput())
+        newest = None
+        while True:
+            start = self.preview_buffer.find(b"\xff\xd8")           # start of a JPEG
+            if start < 0:
+                self.preview_buffer = b""
+                break
+            end = self.preview_buffer.find(b"\xff\xd9", start + 2)  # end of the same JPEG
+            if end < 0:                                             # not all of it arrived yet
+                self.preview_buffer = self.preview_buffer[start:]
+                break
+            newest = self.preview_buffer[start:end + 2]
+            self.preview_buffer = self.preview_buffer[end + 2:]
+        if newest is not None and not self.stopping:
+            self.on_preview(newest)
 
     def read_errors(self):
         self.errors += bytes(self.proc.readAllStandardError()).decode("utf-8", errors="replace")

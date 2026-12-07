@@ -96,6 +96,7 @@ class VideoPreview(QFrame):
         self.checker = None            # ảnh nền caro đã vẽ sẵn
         self.checker_size = None
         self.video_image = None           # khung hình video hiện tại (None = chưa có video)
+        self.export_view = False          # True khi đang Export Video: hình video+lyrics lấy từ ffmpeg, không tự vẽ lyrics nữa
         self.key_color_preview = None     # QColor = vẽ màu Key Color phía sau lyrics; None = tắt
         self.video_scaled = None          # frame đã co sẵn theo kích thước preview (chỉ co 1 lần mỗi frame, không co mỗi lần repaint)
         self.path_cache = {}     
@@ -394,7 +395,7 @@ class VideoPreview(QFrame):
             painter.fillRect(rect, self.key_color_preview)
         if self.record_mode:
             self.paint_record_cached(painter, rect)
-        else:
+        elif not self.export_view:
             self.paint_scene(painter, rect)
 
     def make_record_cache_key(self, rect, ratio):
@@ -2834,7 +2835,8 @@ def export_video():
         dialog.ffmpeg, fmt, width, height, dialog.fps_text(), video_path, path, duration,
         audio_source=audio_source if audio_args else None,
         audio_path=music if audio_source == "music" else None, audio_args=audio_args,
-        audio_track=chosen_audio_track["index"])
+        audio_track=chosen_audio_track["index"],
+        preview_fps=4, preview_width=min(width, 1920))              # ffmpeg gửi thêm hình preview (video + lyrics) theo cỡ project, tối đa 1920
 
     # Step 4: draw the lyrics frame by frame (transparent background) and send them to ffmpeg,
     # which puts them on top of the video
@@ -2842,24 +2844,27 @@ def export_video():
     total_frames = max(1, math.ceil(duration * fps))
     starts, ends = row_times()
 
-    last_seek = {"t": 0.0}
-
     def render(n):
-        now = n / fps
-        show_time(now, starts, ends)                # put the preview at the time of frame n
-        t = time.perf_counter()
-        if t - last_seek["t"] >= 0.12:              # video preview ~8 lần/giây, đừng tua mỗi frame (tốn)
-            last_seek["t"] = t
-            last_ms = max(0, video_player.duration() - 1)
-            seek_video(min(int(now * 1000), last_ms))
+        show_time(n / fps, starts, ends)            # put the preview at the time of frame n
         return preview.render_overlay_frame(None)
 
-    progress = video_export.ExportProgressDialog(window, command, total_frames, width * height * 4, render, path)
+    def show_export_frame(jpeg):                    # ffmpeg gửi hình đã ghép (video + lyrics) ~4 lần/giây
+        image = QImage.fromData(jpeg, "JPG")
+        if not image.isNull():
+            preview.set_video_image(image)
+
+    progress = video_export.ExportProgressDialog(window, command, total_frames, width * height * 4, render, path,
+                                                 on_preview=show_export_frame)
     progress.setWindowTitle("Exporting video")
+    saved_image = preview.video_image               # hình video đang hiện, để trả lại sau khi export
     preview.clear_frame_cache()                     # styles may have changed since the last export
-    result = progress.start()
+    preview.export_view = True                      # preview chỉ hiện hình từ ffmpeg, không tự vẽ lyrics chồng lên
+    try:
+        result = progress.start()
+    finally:
+        preview.export_view = False
     preview.clear_frame_cache()
-    seek_video(player.position())                   # đưa video về chỗ playhead như trước khi export
+    preview.set_video_image(saved_image)            # trả video về hình trước khi export
     refresh_preview_text()                          # put the preview back at the playhead
     if result:                                      # 1 = export finished
         window.statusBar().showMessage(f"Exported: {path}")
