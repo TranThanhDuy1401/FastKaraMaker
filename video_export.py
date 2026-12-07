@@ -1,12 +1,13 @@
 """Windows for "Export Video Overlay" and "Export Video" (the ffmpeg details are in overlay_formats.py)."""
 import os
 import shutil
+import subprocess
 import time
 from html import escape
 
-from PySide6.QtCore import Qt, QTimer, QProcess
-from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QComboBox,
+from PySide6.QtCore import Qt, QTimer, QProcess, QSettings
+from PySide6.QtGui import QColor, QFont, QPalette
+from PySide6.QtWidgets import (QApplication, QFileDialog, QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QComboBox,
                                QDoubleSpinBox, QPushButton, QProgressBar, QColorDialog, QMessageBox,
                                QCheckBox, QTabWidget, QWidget, QFrame, QScrollArea)
 
@@ -20,7 +21,178 @@ def color_distance(a, b):
     return ((a.red() - b.red()) ** 2 + (a.green() - b.green()) ** 2 + (a.blue() - b.blue()) ** 2) ** 0.5
 
 
-class ExportOverlayDialog(QDialog):
+GPU_HINT = "GPU encoding is much faster. At the same quality the file can be a little bigger than with the CPU."
+
+
+def fill_encoder_box(box, base_fmt, gpu_map, cpu_name_fallback=""):
+    """Fill the "Encoder:" list for a format: the CPU first, then every GPU encoder that works here.
+    The previous choice is kept when the new format has it too."""
+    previous = box.currentData()
+    box.blockSignals(True)
+    box.clear()
+    if base_fmt is not None:
+        box.addItem(f"CPU ({base_fmt['encoder']})", "cpu")
+        for gpu in gpu_map.get(base_fmt["id"], []):
+            box.addItem(f"{gpu['label']} ({gpu['encoder']})", gpu["id"])
+        index = box.findData(previous)
+        box.setCurrentIndex(index if index >= 0 else 0)
+    box.setEnabled(box.count() > 1)
+    box.blockSignals(False)
+
+
+def chosen_gpu(box, base_fmt, gpu_map):
+    if base_fmt is None:
+        return None
+    for gpu in gpu_map.get(base_fmt["id"], []):
+        if gpu["id"] == box.currentData():
+            return gpu
+    return None
+
+
+_remembered_ffmpeg = {"label": None}      # the ffmpeg chosen last time, so the next dialog starts with it
+
+
+def load_custom_ffmpegs():
+    """Paths of the ffmpeg programs the user added with the "Add..." button (kept between runs)."""
+    value = QSettings("KaraokeMaker", "ffmpeg").value("custom_paths", [])
+    if isinstance(value, str):
+        value = [value]
+    return [p for p in (value or []) if isinstance(p, str)]
+
+
+def save_custom_ffmpegs(paths):
+    QSettings("KaraokeMaker", "ffmpeg").setValue("custom_paths", list(paths))
+
+
+CUSTOM_PREFIX = "Custom: "
+
+
+class FfmpegChoice:
+    """Shared by both dialogs: the "ffmpeg:" list (the system ffmpeg, and any ffmpeg the user adds)
+    and what depends on it (the encoders of that ffmpeg and which of them can use the GPU)."""
+
+    def init_ffmpeg(self, form):
+        self.ffmpeg_box = QComboBox()
+        self.ffmpeg_add = QPushButton("Add...")
+        self.ffmpeg_add.setToolTip("Choose another ffmpeg program on this computer")
+        self.ffmpeg_remove = QPushButton("Remove")
+        self.ffmpeg_remove.setToolTip("Forget this ffmpeg (the file itself is not deleted)")
+        row = QHBoxLayout()
+        row.addWidget(self.ffmpeg_box, 1)
+        row.addWidget(self.ffmpeg_add)
+        row.addWidget(self.ffmpeg_remove)
+        form.addRow("ffmpeg:", row)
+        self.ffmpeg_add.clicked.connect(self.add_ffmpeg)
+        self.ffmpeg_remove.clicked.connect(self.remove_ffmpeg)
+        self.fill_ffmpeg_box(_remembered_ffmpeg["label"])
+        self.load_ffmpeg()
+
+    def fill_ffmpeg_box(self, select_label):
+        custom = [(CUSTOM_PREFIX + p, (p,)) for p in load_custom_ffmpegs() if os.path.isfile(p)]
+        self.ffmpeg_options = F.list_ffmpegs() + custom
+        self.ffmpeg_box.blockSignals(True)
+        self.ffmpeg_box.clear()
+        for label, _ in self.ffmpeg_options:
+            self.ffmpeg_box.addItem(label)
+        index = self.ffmpeg_box.findText(select_label or "")
+        self.ffmpeg_box.setCurrentIndex(index if index >= 0 else 0)
+        self.ffmpeg_box.blockSignals(False)
+        self.update_ffmpeg_buttons()
+
+    def update_ffmpeg_buttons(self):
+        self.ffmpeg_remove.setVisible(self.ffmpeg_box.currentText().startswith(CUSTOM_PREFIX))
+
+    def add_ffmpeg(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Choose an ffmpeg program")
+        if not path:
+            return
+        try:
+            out = subprocess.run([path, "-version"], capture_output=True, text=True, timeout=15)
+            good = out.returncode == 0 and "ffmpeg" in out.stdout.lower()
+        except (OSError, subprocess.SubprocessError):
+            good = False
+        if not good:
+            QMessageBox.warning(self, "Add ffmpeg", "That file does not look like a working ffmpeg program.")
+            return
+        paths = load_custom_ffmpegs()
+        if path not in paths:
+            paths.append(path)
+            save_custom_ffmpegs(paths)
+        self.fill_ffmpeg_box(CUSTOM_PREFIX + path)
+        self.on_ffmpeg_changed()
+
+    def remove_ffmpeg(self):
+        label = self.ffmpeg_box.currentText()
+        if not label.startswith(CUSTOM_PREFIX):
+            return
+        path = label[len(CUSTOM_PREFIX):]
+        save_custom_ffmpegs([p for p in load_custom_ffmpegs() if p != path])
+        self.fill_ffmpeg_box(None)
+        self.on_ffmpeg_changed()
+
+    def load_ffmpeg(self):
+        index = self.ffmpeg_box.currentIndex()
+        if not 0 <= index < len(self.ffmpeg_options):
+            self.ffmpeg, self.encoders, self.gpu = None, set(), {}
+            self.update_gpu_hint()
+            return
+        label, command = self.ffmpeg_options[index]
+        _remembered_ffmpeg["label"] = label
+        QApplication.setOverrideCursor(Qt.WaitCursor)        # testing the GPU encoders takes a moment
+        try:
+            self.ffmpeg = command
+            self.encoders = F.available_encoders(command)
+            self.gpu = F.available_gpu_encoders(command, self.encoders)
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.update_gpu_hint()
+
+    def make_note_label(self, text, light_color, dark_color):
+        """A wrapped, colored one-paragraph label. Two colors because the app has a Light and a Dark theme."""
+        label = QLabel()
+        label.setWordWrap(True)
+        label.setTextFormat(Qt.RichText)
+        label.setOpenExternalLinks(True)                       # clicking a link opens the browser
+        dark = self.palette().window().color().lightness() < 128
+        color = QColor(dark_color if dark else light_color)
+        palette = label.palette()
+        for role in (QPalette.WindowText, QPalette.Link, QPalette.LinkVisited):
+            palette.setColor(role, color)
+        label.setPalette(palette)
+        label.setText(text)
+        return label
+
+    def init_gpu_hint(self, form):
+        """Two lines under the ffmpeg row: a soft red warning (driver does not fit this ffmpeg)
+        and a soft green note (GPU encoding works). Only one of them is visible at a time."""
+        self.gpu_hint = self.make_note_label(
+            "GPU encoding is unavailable: Your NVIDIA driver is not compatible with this version of FFmpeg. "
+            'Click "Add..." to use another FFmpeg version, or '
+            f'<a href="{F.FFMPEG_DOWNLOAD_URL}"><b><i>download a suitable version here first</i></b></a>. '
+            "CPU export still works.", "#B04A4A", "#E08A8A")
+        self.gpu_ok = self.make_note_label(
+            "GPU encoding is supported. This FFmpeg version is compatible with your graphics card's driver.",
+            "#3B7D4F", "#7CC58F")
+        form.addRow(self.gpu_hint)
+        form.addRow(self.gpu_ok)
+        self.update_gpu_hint()
+
+    def update_gpu_hint(self):
+        hint = getattr(self, "gpu_hint", None)
+        if hint is None:                                       # this dialog has no hint lines
+            return
+        problem = bool(self.ffmpeg) and F.nvenc_version_problem(self.ffmpeg)
+        hint.setVisible(problem)
+        self.gpu_ok.setVisible(bool(self.gpu) and not problem)
+
+    def on_ffmpeg_changed(self, *args):
+        self.update_ffmpeg_buttons()
+        self.load_ffmpeg()
+        self.fill_formats()
+        self.on_format_changed()
+
+
+class ExportOverlayDialog(QDialog, FfmpegChoice):
     """The popup with two tabs (Export / What to Choose) and the buttons."""
 
     def __init__(self, parent, width, height, text_colors, has_audio, settings_key=None):
@@ -32,8 +204,7 @@ class ExportOverlayDialog(QDialog):
         self.video_h = height
         self.text_colors = text_colors            # list of QColor used by the lyrics
         self.has_audio = has_audio
-        self.ffmpeg = F.find_ffmpeg()
-        self.encoders = F.available_encoders(self.ffmpeg) if self.ffmpeg else set()
+        self.ffmpeg, self.encoders, self.gpu = None, set(), {}       # set by init_ffmpeg()
         self.with_audio = False                   # set to True when "Export with Audio" is pressed
         self.custom_key = QColor(255, 128, 0)
         self.settings_key = QColor(settings_key) if settings_key is not None else QColor(0, 255, 0)   # Key Color of the settings panel
@@ -72,10 +243,15 @@ class ExportOverlayDialog(QDialog):
         fps_row.addWidget(self.fps_custom)
         form.addRow("FPS:", fps_row)
 
+        self.init_ffmpeg(form)
+
         # ---- Format (two groups, headers cannot be selected) ----
         self.format_box = QComboBox()
         self.fill_formats()
         form.addRow("Format:", self.format_box)
+
+        self.encoder_box = QComboBox()
+        form.addRow("Encoder:", self.encoder_box)
 
         self.hint_label = QLabel()
         self.hint_label.setWordWrap(True)
@@ -123,13 +299,19 @@ class ExportOverlayDialog(QDialog):
 
         # ---- Connections ----
         self.fps_box.currentIndexChanged.connect(self.on_fps_changed)
-        self.format_box.currentIndexChanged.connect(self.refresh)
+        self.ffmpeg_box.currentIndexChanged.connect(self.on_ffmpeg_changed)
+        self.format_box.currentIndexChanged.connect(self.on_format_changed)
+        self.encoder_box.currentIndexChanged.connect(self.refresh)
         self.key_box.currentIndexChanged.connect(self.on_key_changed)
         self.key_swatch.clicked.connect(self.on_swatch_clicked)
         self.export_button.clicked.connect(lambda: self.finish(False))
         self.export_audio_button.clicked.connect(lambda: self.finish(True))
         self.cancel_button.clicked.connect(self.reject)
 
+        self.on_format_changed()
+
+    def on_format_changed(self, *args):
+        fill_encoder_box(self.encoder_box, self.base_format(), self.gpu)
         self.refresh()
 
     # ----- the "What to Choose" tab -----
@@ -162,6 +344,9 @@ class ExportOverlayDialog(QDialog):
 
     # ----- building the Format list -----
     def fill_formats(self):
+        previous = self.format_box.currentData()               # keep the same format when the ffmpeg changes
+        self.format_box.blockSignals(True)
+        self.format_box.clear()
         model = self.format_box.model()
         groups = [("With alpha (transparent background)", True),
                   ("Without alpha (uses Key Color)", False)]
@@ -183,15 +368,24 @@ class ExportOverlayDialog(QDialog):
                 item.setEnabled(usable)
                 if usable and first_usable < 0:
                     first_usable = self.format_box.count() - 1
-        if first_usable >= 0:
+        keep = self.format_box.findData(previous) if previous else -1
+        if keep >= 0 and model.item(keep).isEnabled():
+            self.format_box.setCurrentIndex(keep)
+        elif first_usable >= 0:
             self.format_box.setCurrentIndex(first_usable)
+        self.format_box.blockSignals(False)
 
-    def current_format(self):
+    def base_format(self):
         fmt_id = self.format_box.currentData()
         for fmt in F.FORMATS:
             if fmt["id"] == fmt_id:
                 return fmt
         return None
+
+    def current_format(self):
+        """The chosen format, already using the chosen encoder (CPU or GPU)."""
+        base = self.base_format()
+        return F.with_encoder(base, chosen_gpu(self.encoder_box, base, self.gpu)) if base else None
 
     # ----- reading the choices -----
     def fps_values(self):
@@ -247,11 +441,11 @@ class ExportOverlayDialog(QDialog):
         warnings = []
 
         if not self.ffmpeg:
-            warnings.append("ffmpeg was not found. Please install ffmpeg to export video.")
+            warnings.append("ffmpeg was not found. Please install ffmpeg, or choose one with the Add... button next to ffmpeg.")
         if fmt is None:
             self.hint_label.setText("")
         else:
-            self.hint_label.setText(fmt["hint"])
+            self.hint_label.setText(fmt["hint"] + ("\n" + GPU_HINT if fmt.get("gpu_label") else ""))
 
         # Key Color only matters for formats without alpha
         uses_key = fmt is not None and not fmt["alpha"]
@@ -293,7 +487,7 @@ class ExportOverlayDialog(QDialog):
         self.accept()
 
 
-class ExportVideoDialog(QDialog):
+class ExportVideoDialog(QDialog, FfmpegChoice):
     """The popup for "Export Video": the imported video with the lyrics drawn on top of it."""
 
     def __init__(self, parent, width, height, video_name, duration, source_fps, audio_source):
@@ -304,8 +498,7 @@ class ExportVideoDialog(QDialog):
         self.video_w = width
         self.video_h = height
         self.audio_source = audio_source
-        self.ffmpeg = F.find_ffmpeg()
-        self.encoders = F.available_encoders(self.ffmpeg) if self.ffmpeg else set()
+        self.ffmpeg, self.encoders, self.gpu = None, set(), {}       # set by init_ffmpeg()
 
         layout = QVBoxLayout(self)
         minutes, seconds = divmod(int(round(duration)), 60)
@@ -342,23 +535,17 @@ class ExportVideoDialog(QDialog):
         fps_row.addWidget(self.fps_custom)
         form.addRow("FPS:", fps_row)
 
+        self.init_ffmpeg(form)
+        self.init_gpu_hint(form)
+
         # ---- Format: only the ones without alpha, saved as one video file ----
         self.format_box = QComboBox()
         self.formats = [f for f in F.FORMATS if not f["alpha"] and f["kind"] == "file"]
-        usable_indexes = []
-        model = self.format_box.model()
-        for i, fmt in enumerate(self.formats):
-            usable = fmt["encoder"] in self.encoders
-            self.format_box.addItem(fmt["label"] + ("" if usable else "  (encoder not found)"), fmt["id"])
-            model.item(i).setEnabled(usable)
-            if usable:
-                usable_indexes.append(i)
-        h264_index = next((i for i in usable_indexes if self.formats[i]["id"] == "h264"), None)
-        if h264_index is not None:                                   # H.264 first if the computer has it
-            self.format_box.setCurrentIndex(h264_index)
-        elif usable_indexes:
-            self.format_box.setCurrentIndex(usable_indexes[0])
+        self.fill_formats()
         form.addRow("Format:", self.format_box)
+
+        self.encoder_box = QComboBox()
+        form.addRow("Encoder:", self.encoder_box)
 
         self.hint_label = QLabel()
         self.hint_label.setWordWrap(True)
@@ -391,15 +578,47 @@ class ExportVideoDialog(QDialog):
         layout.addLayout(buttons)
 
         self.fps_box.currentIndexChanged.connect(self.on_fps_changed)
-        self.format_box.currentIndexChanged.connect(self.refresh)
+        self.ffmpeg_box.currentIndexChanged.connect(self.on_ffmpeg_changed)
+        self.format_box.currentIndexChanged.connect(self.on_format_changed)
+        self.encoder_box.currentIndexChanged.connect(self.refresh)
         self.export_button.clicked.connect(self.accept)
         self.cancel_button.clicked.connect(self.reject)
         self.on_fps_changed()
+        self.on_format_changed()
+
+    def on_format_changed(self, *args):
+        fill_encoder_box(self.encoder_box, self.base_format(), self.gpu)
         self.refresh()
 
-    def current_format(self):
+    def fill_formats(self):
+        previous = self.format_box.currentData()               # keep the same format when the ffmpeg changes
+        self.format_box.blockSignals(True)
+        self.format_box.clear()
+        usable_indexes = []
+        model = self.format_box.model()
+        for i, fmt in enumerate(self.formats):
+            usable = fmt["encoder"] in self.encoders
+            self.format_box.addItem(fmt["label"] + ("" if usable else "  (encoder not found)"), fmt["id"])
+            model.item(i).setEnabled(usable)
+            if usable:
+                usable_indexes.append(i)
+        pick = next((i for i in usable_indexes if self.formats[i]["id"] == previous), None)
+        if pick is None:                                             # H.264 first if the computer has it
+            pick = next((i for i in usable_indexes if self.formats[i]["id"] == "h264"), None)
+        if pick is None and usable_indexes:
+            pick = usable_indexes[0]
+        if pick is not None:
+            self.format_box.setCurrentIndex(pick)
+        self.format_box.blockSignals(False)
+
+    def base_format(self):
         index = self.format_box.currentIndex()
         return self.formats[index] if 0 <= index < len(self.formats) else None
+
+    def current_format(self):
+        """The chosen format, already using the chosen encoder (CPU or GPU)."""
+        base = self.base_format()
+        return F.with_encoder(base, chosen_gpu(self.encoder_box, base, self.gpu)) if base else None
 
     def fps_values(self):
         """(numerator, denominator) of the chosen FPS."""
@@ -427,8 +646,8 @@ class ExportVideoDialog(QDialog):
         fmt = self.current_format()
         warnings = []
         if not self.ffmpeg:
-            warnings.append("ffmpeg was not found. Please install ffmpeg to export video.")
-        self.hint_label.setText(fmt["hint"] if fmt else "")
+            warnings.append("ffmpeg was not found. Please install ffmpeg, or choose one with the Add... button next to ffmpeg.")
+        self.hint_label.setText((fmt["hint"] + ("\n" + GPU_HINT if fmt.get("gpu_label") else "")) if fmt else "")
         if fmt is not None and fmt["needs_even"] and (self.video_w % 2 or self.video_h % 2):
             warnings.append(f"{self.video_w} x {self.video_h} has an odd side and this format needs even sizes. "
                             "One extra empty row or column will be added.")

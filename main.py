@@ -2842,8 +2842,16 @@ def export_video():
     total_frames = max(1, math.ceil(duration * fps))
     starts, ends = row_times()
 
+    last_seek = {"t": 0.0}
+
     def render(n):
-        show_time(n / fps, starts, ends)            # put the preview at the time of frame n
+        now = n / fps
+        show_time(now, starts, ends)                # put the preview at the time of frame n
+        t = time.perf_counter()
+        if t - last_seek["t"] >= 0.12:              # video preview ~8 lần/giây, đừng tua mỗi frame (tốn)
+            last_seek["t"] = t
+            last_ms = max(0, video_player.duration() - 1)
+            seek_video(min(int(now * 1000), last_ms))
         return preview.render_overlay_frame(None)
 
     progress = video_export.ExportProgressDialog(window, command, total_frames, width * height * 4, render, path)
@@ -2851,6 +2859,7 @@ def export_video():
     preview.clear_frame_cache()                     # styles may have changed since the last export
     result = progress.start()
     preview.clear_frame_cache()
+    seek_video(player.position())                   # đưa video về chỗ playhead như trước khi export
     refresh_preview_text()                          # put the preview back at the playhead
     if result:                                      # 1 = export finished
         window.statusBar().showMessage(f"Exported: {path}")

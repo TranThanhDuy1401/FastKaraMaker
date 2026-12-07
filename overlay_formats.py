@@ -7,6 +7,9 @@ import re
 import shutil
 import subprocess
 
+# Where the app sends people who need a different ffmpeg (a page of ready-made builds; we do not ship ffmpeg ourselves)
+FFMPEG_DOWNLOAD_URL = "https://github.com/BtbN/FFmpeg-Builds/releases"
+
 # ---------- FPS presets: (label, numerator, denominator) ----------
 FPS_PRESETS = [
     ("23.976", 24000, 1001),
@@ -149,9 +152,128 @@ FORMATS = [
 ]
 
 
+# ---------- GPU encoders ----------
+# Only for the formats that have a hardware encoder in ffmpeg (H.264 / H.265, no alpha).
+# Each entry replaces the CPU encoder of the format. "hw_init" = ffmpeg options needed before the input,
+# "hwupload" = frames must be sent to the GPU first (VAAPI). Whether one really works on this computer
+# is tested once with a tiny encode (see available_gpu_encoders), so only working ones are shown.
+FAST_START = ["-movflags", "+faststart"]
+
+
+def _gpu(gid, label, encoder, pix, args, tag=False, hw_init=None, hwupload=False):
+    return {"id": gid, "label": label, "encoder": encoder, "pix": pix,
+            "args": ["-c:v", encoder] + args + (["-tag:v", "hvc1"] if tag else []) + FAST_START,
+            "hw_init": hw_init or [], "hwupload": hwupload}
+
+
+def _vaapi_init():
+    import glob
+    nodes = sorted(glob.glob("/dev/dri/renderD*"))
+    return ["-vaapi_device", nodes[0]] if nodes else None
+
+
+def gpu_candidates():
+    """{format id: [GPU entries to try]}"""
+    vaapi = _vaapi_init()
+    result = {"h264": [], "h265": []}
+    for fid, enc_prefix, tag, cq in (("h264", "h264", False, 18), ("h265", "hevc", True, 20)):
+        cq_s = str(cq)
+        result[fid].append(_gpu("nvenc", "NVIDIA GPU (NVENC)", f"{enc_prefix}_nvenc", "yuv420p",
+                                ["-preset", "p5", "-rc", "vbr", "-cq", cq_s, "-b:v", "0"], tag))
+        result[fid].append(_gpu("qsv", "Intel GPU (Quick Sync)", f"{enc_prefix}_qsv", "nv12",
+                                ["-preset", "medium", "-global_quality", cq_s], tag))
+        result[fid].append(_gpu("amf", "AMD GPU (AMF)", f"{enc_prefix}_amf", "yuv420p",
+                                ["-quality", "quality", "-rc", "cqp", "-qp_i", cq_s, "-qp_p", cq_s], tag))
+        if vaapi:
+            result[fid].append(_gpu("vaapi", "GPU (VAAPI)", f"{enc_prefix}_vaapi", "nv12",
+                                    ["-qp", cq_s], tag, hw_init=vaapi, hwupload=True))
+        result[fid].append(_gpu("videotoolbox", "Apple GPU (VideoToolbox)", f"{enc_prefix}_videotoolbox",
+                                "yuv420p", ["-q:v", "70" if fid == "h264" else "65"], tag))
+    return result
+
+
+def _test_gpu_encoder(ffmpeg, gpu):
+    """(works, error text): does this GPU encoder really work here? (encodes 3 tiny frames)"""
+    filters = ["format=" + gpu["pix"]] + (["hwupload"] if gpu["hwupload"] else [])
+    args = list(gpu["args"])
+    for i in range(len(args) - 1):                       # muxer option, not needed for the test
+        if args[i] == "-movflags":
+            del args[i:i + 2]
+            break
+    cmd = (ffmpeg_cmd(ffmpeg) + ["-hide_banner", "-loglevel", "error", "-y"] + gpu["hw_init"] +
+           ["-f", "lavfi", "-i", "color=c=black:s=320x240:r=10:d=1", "-vf", ",".join(filters),
+            "-frames:v", "3"] + args + ["-f", "null", "-"])
+    try:
+        run = subprocess.run(cmd, capture_output=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return False, ""
+    return run.returncode == 0, run.stderr.decode(errors="replace")
+
+
+_gpu_cache = {}
+_nvenc_problem = {}      # ffmpeg -> True when NVENC is there but the NVIDIA driver is not compatible with it
+
+
+def nvenc_version_problem(ffmpeg):
+    """True if this ffmpeg has NVENC but the NVIDIA driver cannot work with it
+    (ffmpeg says "Driver does not support the required nvenc API version")."""
+    return _nvenc_problem.get(tuple(ffmpeg_cmd(ffmpeg)), False)
+
+
+def available_gpu_encoders(ffmpeg, encoders):
+    """{format id: [GPU entries that work on this computer]} (tested once, then remembered)."""
+    key = tuple(ffmpeg_cmd(ffmpeg))
+    if key in _gpu_cache:
+        return _gpu_cache[key]
+    from concurrent.futures import ThreadPoolExecutor
+    todo = [(fid, g) for fid, entries in gpu_candidates().items() for g in entries if g["encoder"] in encoders]
+    result = {}
+    if todo:
+        with ThreadPoolExecutor(max_workers=min(6, len(todo))) as pool:
+            ok = list(pool.map(lambda item: _test_gpu_encoder(ffmpeg, item[1]), todo))
+        for (fid, g), (works, error_text) in zip(todo, ok):
+            if works:
+                result.setdefault(fid, []).append(g)
+            elif g["encoder"].endswith("_nvenc") and "nvenc api version" in error_text.lower():
+                _nvenc_problem[key] = True
+    _gpu_cache[key] = result
+    return result
+
+
+def with_encoder(fmt, gpu):
+    """A copy of the format that uses the given GPU entry (or the format itself for the CPU encoder)."""
+    if not gpu:
+        return fmt
+    new = dict(fmt)
+    new.update(encoder=gpu["encoder"], args=gpu["args"], pix=gpu["pix"],
+               hw_init=gpu["hw_init"], hwupload=gpu["hwupload"], gpu_label=gpu["label"])
+    return new
+
+
 def find_ffmpeg():
     """Full path of ffmpeg, or None if it is not installed."""
     return shutil.which("ffmpeg")
+
+
+def ffmpeg_cmd(ffmpeg):
+    """The ffmpeg 'program' as a list of words: normally just one path, like ["/usr/bin/ffmpeg"]."""
+    return list(ffmpeg) if isinstance(ffmpeg, (tuple, list)) else [ffmpeg]
+
+
+_ffmpeg_list_cache = []
+
+
+def list_ffmpegs():
+    """[(label, ffmpeg start as a tuple)] for every ffmpeg found on this computer.
+    Only the system ffmpeg is listed here; the ones the user adds are added by the dialog."""
+    if _ffmpeg_list_cache:
+        return list(_ffmpeg_list_cache)
+    found = []
+    system = find_ffmpeg()
+    if system:
+        found.append(("System ffmpeg", (system,)))
+    _ffmpeg_list_cache.extend(found)
+    return found
 
 
 _encoder_cache = {}
@@ -159,11 +281,12 @@ _encoder_cache = {}
 
 def available_encoders(ffmpeg):
     """Set of encoder names this ffmpeg can use (asked once, then remembered)."""
-    if ffmpeg in _encoder_cache:
-        return _encoder_cache[ffmpeg]
+    key = tuple(ffmpeg_cmd(ffmpeg))
+    if key in _encoder_cache:
+        return _encoder_cache[key]
     names = set()
     try:
-        out = subprocess.run([ffmpeg, "-hide_banner", "-encoders"],
+        out = subprocess.run(ffmpeg_cmd(ffmpeg) + ["-hide_banner", "-encoders"],
                              capture_output=True, text=True, timeout=15).stdout
         for line in out.splitlines():
             parts = line.split()
@@ -171,7 +294,7 @@ def available_encoders(ffmpeg):
                 names.add(parts[1])
     except (OSError, subprocess.SubprocessError):
         pass
-    _encoder_cache[ffmpeg] = names
+    _encoder_cache[key] = names
     return names
 
 
@@ -196,7 +319,7 @@ def build_command(ffmpeg, fmt, width, height, fps_text, out_target, key_rgb=None
     key_rgb    : (r, g, b) background color, only used when the format has no alpha
     audio_track: which audio track of audio_path to use (0 = the first one)
     """
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostats", "-y",
+    cmd = ffmpeg_cmd(ffmpeg) + ["-hide_banner", "-loglevel", "error", "-nostats", "-y"] + fmt.get("hw_init", []) + [
            "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", f"{width}x{height}",
            "-framerate", fps_text, "-i", "pipe:0"]
     if audio_path and audio_args:
@@ -213,6 +336,8 @@ def build_command(ffmpeg, fmt, width, height, fps_text, out_target, key_rgb=None
     if fmt["yuv"]:
         filters.append("scale=out_color_matrix=bt709:out_range=tv")
     filters.append(f"format={fmt['pix']}")
+    if fmt.get("hwupload"):
+        filters.append("hwupload")
     cmd += ["-vf", ",".join(filters)]
 
     cmd += fmt["args"]
@@ -231,6 +356,8 @@ def find_ffprobe(ffmpeg):
     path = shutil.which("ffprobe")
     if path:
         return path
+    if isinstance(ffmpeg, (tuple, list)):
+        ffmpeg = ffmpeg[0] if len(ffmpeg) == 1 else None
     if ffmpeg:
         import os
         sibling = os.path.join(os.path.dirname(ffmpeg), "ffprobe")
@@ -267,7 +394,7 @@ def build_video_command(ffmpeg, fmt, width, height, fps_text, video_path, out_ta
     audio_source : "music" (audio_path is used), "video" (the audio of video_path) or None
     audio_track  : which audio track of audio_path to use (0 = the first one)
     """
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostats", "-y",
+    cmd = ffmpeg_cmd(ffmpeg) + ["-hide_banner", "-loglevel", "error", "-nostats", "-y"] + fmt.get("hw_init", []) + [
            "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", f"{width}x{height}",
            "-framerate", fps_text, "-i", "pipe:0",
            "-i", video_path]
@@ -283,7 +410,7 @@ def build_video_command(ffmpeg, fmt, width, height, fps_text, video_path, out_ta
         graph += ",pad=ceil(iw/2)*2:ceil(ih/2)*2:0:0:color=black"
     if fmt["yuv"]:
         graph += ",scale=out_color_matrix=bt709:out_range=tv"
-    graph += f",format={fmt['pix']}[v]"
+    graph += f",format={fmt['pix']}" + (",hwupload" if fmt.get("hwupload") else "") + "[v]"
     cmd += ["-filter_complex", graph, "-map", "[v]"]
 
     with_audio = bool(audio_args) and (use_music or audio_source == "video")
