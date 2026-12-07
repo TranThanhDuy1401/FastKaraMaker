@@ -290,6 +290,19 @@ QGroupBox {
                   </property>
                   <layout class="QVBoxLayout" name="verticalLayout_3">
                    <item>
+                    <widget class="QLabel" name="basic_tab_note_label">
+                     <property name="font">
+                      <font>
+                       <pointsize>11</pointsize>
+                       <bold>true</bold>
+                      </font>
+                     </property>
+                     <property name="text">
+                      <string>Note: Settings in Basic tab are saved for all characters.</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
                     <widget class="QGroupBox" name="screen_res_box">
                      <property name="minimumSize">
                       <size>

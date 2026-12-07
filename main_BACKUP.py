@@ -7,9 +7,11 @@ from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog, QAbstractItemView, QGroupBox, QTabWidget, QTabBar, QStyledItemDelegate, QStyleOptionViewItem, QLabel, QHBoxLayout, QLabel, QHBoxLayout, QDialog, QPushButton, QDialogButtonBox, QComboBox, QSlider
 from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent, QRect
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
-from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF, QFont, QPainterPath, QPen, QFontMetricsF, QPainterPathStroker
+from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF, QFont, QPainterPath, QPen, QFontMetricsF, QPainterPathStroker, QImage, QAction
 from PySide6.QtSvg import QSvgRenderer
 from array import array
+import video_export        # the Export Video Overlay windows
+import overlay_formats     # export formats and ffmpeg commands
 
 # Thời gian fade của chữ (giây): fade out xong rồi mới fade in dòng mới
 FADE_OUT = 0.25
@@ -76,6 +78,8 @@ class VideoPreview(QFrame):
         self.align_mode = 0          # 0 = căn giữa, 1 = line 1 trái / line 2 phải
         self.now = 0.0
         self.record_mode = False
+        self.frame_cache_key = None       # frame cache for export: same look as the last frame -> reuse its bytes
+        self.frame_cache_bytes = None
 
         self.rec_x = 60               # Cố định khi ở record mode
         self.rec_y = [880, 980]
@@ -332,7 +336,12 @@ class VideoPreview(QFrame):
         rect = self.video_rect()
         painter.setClipRect(rect)
         painter.drawPixmap(rect.x(), rect.y(), self.checker_pixmap(rect))
+        self.paint_scene(painter, rect)
 
+    def paint_scene(self, painter, rect):
+        # Draws the lyrics and the countdown dots inside `rect`.
+        # Used by paintEvent (the preview) and by render_overlay_frame (video export),
+        # so the exported video looks exactly like the preview.
         scale = rect.width() / self.video_w
         painter.setRenderHint(QPainter.Antialiasing)
         for index, (text, x, y) in enumerate(self.lines):
@@ -343,12 +352,14 @@ class VideoPreview(QFrame):
             font.setPixelSize(max(1, int(st["size"] * scale)))
             font.setBold(st["bold"])
             font.setItalic(st.get("italic", False))
+            font.setHintingPreference(QFont.PreferNoHinting)     # no pixel-snapping of glyph outlines
             metrics = QFontMetricsF(font)
 
             if self.record_mode:
                 rec_font = QFont("Noto Sans")
                 rec_font.setPixelSize(max(1, int(st["size"] * scale)))
                 rec_font.setBold(True)
+                rec_font.setHintingPreference(QFont.PreferNoHinting)
                 rec_metrics = QFontMetricsF(rec_font)
                 white = QColor(255, 255, 255)
                 painter.save()
@@ -455,6 +466,56 @@ class VideoPreview(QFrame):
                 painter.setBrush(fill)
                 painter.drawEllipse(QPointF(cx, cy), radius, radius)
             painter.restore()
+
+    def frame_key(self, background):
+        # Boils down everything that changes how paint_scene looks into one tuple.
+        # Two frames with the same key are pixel-identical, so the second one can reuse the first one's bytes.
+        # An empty frame (nothing on screen) always gives the same key: (w, h, background, ()).
+        bg = background.rgba() if background is not None else None
+        parts = []
+        for index, (text, x, y) in enumerate(self.lines):
+            if self.alphas[index] <= 0 or not text:      # same test as paint_scene: this line is not drawn
+                continue
+            states = []                                  # per segment: 0 = not sung, 1 = being sung, 2 = done
+            moving = None
+            for prefix, seg_text, start, end in self.segments[index]:
+                if self.now >= end:
+                    states.append(2)
+                elif self.now > start:
+                    states.append(1)
+                    moving = self.now                    # wipe is moving: every frame is different
+                else:
+                    states.append(0)
+            parts.append((index, text, self.alphas[index], self.line_rows[index], tuple(states), moving))
+        if self.cd_visible > 0 and self.cd_alpha > 0:    # same test as paint_scene: countdown dots are drawn
+            parts.append(("cd", self.cd_visible, self.cd_total, self.cd_alpha, self.cd_last_alpha,
+                          getattr(self, "cd_row", 0)))
+        return (self.video_w, self.video_h, bg, tuple(parts))
+
+    def clear_frame_cache(self):
+        # Call before and after an export: styles may have changed in between
+        self.frame_cache_key = None
+        self.frame_cache_bytes = None
+
+    def render_overlay_frame(self, background=None):
+        # Draws ONE full-size frame (video_w x video_h) without the checkerboard.
+        # background=None -> transparent; background=QColor -> solid color (the Key Color).
+        # Returns raw RGBA bytes with straight (not premultiplied) alpha, the way ffmpeg expects.
+        # If this frame looks exactly like the previous one (empty gaps, lyrics just sitting there),
+        # the previous bytes are returned and nothing is drawn.
+        key = self.frame_key(background)
+        if key == self.frame_cache_key:
+            return self.frame_cache_bytes
+        image = QImage(self.video_w, self.video_h, QImage.Format_ARGB32_Premultiplied)
+        image.fill(background if background is not None else Qt.transparent)
+        painter = QPainter(image)
+        self.paint_scene(painter, QRect(0, 0, self.video_w, self.video_h))
+        painter.end()
+        image = image.convertToFormat(QImage.Format_RGBA8888)
+        data = bytes(image.constBits())
+        self.frame_cache_key = key
+        self.frame_cache_bytes = data
+        return data
 
 
 # ---------- Khởi động app và nạp giao diện ----------
@@ -948,6 +1009,7 @@ def remap_blocks(old_rows, new_count): #sửa lỗi khi chỉnh lời không th�
         b[3] = row - shift + (new_count if row > first else 0)
         kept.append(b)
     blocks[:] = kept
+    timeline.selected = set()
 
 def delete_selected():               #xoá lời đang chọn
     items = window.lyrics_list.selectedItems()
@@ -1130,9 +1192,12 @@ class TimelineView(QWidget):
     MIN_BLOCK = 0.02
     SCROLL_PIXELS = 30
     EDGE_GRAB = 6
+    RULER_HEIGHT = 27
+    RULER_STEPS = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600]
     seek_requested = Signal(float)
     zoom_requested = Signal(int, float)
     edge_drag_started = Signal()
+    open_music_requested = Signal()
     step_requested = Signal(int)          # -1 = lùi 1 frame, +1 = tiến 1 frame
 
     def keyPressEvent(self, event):       # mũi tên trái/phải khi đang focus timeline: nhích playhead 1 frame
@@ -1156,6 +1221,10 @@ class TimelineView(QWidget):
         self.peaks_left = []
         self.peaks_right = []
         self.blocks = []
+        self.selected = set()
+        self.select_origin = None
+        self.select_rect = None
+        self.music_hover = False
 
         self.drag_edge = None                  # nhóm xử lí kéo mép của word
         self.drag_low = 0.0
@@ -1219,15 +1288,31 @@ class TimelineView(QWidget):
             self.zoom_requested.emit(step, event.position().x())
         event.accept()    
 
+    def lane_height(self):
+        return (self.height() - self.RULER_HEIGHT) // 3
+
+    def lane_top(self, lane):
+        return self.RULER_HEIGHT + lane * self.lane_height()
+
+    def music_label_rect(self):
+        return QRect(0, self.lane_top(2), self.LABEL_WIDTH, self.lane_height())
+
+    def leaveEvent(self, event):
+        if self.music_hover:
+            self.music_hover = False
+            self.update()
+        super().leaveEvent(event)
+
     def edge_at(self, pos):
         if pos.x() < self.LABEL_WIDTH:
             return None
-        lane_h = self.height() // 3
+        lane_h = self.lane_height()
         best = None
         best_dist = self.EDGE_GRAB + 1
         for index, block in enumerate(self.blocks):
             lane = block[3] % 2
-            if not (lane * lane_h <= pos.y() < (lane + 1) * lane_h):
+            top = self.lane_top(lane)
+            if not (top <= pos.y() < top + lane_h):
                 continue
             for which, t in (("start", block[1]), ("end", block[2])):
                 x = self.time_to_x(t)
@@ -1266,6 +1351,12 @@ class TimelineView(QWidget):
         self.setFocus()
         x = event.position().x()
 
+        if event.button() == Qt.LeftButton and self.music_label_rect().contains(event.position().toPoint()):
+            self.music_hover = False
+            self.update()
+            self.open_music_requested.emit()
+            return
+
         if event.button() != Qt.LeftButton or x < self.LABEL_WIDTH:
             return
 
@@ -1275,6 +1366,13 @@ class TimelineView(QWidget):
             self.drag_moved = False
             self.drag_low, self.drag_high = self.edge_limits(*edge)
             return    
+
+        lanes_top = self.RULER_HEIGHT
+        lanes_bottom = self.RULER_HEIGHT + 2 * self.lane_height()
+        if lanes_top <= event.position().y() < lanes_bottom:
+            self.select_origin = event.position()
+            self.select_rect = None
+            return
 
         center_x = self.LABEL_WIDTH + (
             self.width() - self.LABEL_WIDTH
@@ -1287,7 +1385,21 @@ class TimelineView(QWidget):
         self.seek_to_x(self.mouse_x)
 
     def mouseMoveEvent(self, event):
-        if self.drag_edge is not None:
+        hover = self.music_label_rect().contains(event.position().toPoint())
+        if hover != self.music_hover:
+            self.music_hover = hover
+            self.update()
+
+        if self.select_origin is not None:
+            pos = event.position()
+            if (self.select_rect is None
+                    and abs(pos.x() - self.select_origin.x()) < 4
+                    and abs(pos.y() - self.select_origin.y()) < 4):
+                return
+            self.select_rect = QRectF(self.select_origin, pos).normalized()
+            self.update_selection()
+            self.update()
+        elif self.drag_edge is not None:
             if not self.drag_moved:
                 self.drag_moved = True
                 self.edge_drag_started.emit()
@@ -1307,10 +1419,29 @@ class TimelineView(QWidget):
             self.seek_to_x(self.mouse_x)
         elif self.edge_at(event.position()) is not None:
             self.setCursor(Qt.SizeHorCursor)
+        elif hover:
+            self.setCursor(Qt.PointingHandCursor)
         else:
             self.unsetCursor()
 
+    def update_selection(self):
+        lane_h = self.lane_height()
+        self.selected = set()
+        for index, (text, start, end, row) in enumerate(self.blocks):
+            x1 = self.time_to_x(start)
+            x2 = self.time_to_x(end)
+            block_rect = QRectF(x1, self.lane_top(row % 2), x2 - x1, lane_h)
+            if self.select_rect.intersects(block_rect):
+                self.selected.add(index)
+
     def mouseReleaseEvent(self, event):
+        if self.select_origin is not None:
+            if self.select_rect is None:
+                self.selected = set()
+                self.seek_to_x(event.position().x())
+            self.select_origin = None
+            self.select_rect = None
+            self.update()
         self.drag_edge = None
         self.dragging = False
         self.scroll_timer.stop()
@@ -1406,6 +1537,46 @@ class TimelineView(QWidget):
         self.update_view()     
 
  # =============================================       
+    def ruler_step(self):
+        for step in self.RULER_STEPS:
+            if step * self.pixels_per_second >= 90:
+                return step
+        return self.RULER_STEPS[-1]
+
+    def ruler_text(self, seconds, step):
+        seconds = round(seconds, 2)
+        minutes = int(seconds // 60)
+        secs = seconds - minutes * 60
+        if step >= 1:
+            return f"{minutes}:{int(secs):02d}"
+        return f"{minutes}:{secs:04.1f}"
+
+    def draw_ruler(self, painter, palette, text_color):
+        w = self.width()
+        painter.fillRect(0, 0, w, self.RULER_HEIGHT, palette.color(QPalette.ColorRole.Window))
+        painter.setPen(palette.color(QPalette.ColorRole.Mid))
+        painter.drawLine(0, self.RULER_HEIGHT - 1, w, self.RULER_HEIGHT - 1)
+
+        step = self.ruler_step()
+        minor = step / 5
+        first = int(self.view_start / minor)
+        last = int(self.x_to_time(w) / minor) + 1
+
+        painter.save()
+        painter.setClipRect(self.LABEL_WIDTH, 0, w - self.LABEL_WIDTH, self.RULER_HEIGHT)
+        painter.setPen(text_color)
+        for n in range(first, last + 1):
+            t = n * minor
+            if self.duration > 0 and t > self.duration:
+                break
+            x = int(self.time_to_x(t))
+            if n % 5 == 0:
+                painter.drawLine(x, 2, x, self.RULER_HEIGHT)
+                painter.drawText(x + 3, 0, 80, 14, Qt.AlignLeft | Qt.AlignVCenter, self.ruler_text(t, step))
+            else:
+                painter.drawLine(x, self.RULER_HEIGHT - 6, x, self.RULER_HEIGHT)
+        painter.restore()
+
     def draw_gaps(self, painter, palette, lane_h):                          #vẽ khoảng trống giữa các từ bị chỉnh sửa Start-End
         base = palette.color(QPalette.ColorRole.Base) 
         alt = palette.color(QPalette.ColorRole.AlternateBase)
@@ -1425,7 +1596,7 @@ class TimelineView(QWidget):
                 x2 = self.time_to_x(right[1])
                 if x2 <= self.LABEL_WIDTH or x1 >= self.width():
                     continue
-                rect = QRectF(x1, (row % 2) * lane_h + 2, x2 - x1, lane_h - 4)
+                rect = QRectF(x1, self.lane_top(row % 2) + 2, x2 - x1, lane_h - 4)
                 painter.fillRect(rect, gap_color)
 
 
@@ -1433,11 +1604,13 @@ class TimelineView(QWidget):
         painter = QPainter(self)
 
         w = self.width()
-        lane_h = self.height() // 3
+        lane_h = self.lane_height()
         names = ["Line 1", "Line 2", ""]
 
         palette = self.palette()
         text_color = palette.color(QPalette.ColorRole.Text)
+
+        icon_color = palette.color(QPalette.ColorRole.Base) if self.music_hover else text_color
 
         # SVG nốt nhạc đôi
         music_svg = f"""
@@ -1445,7 +1618,7 @@ class TimelineView(QWidget):
      version="1.0" width="90" height="90"
      viewBox="0 0 90 90">
 
-    <path fill="{text_color.name()}"
+    <path fill="{icon_color.name()}"
     d="M 23.7,87.9 C 18.1,82.8 21.2,74.7 30.4,69.9 C 33.5,68.4 35.8,67.7 39.8,67.8 C 42.3,67.9 45.1,69.3 45.1,69.3 C 45.1,51.2 45.0,17.0 45.0,0.2 C 46.0,0.2 46.7,0.1 48.1,0.1 C 48.1,1.1 48.1,1.9 48.1,2.7 C 48.1,3.6 48.1,4.1 48.2,4.7 C 49.2,11.0 50.6,13.5 57.6,21.2 C 66.5,31.1 69.1,37.0 69.1,44.9 C 69.0,52.3 62.5,68.1 61.1,67.5 C 63.1,61.9 65.9,55.9 66.6,50.9 C 67.5,44.8 65.0,36.2 61.0,31.7 C 57.8,27.9 50.2,24.6 48.1,24.6 C 48.1,24.6 48.0,61.0 48.0,74.8 C 48.0,77.1 45.9,81.2 44.7,82.6 C 39.2,89.2 28.5,92.2 23.7,87.9 z"/>
     </svg>
     """
@@ -1455,7 +1628,7 @@ class TimelineView(QWidget):
         )
 
         for i, name in enumerate(names):
-            top = i * lane_h
+            top = self.lane_top(i)
 
             color = (
                 palette.color(QPalette.ColorRole.Base)
@@ -1474,6 +1647,8 @@ class TimelineView(QWidget):
                 )
             else:
                 # Vẽ SVG nốt nhạc
+                if self.music_hover:
+                    painter.fillRect(0, top, self.LABEL_WIDTH, lane_h, text_color)
                 icon_size = 32
                 music_icon.render(
                     painter,
@@ -1486,18 +1661,25 @@ class TimelineView(QWidget):
 )
 
 
+        self.draw_ruler(painter, palette, text_color)
         self.draw_gaps(painter, palette, lane_h)
-        for text, start, end, row in self.blocks:
+        for index, (text, start, end, row) in enumerate(self.blocks):
             full_x1 = self.time_to_x(start)
             x2 = self.time_to_x(end)
             if x2 < self.LABEL_WIDTH or full_x1 > w:
                 continue
             x1 = max(full_x1, self.LABEL_WIDTH)
             lane = row % 2
-            rect = QRectF(x1, lane * lane_h + 2, max(x2 - x1, 2), lane_h - 4)
-            text_rect = QRectF(full_x1, lane * lane_h + 2, max(x2 - full_x1, 2), lane_h - 4)
-            painter.fillRect(rect, palette.color(QPalette.ColorRole.Highlight))
-            painter.setPen(palette.color(QPalette.ColorRole.Highlight).darker(160))
+            rect = QRectF(x1, self.lane_top(lane) + 2, max(x2 - x1, 2), lane_h - 4)
+            text_rect = QRectF(full_x1, self.lane_top(lane) + 2, max(x2 - full_x1, 2), lane_h - 4)
+            fill = palette.color(QPalette.ColorRole.Highlight)
+            if index in self.selected:
+                fill = fill.lighter(160)
+            painter.fillRect(rect, fill)
+            if index in self.selected:
+                painter.setPen(QPen(text_color, 2))
+            else:
+                painter.setPen(fill.darker(160))
             painter.drawRect(rect)
             painter.save()
             painter.setClipRect(rect)
@@ -1505,10 +1687,15 @@ class TimelineView(QWidget):
             painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, text)
             painter.restore()
 
+        if self.select_rect is not None:
+            painter.fillRect(self.select_rect, QColor(255, 255, 255, 50))
+            painter.setPen(QPen(text_color, 1, Qt.DashLine))
+            painter.drawRect(self.select_rect)
+
         if self.peaks_left:
             half_lane = lane_h // 2
-            mid_left = 2 * lane_h + half_lane // 2
-            mid_right = 2 * lane_h + half_lane + half_lane // 2
+            mid_left = self.lane_top(2) + half_lane // 2
+            mid_right = self.lane_top(2) + half_lane + half_lane // 2
             half = half_lane // 2 - 2
             painter.setPen(palette.color(QPalette.ColorRole.Highlight))
             for px in range(self.LABEL_WIDTH, w):
@@ -1544,6 +1731,7 @@ timeline_layout.addWidget(timeline)
 #player.positionChanged.connect(lambda ms: timeline.set_position(ms / 1000)) # kết nối playhead time với bộ phát nhạc
 player.durationChanged.connect(lambda ms: timeline.set_duration(ms / 1000))
 timeline.seek_requested.connect(lambda s: player.setPosition(int(s * 1000)))
+timeline.open_music_requested.connect(open_music)
 
 # ---------- Zoom timeline ----------
 ZOOM_LEVELS = [None, 5, 10, 20, 30, 50, 75, 100, 150, 200, 300, 400]   # None = vừa khít cả bài
@@ -1617,6 +1805,7 @@ def start_recording():
     if not units:
         return
     push_undo()
+    timeline.selected = set()
     rec["units"] = units
     rec["index"] = 0
     rec["live"] = None
@@ -1796,15 +1985,28 @@ def make_record_icon(color): #làm nút record
     return QIcon(pixmap)
 
 
-def update_record_button():  # cập nhật màu nút icon record
+blink = {"show": True}                 # True = chấm đỏ đang hiện, False = đang ẩn
+blink_timer = QTimer()
+blink_timer.setInterval(500)           # 0.5 giây
+
+def blink_tick():                      # mỗi 0.5s đảo hiện/ẩn rồi vẽ lại nút
+    blink["show"] = not blink["show"]
+    update_record_button()
+
+blink_timer.timeout.connect(blink_tick)
+
+def update_record_button():  # cập nhật màu + chữ nút record
     if rec["on"]:
-        color = "#e53935"
-        window.record_button.setText("Record Mode")
-        window.record_button.setMaximumWidth(130)
+        if not blink_timer.isActive():          # vừa vào record mode: bắt đầu nhấp nháy
+            blink["show"] = True
+            blink_timer.start()
+        color = "#e53935" if blink["show"] else "transparent"
+        window.record_button.setText("Recording")
     else:
-        color = window.record_button.palette().color(QPalette.ColorRole.ButtonText).name()
-        window.record_button.setText("Start Recording")
-        window.record_button.setMaximumWidth(130)
+        blink_timer.stop()                      # view mode: đỏ đứng yên
+        color = "#e53935"
+        window.record_button.setText("Record")
+    window.record_button.setMaximumWidth(130)
     window.record_button.setIcon(make_record_icon(color))
 
 
@@ -1962,6 +2164,7 @@ def load_project():
         project["path"] = path
 
     blocks[:] = [list(b) for b in data["blocks"]]
+    timeline.selected = set()
     old_adv = data.get("advanced") or {}
     for item in data.get("characters") or []:         # project cũ: CI từng là cài đặt chung
         for key in ("ci_size", "ci_stroke"):
@@ -2032,6 +2235,116 @@ def export_subtitle(ext, label, builder):
     window.statusBar().showMessage(f"Exported: {path}")      
 
 
+# ================ Export Video Overlay ==================
+def overlay_text_colors():
+    """Every color the lyrics and the countdown can use (for the Key Color warning)."""
+    colors = [QColor(c) for c in style.values()]
+    for settings in characters.values():
+        for key in ("unsung_fill", "unsung_stroke", "sung_fill", "sung_stroke"):
+            colors.append(QColor(settings[key]))
+    colors.append(QColor(cd_style["fill"]))
+    colors.append(QColor(cd_style["stroke"]))
+    return colors
+
+def overlay_duration():
+    """Length of the overlay in seconds: the whole song, or until the last lyric has faded out."""
+    starts, ends = row_times()
+    song = player.duration() / 1000 if player.duration() > 0 else 0.0
+    lyrics_end = (max(ends.values()) + break_hold() + FADE_OUT + 0.5) if ends else 0.0
+    return max(song, lyrics_end)
+
+def export_video_overlay():
+    if rec["on"]:
+        QMessageBox.information(window, "Export Video Overlay", "Stop recording first.")
+        return
+    if not blocks:
+        QMessageBox.information(window, "Export Video Overlay", "Nothing to export yet. Record some lyrics first.")
+        return
+    player.pause()
+    preview = window.video_preview_frame
+    width, height = preview.video_w, preview.video_h
+    music = player.source().toLocalFile()
+    has_audio = bool(music) and os.path.exists(music)
+
+    # Step 1: the options window
+    dialog = video_export.ExportOverlayDialog(window, width, height, overlay_text_colors(), has_audio)
+    if not dialog.exec():                           # 0 = Cancel was pressed
+        return
+    fmt = dialog.current_format()
+
+    # Step 2: ask where to save
+    base = (os.path.splitext(os.path.basename(music))[0] + "_overlay") if music else "overlay"
+    folder = os.path.dirname(music) if music else ""
+    if fmt["kind"] == "sequence":
+        parent_dir = QFileDialog.getExistingDirectory(window, "Choose a folder for the PNG sequence", folder)
+        if not parent_dir:
+            return
+        out_dir = os.path.join(parent_dir, base + "_frames")
+        cleanup = None if os.path.exists(out_dir) else out_dir      # only delete a folder we created
+        os.makedirs(out_dir, exist_ok=True)
+        out_target = os.path.join(out_dir, base + "_%06d.png")
+        shown_path = out_dir
+    else:
+        path, _ = QFileDialog.getSaveFileName(window, "Export Video Overlay", os.path.join(folder, base + fmt["ext"]),
+                                              f"{fmt['label']} (*{fmt['ext']})")
+        if not path:
+            return
+        if not path.lower().endswith(fmt["ext"]):
+            path += fmt["ext"]
+        out_target = cleanup = shown_path = path
+
+    # Step 3: build the ffmpeg command
+    key = dialog.key_color()
+    audio_args = overlay_formats.audio_args_for(fmt, dialog.encoders) if dialog.with_audio else None
+    command = overlay_formats.build_command(
+        dialog.ffmpeg, fmt, width, height, dialog.fps_text(), out_target,
+        key_rgb=(key.red(), key.green(), key.blue()),
+        audio_path=music if audio_args else None, audio_args=audio_args)
+
+    # Step 4: draw every frame and send it to ffmpeg
+    fps = dialog.fps_float()
+    total_frames = max(1, math.ceil(overlay_duration() * fps))
+    starts, ends = row_times()
+    background = None if fmt["alpha"] else key
+
+    timing = {"show_time": 0.0, "draw": 0.0, "frames": 0}
+
+    def render(n):
+        t0 = time.perf_counter()
+        show_time(n / fps, starts, ends)            # put the preview at the time of frame n
+        t1 = time.perf_counter()
+        data = preview.render_overlay_frame(background)
+        t2 = time.perf_counter()
+        timing["show_time"] += t1 - t0
+        timing["draw"] += t2 - t1
+        timing["frames"] += 1
+        return data
+
+    export_started = time.perf_counter()
+    progress = video_export.ExportProgressDialog(window, command, total_frames, width * height * 4, render, cleanup)
+    preview.clear_frame_cache()                     # styles may have changed since the last export
+    result = progress.start()
+    preview.clear_frame_cache()                     # free the memory of the last frame
+    total_time = time.perf_counter() - export_started
+    print("---- Export timing ----")
+    print(f"total               : {total_time:.1f} s for {timing['frames']} frames")
+    print(f"show_time (state)   : {timing['show_time']:.1f} s")
+    print(f"draw (Qt + convert) : {timing['draw']:.1f} s")
+    print(f"waiting for ffmpeg  : {progress.blocked_ticks} blocked ticks")
+    refresh_preview_text()                          # put the preview back at the playhead
+    if result:                                      # 1 = export finished
+        window.statusBar().showMessage(f"Exported: {shown_path}")
+        QMessageBox.information(window, "Export Video Overlay", f"Export finished:\n{shown_path}")
+
+# Menu items (added in code, so the .ui file does not need to change)
+export_video_action = QAction("Export Video... (coming soon)", window)
+export_video_action.setEnabled(False)
+export_overlay_action = QAction("Export Video Overlay...", window)
+window.menuFile.addAction(export_video_action)
+window.menuFile.addAction(export_overlay_action)
+export_overlay_action.triggered.connect(export_video_overlay)
+
+
 # ==========================================================
 def ass_time(seconds):                      #nhóm xử lí xuất file .ass
     total_cs = int(round(seconds * 100))
@@ -2095,6 +2408,7 @@ def new_project():
         stop_recording()
     lyrics.clear()
     blocks.clear()
+    timeline.selected = set()
     init_characters()
     project["path"] = None
     player.stop()
@@ -2148,6 +2462,7 @@ def restore_snapshot(snap):
     if "settings" in snap:                               
         apply_all_settings(snap["settings"])             
     blocks[:] = [list(b) for b in snap["blocks"]]
+    timeline.selected = set()
     fill_lyrics(snap["lyrics"], snap.get("line_meta"))
     timeline.update()  
 
@@ -2175,6 +2490,32 @@ def redo():
     history["undo"].append(take_snapshot())
     restore_snapshot(history["redo"].pop())
     window.statusBar().showMessage("Redo")    
+
+def delete_selected_blocks():
+    if rec["on"] or not timeline.selected:
+        return
+    push_undo()
+    count = len(timeline.selected)
+    blocks[:] = [b for i, b in enumerate(blocks) if i not in timeline.selected]
+    timeline.selected = set()
+    timeline.update()
+    window.statusBar().showMessage(f"Deleted {count} block(s)")
+
+block_delete_key = QShortcut(QKeySequence("Delete"), timeline)
+block_delete_key.setContext(Qt.WidgetShortcut)
+block_delete_key.activated.connect(delete_selected_blocks)
+
+def show_block_menu(pos):
+    if rec["on"] or not timeline.selected:
+        return
+    menu = QMenu(timeline)
+    delete_action = menu.addAction("Delete")
+    chosen = menu.exec(timeline.mapToGlobal(pos))
+    if chosen == delete_action:
+        delete_selected_blocks()
+
+timeline.setContextMenuPolicy(Qt.CustomContextMenu)
+timeline.customContextMenuRequested.connect(show_block_menu)
 
 # ================ Hàm xử lí phím Home - End ==================
 def go_home():
@@ -2435,11 +2776,11 @@ def swap_time(k, starts, ends):
     """Lúc line k đã hát được REPLACE_AT phần: line cũ cùng ngăn bắt đầu đổi."""
     return starts[k] + REPLACE_AT * (ends[k] - starts[k])
 
-def show_in(n, starts, ends):
-    """Lúc row n bắt đầu fade in. None nếu chưa biết."""
+def planned_show_in(n, starts, ends):
+    """Lúc row n fade in theo thứ tự các dòng trước nó. None nếu không đoán được (thiếu dòng trước)."""
     if n < 2:
         if 0 not in starts:
-            return -1e9                      # chưa record dòng đầu: hiện luôn để căn layout
+            return None
         return appear_time(0, starts)        # 2 line đầu hiện trước lúc hát
     bt = break_time(n - 1, starts, ends)     # n là line đầu của đoạn mới
     if bt is not None:
@@ -2448,16 +2789,31 @@ def show_in(n, starts, ends):
     if bt is not None:
         return max(appear_time(n - 1, starts), bt + FADE_OUT)
     if (n - 1) not in starts or (n - 1) not in ends:
-        return None                          # line trước chưa record xong: chưa biết
+        return None                          # line trước chưa record
     return swap_time(n - 1, starts, ends) + FADE_OUT      # hiện sau khi line cũ mờ xong
 
 
-def show_out(r, starts, ends, total):
-    """Lúc row r bắt đầu fade out. None nếu nằm yên."""
+def show_in(n, starts, ends):
+    """Lúc row n bắt đầu fade in. None nếu dòng này chưa record (không hiện)."""
+    if not starts:
+        return -1e9 if n < 2 else None       # chưa record gì: hiện 2 dòng đầu để căn layout
+    if n not in starts:
+        return None                          # dòng này chưa record: không hiện
+    t = planned_show_in(n, starts, ends)
+    if t is None:                            # không có dòng trước để dựa vào: hiện ngay trước lúc hát
+        t = appear_time(n, starts)
+    return t
+
+
+def planned_show_out(r, starts, ends, total):
     t = section_end_out(r, starts, ends, total)        # r là line cuối của đoạn
+    if t is None and r in ends and (r + 1) not in starts:
+        t = ends[r] + break_hold()                     # line cuối của cụm đã record (dòng kế chưa record): giữ một lúc rồi mờ
     if t is not None:
         return t
     t = section_end_out(r + 1, starts, ends, total)    # r là line kế cuối của đoạn
+    if t is None and (r + 1) in ends and (r + 2) not in starts:
+        t = ends[r + 1] + break_hold()                  # line cuối đã record (Line 1 hay Line 2 đều vậy): line cũ đợi nó, rồi mờ chung một lượt
     if t is not None:
         return t
     if r + 2 < total and (r + 1) in starts and (r + 1) in ends:      # bình thường: fade khi line kế hát được REPLACE_AT
@@ -2465,12 +2821,22 @@ def show_out(r, starts, ends, total):
     return None
 
 
+def show_out(r, starts, ends, total):
+    """Lúc row r bắt đầu fade out."""
+    t = planned_show_out(r, starts, ends, total)
+    if t is None and r in ends:              # không có gì thay thế dòng này: giữ một lúc rồi mờ như lời cuối
+        t = ends[r] + break_hold()
+    return t
+
+
 def slot_state(slot, now, starts, ends, total):
     """Trả về (row đang hiện ở slot, độ mờ) tại thời điểm now.
     Slot 0 chứa các row chẵn, slot 1 chứa các row lẻ."""
     for r in range(slot, total, 2):
         t_in = show_in(r, starts, ends)
-        if t_in is None or t_in > now:
+        if t_in is None:
+            continue                         # dòng chưa record: bỏ qua, xem dòng kế của ngăn này
+        if t_in > now:
             break
         alpha = 1.0 if FADE_IN <= 0 else min(1.0, (now - t_in) / FADE_IN)
         t_out = show_out(r, starts, ends, total)
@@ -2554,6 +2920,20 @@ def record_line(row):
     return full, pieces
 
 
+def show_time(now, starts, ends):
+    """Puts the preview in the state it has at time `now` (seconds).
+    Used by the live preview and by Export Video Overlay."""
+    preview = window.video_preview_frame
+    for i in (0, 1):
+        row, alpha = slot_state(i, now, starts, ends, lyrics.count())
+        text, segments = row_segments(row)
+        preview.set_line(i, text, segments)
+        preview.set_line_row(i, row)
+        preview.set_alpha(i, alpha)
+    visible, total, alpha, cd_row, last_alpha = countdown_state(now, starts, ends)
+    preview.set_countdown(visible, total, alpha, cd_row, last_alpha)
+    preview.set_time(now)
+
 def refresh_preview_text(*args):
     now = current_time()
     preview = window.video_preview_frame
@@ -2573,15 +2953,7 @@ def refresh_preview_text(*args):
         preview.set_time(now)
         return
     starts, ends = row_times()
-    for i in (0, 1):
-        row, alpha = slot_state(i, now, starts, ends, lyrics.count())
-        text, segments = row_segments(row)
-        preview.set_line(i, text, segments)
-        preview.set_line_row(i, row)
-        preview.set_alpha(i, alpha)
-    visible, total, alpha, cd_row, last_alpha = countdown_state(now, starts, ends)
-    preview.set_countdown(visible, total, alpha, cd_row, last_alpha)
-    preview.set_time(now)
+    show_time(now, starts, ends)
 
 lyrics.model().rowsInserted.connect(refresh_preview_text)
 lyrics.model().rowsRemoved.connect(refresh_preview_text)
