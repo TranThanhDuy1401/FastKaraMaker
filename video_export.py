@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt, QTimer, QProcess
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QComboBox,
                                QDoubleSpinBox, QPushButton, QProgressBar, QColorDialog, QMessageBox,
-                               QCheckBox)
+                               QCheckBox, QTabWidget, QWidget, QFrame, QScrollArea)
 
 import overlay_formats as F
 
@@ -21,12 +21,13 @@ def color_distance(a, b):
 
 
 class ExportOverlayDialog(QDialog):
-    """The popup with Recommended / Resolution / FPS / Format / Key Color and the buttons."""
+    """The popup with two tabs (Export / What to Choose) and the buttons."""
 
-    def __init__(self, parent, width, height, text_colors, has_audio):
+    def __init__(self, parent, width, height, text_colors, has_audio, settings_key=None):
         super().__init__(parent)
         self.setWindowTitle("Export Video Overlay")
         self.setMinimumWidth(520)
+        self.setMaximumHeight(int(self.screen().availableGeometry().height() * 0.9))   # never taller than the screen
         self.video_w = width
         self.video_h = height
         self.text_colors = text_colors            # list of QColor used by the lyrics
@@ -35,18 +36,22 @@ class ExportOverlayDialog(QDialog):
         self.encoders = F.available_encoders(self.ffmpeg) if self.ffmpeg else set()
         self.with_audio = False                   # set to True when "Export with Audio" is pressed
         self.custom_key = QColor(255, 128, 0)
+        self.settings_key = QColor(settings_key) if settings_key is not None else QColor(0, 255, 0)   # Key Color of the settings panel
+        self.custom_index = len(F.KEY_COLORS) + 1       # 0 = Settings Key Color, then the presets, then Custom...
         self.last_key_index = 0
 
         layout = QVBoxLayout(self)
 
-        # ---- Recommended ----
-        lines = [f"Recommended for {name}: <b>{fmt}</b>" for name, fmt in F.RECOMMENDED]
-        recommended = QLabel("<br>".join(lines))
-        recommended.setWordWrap(True)
-        layout.addWidget(recommended)
+        # ---- Two tabs: "Export" (the settings) and "What to Choose" (the guide) ----
+        tabs = QTabWidget()
+        layout.addWidget(tabs)
+        export_page = QWidget()
+        export_layout = QVBoxLayout(export_page)      # everything of the "Export" tab goes in here
+        tabs.addTab(export_page, "Export")
+        tabs.addTab(self.build_choose_page(), "What to Choose")
 
         form = QFormLayout()
-        layout.addLayout(form)
+        export_layout.addLayout(form)
 
         # ---- Resolution (display only) ----
         form.addRow("Video resolution:", QLabel(f"{width} x {height}  (from Settings)"))
@@ -79,6 +84,7 @@ class ExportOverlayDialog(QDialog):
 
         # ---- Key Color ----
         self.key_box = QComboBox()
+        self.key_box.addItem(f"Settings Key Color ({self.settings_key.name()})")     # always the first option
         for label, _ in F.KEY_COLORS:
             self.key_box.addItem(label)
         self.key_box.addItem("Custom...")
@@ -94,7 +100,7 @@ class ExportOverlayDialog(QDialog):
         self.warn_label = QLabel()
         self.warn_label.setWordWrap(True)
         self.warn_label.setStyleSheet("color: #d98200;")
-        layout.addWidget(self.warn_label)
+        export_layout.addWidget(self.warn_label)
 
         # ---- Speed tip ----
         tip = QLabel("Tip: lightly compressed formats (DNxHR, Ut Video, QuickTime Animation) usually export faster "
@@ -102,9 +108,9 @@ class ExportOverlayDialog(QDialog):
                      "ProRes is big and not especially fast. Real speed depends on your computer.")
         tip.setWordWrap(True)
         tip.setStyleSheet("color: gray;")
-        layout.addWidget(tip)
+        export_layout.addWidget(tip)
 
-        # ---- Buttons ----
+        # ---- Buttons (below the tabs, shared by both) ----
         buttons = QHBoxLayout()
         buttons.addStretch(1)
         self.export_button = QPushButton("Export Video")
@@ -125,6 +131,34 @@ class ExportOverlayDialog(QDialog):
         self.cancel_button.clicked.connect(self.reject)
 
         self.refresh()
+
+    # ----- the "What to Choose" tab -----
+    def build_choose_page(self):
+        html = []
+        name, note = F.BEST_CHOICE
+        html.append(f"<p><b>Best choice: {escape(name)}</b><br>{escape(note)}</p>")
+        html.append("<hr>")                              # the dividing line
+        for group in F.OTHER_CHOICES:
+            html.append(f"<p><b>Other choices for {escape(group['title'])}:</b>")
+            if group["intro"]:
+                html.append(f"<br>{escape(group['intro'])}")
+            html.append("</p><ul style='margin-top: 0px;'>")
+            for item_name, item_note in group["items"]:
+                html.append(f"<li><b>{escape(item_name)}</b>: {escape(item_note)}</li>")
+            html.append("</ul>")
+        html.append(f"<p style='color: gray;'>{escape(F.KEY_COLOR_NOTE)}<br>{escape(F.PAID_LINUX_NOTE)}</p>")
+        label = QLabel("".join(html))
+        label.setTextFormat(Qt.RichText)
+        label.setWordWrap(True)
+        label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        page = QWidget()
+        QVBoxLayout(page).addWidget(label)
+        scroll = QScrollArea()                           # not enough room -> a scroll bar appears
+        scroll.setWidgetResizable(True)                  # the page follows the width of the window
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(page)
+        return scroll
 
     # ----- building the Format list -----
     def fill_formats(self):
@@ -178,8 +212,10 @@ class ExportOverlayDialog(QDialog):
 
     def key_color(self):
         index = self.key_box.currentIndex()
-        if index < len(F.KEY_COLORS):
-            r, g, b = F.KEY_COLORS[index][1]
+        if index == 0:
+            return QColor(self.settings_key)
+        if index < self.custom_index:
+            r, g, b = F.KEY_COLORS[index - 1][1]
             return QColor(r, g, b)
         return QColor(self.custom_key)
 
@@ -188,7 +224,7 @@ class ExportOverlayDialog(QDialog):
         self.fps_custom.setVisible(self.fps_box.currentIndex() == len(F.FPS_PRESETS))
 
     def on_key_changed(self):
-        if self.key_box.currentIndex() == len(F.KEY_COLORS):     # "Custom..."
+        if self.key_box.currentIndex() == self.custom_index:     # "Custom..."
             color = QColorDialog.getColor(self.custom_key, self, "Choose Key Color")
             if color.isValid():
                 self.custom_key = color
@@ -200,7 +236,7 @@ class ExportOverlayDialog(QDialog):
         self.refresh()
 
     def on_swatch_clicked(self):
-        if self.key_box.currentIndex() == len(F.KEY_COLORS):
+        if self.key_box.currentIndex() == self.custom_index:
             color = QColorDialog.getColor(self.custom_key, self, "Choose Key Color")
             if color.isValid():
                 self.custom_key = color

@@ -4,9 +4,9 @@ import json
 import os
 import time
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog, QAbstractItemView, QGroupBox, QTabWidget, QTabBar, QStyledItemDelegate, QStyleOptionViewItem, QLabel, QHBoxLayout, QLabel, QHBoxLayout, QDialog, QPushButton, QDialogButtonBox, QComboBox, QSlider
-from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent, QRect
-from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat, QVideoSink
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog, QAbstractItemView, QGroupBox, QTabWidget, QTabBar, QStyledItemDelegate, QStyleOptionViewItem, QLabel, QHBoxLayout, QLabel, QHBoxLayout, QDialog, QPushButton, QDialogButtonBox, QComboBox, QSlider, QToolTip, QCheckBox
+from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent, QRect, QLocale, QProcess
+from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat, QVideoSink, QMediaMetaData
 from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF, QFont, QPainterPath, QPen, QFontMetricsF, QPainterPathStroker, QImage, QAction
 from PySide6.QtSvg import QSvgRenderer
 from array import array
@@ -96,6 +96,7 @@ class VideoPreview(QFrame):
         self.checker = None            # ảnh nền caro đã vẽ sẵn
         self.checker_size = None
         self.video_image = None           # khung hình video hiện tại (None = chưa có video)
+        self.key_color_preview = None     # QColor = vẽ màu Key Color phía sau lyrics; None = tắt
         self.video_scaled = None          # frame đã co sẵn theo kích thước preview (chỉ co 1 lần mỗi frame, không co mỗi lần repaint)
         self.path_cache = {}     
         self.align_mode = 0          # 0 = căn giữa, 1 = line 1 trái / line 2 phải
@@ -103,6 +104,8 @@ class VideoPreview(QFrame):
         self.record_mode = False
         self.frame_cache_key = None       # frame cache for export: same look as the last frame -> reuse its bytes
         self.frame_cache_bytes = None
+        self.record_cache = None          # ảnh lyrics đã vẽ sẵn ở chế độ record (chỉ vẽ lại khi có gì đổi)
+        self.record_cache_key = None
 
         self.rec_x = 60               # Cố định khi ở record mode
         self.rec_y = [880, 980]
@@ -353,6 +356,11 @@ class VideoPreview(QFrame):
             self.checker_size = size
         return self.checker
 
+    def set_key_color_preview(self, color):
+        # color = QColor -> fill the video area with it (behind the lyrics); None -> off
+        self.key_color_preview = QColor(color) if color is not None else None
+        self.update()
+
     def set_video_image(self, image, repaint=True):
         self.video_image = image
         self.video_scaled = None
@@ -382,7 +390,36 @@ class VideoPreview(QFrame):
             x = rect.x() + (rect.width() - pix.width()) // 2
             y = rect.y() + (rect.height() - pix.height()) // 2
             painter.drawPixmap(x, y, pix)
-        self.paint_scene(painter, rect)
+        if self.key_color_preview is not None:      # Key Color preview: solid color behind the lyrics
+            painter.fillRect(rect, self.key_color_preview)
+        if self.record_mode:
+            self.paint_record_cached(painter, rect)
+        else:
+            self.paint_scene(painter, rect)
+
+    def make_record_cache_key(self, rect, ratio):
+        # Mọi thứ làm hình lyrics ở chế độ record thay đổi. Giống key => hình y hệt => dùng lại ảnh cũ.
+        lines = []
+        for index, (text, x, y) in enumerate(self.lines):
+            size = self.line_style(index)["size"] if text else 0
+            lines.append((text, self.alphas[index], size, tuple(self.rec_pieces[index])))
+        colors = tuple(c.rgba() for c in self.rec_colors)
+        return (rect.width(), rect.height(), ratio, self.video_w, self.video_h, self.rec_x,
+                tuple(self.rec_y), colors, tuple(lines), self.cd_visible, self.cd_alpha)
+
+    def paint_record_cached(self, painter, rect):
+        ratio = self.devicePixelRatioF()
+        key = self.make_record_cache_key(rect, ratio)
+        if key != self.record_cache_key:
+            pixmap = QPixmap(int(rect.width() * ratio), int(rect.height() * ratio))
+            pixmap.setDevicePixelRatio(ratio)
+            pixmap.fill(Qt.transparent)
+            layer = QPainter(pixmap)
+            self.paint_scene(layer, QRect(0, 0, rect.width(), rect.height()))
+            layer.end()
+            self.record_cache = pixmap
+            self.record_cache_key = key
+        painter.drawPixmap(rect.x(), rect.y(), self.record_cache)
 
     @timed("preview.scene")
     def paint_scene(self, painter, rect):
@@ -415,6 +452,7 @@ class VideoPreview(QFrame):
                 path, outline, _ = self.line_paths(text, rec_font, scale, 2, 2)
                 self.draw_styled(painter, path, outline, white, self.rec_colors[0])
                 pieces = self.rec_pieces[index]
+                clips = {}                               # state -> phần cần lộ ra (gom hết các từ cùng trạng thái)
                 for n, (prefix, piece, state) in enumerate(pieces):
                     if state == 0:
                         continue
@@ -424,8 +462,13 @@ class VideoPreview(QFrame):
                         left = -1000
                     if n == len(pieces) - 1:
                         right = 1000000
+                    if state not in clips:
+                        clips[state] = QPainterPath()
+                        clips[state].setFillRule(Qt.WindingFill)
+                    clips[state].addRect(QRectF(left, -1000, right - left, 2000))
+                for state, clip in clips.items():        # tối đa 2 lần vẽ, dù dòng có bao nhiêu từ
                     painter.save()
-                    painter.setClipRect(QRectF(left, -1000, right - left, 2000), Qt.IntersectClip)
+                    painter.setClipPath(clip, Qt.IntersectClip)
                     self.draw_styled(painter, path, outline, white, self.rec_colors[state])
                     painter.restore()
                 painter.restore()
@@ -1190,7 +1233,13 @@ player = QMediaPlayer()
 audio_output = QAudioOutput()
 player.setAudioOutput(audio_output)
 
+chosen_audio_track = {"index": 0}      # video có nhiều audio track: số thứ tự track đang dùng (0 = track đầu)
+audio_track_pending = {"ask": False, "restore": None}   # ask: hỏi chọn track khi load xong | restore: số track cần khôi phục (mở project)
+
 def load_music(path):
+    chosen_audio_track["index"] = 0                  # nhạc mới -> về track đầu
+    audio_track_pending["ask"] = False
+    audio_track_pending["restore"] = None
     player.setSource(QUrl.fromLocalFile(path))
     loader.start(path)
     window.statusBar().showMessage(f"Loaded: {path}")
@@ -1235,10 +1284,14 @@ video_sink.videoFrameChanged.connect(on_video_frame)
 video_player.errorOccurred.connect(
     lambda error, text: QTimer.singleShot(0, lambda: QMessageBox.warning(window, "Import video", f"Can't play this video:\n{text}")))
 
+def video_held_for_recording():
+    """True = đang record và người dùng chọn cho video đứng yên."""
+    return rec["on"] and pause_video_when_recording
+
 def sync_video_state(state):
     if video_player.source().isEmpty():
         return
-    if state == QMediaPlayer.PlayingState:
+    if state == QMediaPlayer.PlayingState and not video_held_for_recording():
         seek_video(player.position())
         video_player.play()
     else:
@@ -1246,7 +1299,7 @@ def sync_video_state(state):
         seek_video(player.position())
 
 def sync_video_position(ms):
-    if video_player.source().isEmpty():
+    if video_player.source().isEmpty() or video_held_for_recording():
         return
     drift = abs(video_player.position() - ms)
     if player.playbackState() == QMediaPlayer.PlayingState:
@@ -1274,24 +1327,118 @@ player.positionChanged.connect(sync_video_position)
 player.playbackRateChanged.connect(video_player.setPlaybackRate)
 video_player.mediaStatusChanged.connect(on_video_status)
 
-def import_video():
-    path, _ = QFileDialog.getOpenFileName(window, "Import video file", "", VIDEO_FILTER)
-    if not path:
+def ask_audio_choice():
+    """Hỏi dùng audio nào. Trả về "current", "video", "file", hoặc None nếu người dùng bấm Cancel."""
+    box = QMessageBox(window)
+    box.setWindowTitle("Import video")
+    box.setText("Which audio do you want to use for this project?")
+    keep_button = box.addButton("Use current audio track", QMessageBox.ActionRole)
+    video_button = box.addButton("Use audio track from video", QMessageBox.ActionRole)
+    file_button = box.addButton("Use another audio track file", QMessageBox.ActionRole)
+    box.addButton(QMessageBox.Cancel)
+    has_music = not player.source().isEmpty()
+    keep_button.setEnabled(has_music)                # chưa có nhạc thì không có "current audio" để giữ
+    box.setDefaultButton(keep_button if has_music else video_button)
+    box.exec()
+    clicked = box.clickedButton()
+    if clicked == keep_button:
+        return "current"
+    if clicked == video_button:
+        return "video"
+    if clicked == file_button:
+        return "file"
+    return None
+
+def audio_track_name(i, track):
+    name = f"Track {i + 1}"
+    title = track.stringValue(QMediaMetaData.Key.Title)
+    if title:
+        name += f" - {title}"
+    try:
+        lang = track.value(QMediaMetaData.Key.Language)
+        if lang and lang != QLocale.Language.AnyLanguage:
+            name += f" ({QLocale.languageToString(lang)})"
+    except Exception:
+        pass                                         # không đọc được ngôn ngữ thì thôi, vẫn có "Track N"
+    return name
+
+def choose_audio_track():
+    tracks = player.audioTracks()
+    if not tracks:
+        QMessageBox.information(window, "Import video", "This video has no audio track.")
         return
+    index = 0
+    if len(tracks) > 1:
+        names = [audio_track_name(i, t) for i, t in enumerate(tracks)]
+        name, ok = QInputDialog.getItem(window, "Audio track",
+                                        "This video has several audio tracks. Choose one:", names, 0, False)
+        if ok:
+            index = names.index(name)
+    apply_audio_track(index)
+
+def apply_audio_track(index):
+    """Phát track số `index` và vẽ lại waveform đúng track đó."""
+    if index >= len(player.audioTracks()):
+        index = 0                                    # project lưu số track không còn tồn tại -> track đầu
+    player.setActiveAudioTrack(index)
+    chosen_audio_track["index"] = index
+    if index > 0:                                    # track 0: waveform load sẵn từ lúc load_music rồi
+        loader.start_track(player.source().toLocalFile(), index)
+
+def on_music_status(status):
+    if status != QMediaPlayer.LoadedMedia:
+        return
+    if audio_track_pending["ask"]:
+        audio_track_pending["ask"] = False
+        QTimer.singleShot(0, choose_audio_track)     # đợi 1 nhịp rồi mới mở hộp thoại, đừng mở ngay trong signal
+    elif audio_track_pending["restore"] is not None:
+        index = audio_track_pending["restore"]
+        audio_track_pending["restore"] = None
+        QTimer.singleShot(0, lambda: apply_audio_track(index))
+
+player.mediaStatusChanged.connect(on_music_status)
+
+def load_video(path):
+    """Nạp video vào preview (không hỏi gì). import_video và mở project đều dùng hàm này."""
     video_init_pending["on"] = True
     video_player.setSource(QUrl.fromLocalFile(path))
     frame_timer.setInterval(33)          # có video: cập nhật UI ~30Hz thay vì 60Hz cho GUI thread đỡ nghẹt
     window.statusBar().showMessage(f"Imported video: {path}")
 
+def import_video():
+    path, _ = QFileDialog.getOpenFileName(window, "Import video file", "", VIDEO_FILTER)
+    if not path:
+        return
+    choice = ask_audio_choice()
+    if choice is None:                               # Cancel = không import video luôn
+        return
+    load_video(path)
+    if choice == "video":
+        load_music(path)                             # lấy file video làm nguồn nhạc
+        audio_track_pending["ask"] = True            # load xong sẽ tự hỏi chọn track (nếu có nhiều track)
+    elif choice == "file":
+        open_music()
+
 def remove_video():
     if video_player.source().isEmpty():
         return
     video_init_pending["on"] = False
+    audio_was_video = player.source() == video_player.source()   # nhạc đang là chính file video này?
     video_player.stop()
     video_player.setSource(QUrl())                       # gỡ video: nguồn rỗng thì các hàm sync tự bỏ qua
     window.video_preview_frame.set_video_image(None)     # preview về lại nền caro
     frame_timer.setInterval(16)                          # hết video: UI lại 60Hz như cũ
-    window.statusBar().showMessage("Removed video file")
+    if audio_was_video:                                  # nhạc lấy từ video thì gỡ luôn
+        player.stop()
+        player.setSource(QUrl())
+        loader.reset()
+        chosen_audio_track["index"] = 0
+        audio_track_pending["ask"] = False
+        audio_track_pending["restore"] = None
+        timeline.update()
+        window.statusBar().showMessage("Removed video file and its audio")
+    else:
+        window.statusBar().showMessage("Removed video file")
 
 import_menu = QMenu("Import", window)
 import_music_action = import_menu.addAction("Import Music File")
@@ -1909,6 +2056,7 @@ QShortcut(QKeySequence("Ctrl+-"), window).activated.connect(lambda: zoom_step(-1
 rec = {"on": False, "units": [], "index": 0, "live": None, "live_last": False, "holding": False, "cleared": set()}
 record_key = "Space"
 theme_mode = "Automatic"
+pause_video_when_recording = False     # Preferences: True = video đứng yên khi đang record
 blocks = []
 timeline.set_blocks(blocks)
 
@@ -1968,6 +2116,7 @@ def start_recording():
     update_record_button()
     space_shortcut.setEnabled(False)
     show_current()
+    sync_video_state(player.playbackState())     # nhạc đang phát sẵn thì video cũng phải dừng ngay
     player.play()
 
 def stop_recording():
@@ -2098,13 +2247,22 @@ def open_preferences():
     theme_box.setCurrentText(theme_mode)
     theme_row.addWidget(theme_box)
 
+    pause_row = QHBoxLayout()
+    pause_row.addWidget(QLabel("Pause the imported video while recording:"))
+    pause_check = QCheckBox()
+    pause_check.setChecked(pause_video_when_recording)
+    pause_row.addWidget(pause_check)
+
     buttons = QDialogButtonBox(QDialogButtonBox.Apply | QDialogButtonBox.Cancel)
 
     def apply_changes():
-        global record_key, theme_mode
+        global record_key, theme_mode, pause_video_when_recording
         record_key = key_button.key
         theme_mode = theme_box.currentText()
+        pause_video_when_recording = pause_check.isChecked()
         apply_theme(theme_mode)
+        if rec["on"]:                                # đang record mà đổi ý thì áp dụng liền
+            sync_video_state(player.playbackState())
         dialog.accept()
 
     buttons.button(QDialogButtonBox.Apply).clicked.connect(apply_changes)
@@ -2113,6 +2271,7 @@ def open_preferences():
     layout = QVBoxLayout()
     layout.addLayout(key_row)
     layout.addLayout(theme_row)
+    layout.addLayout(pause_row)
     layout.addWidget(buttons)
     dialog.setLayout(layout)
     dialog.exec()
@@ -2185,6 +2344,56 @@ class WaveformLoader(QObject):
         self.decoder.bufferReady.connect(self.on_buffer)
         self.decoder.finished.connect(self.on_finished)
         self.decoder.error.connect(lambda err: print("Waveform error:", self.decoder.errorString()))
+        self.proc = None                  # ffmpeg đọc 1 audio track cụ thể (chỉ dùng khi track > 0)
+        self.pending_bytes = b""          # byte lẻ chưa đủ 1 mẫu, để dành cho lần đọc sau
+
+    def stop_process(self):
+        if self.proc is None:
+            return
+        proc, self.proc = self.proc, None
+        try:
+            proc.readyReadStandardOutput.disconnect()   # ngắt tín hiệu cũ để nó không vẽ chen vào waveform mới
+            proc.finished.disconnect()
+        except (RuntimeError, TypeError):
+            pass
+        proc.kill()
+        proc.waitForFinished(1000)
+        proc.deleteLater()
+
+    def start_track(self, path, track):
+        """Vẽ waveform của audio track số `track` (0, 1, 2...). QAudioDecoder không chọn được track nên nhờ ffmpeg."""
+        ffmpeg = overlay_formats.find_ffmpeg()
+        if not ffmpeg:
+            print("Waveform: ffmpeg not found, showing the first audio track")
+            return
+        self.decoder.stop()
+        self.stop_process()
+        self.peaks.clear()
+        self.peaks_left.clear()
+        self.peaks_right.clear()
+        self.leftover = array("h")
+        self.pending_bytes = b""
+        self.t0 = time.monotonic()
+        self.proc = QProcess(self)
+        self.proc.readyReadStandardOutput.connect(self.on_ffmpeg_data)
+        self.proc.finished.connect(self.on_ffmpeg_finished)
+        self.proc.start(ffmpeg, ["-v", "error", "-i", path, "-map", f"0:a:{track}", "-vn",
+                                 "-ac", "2", "-ar", "44100", "-f", "s16le", "pipe:1"])
+        self.updated.emit()
+
+    def on_ffmpeg_data(self):
+        if self.proc is None:
+            return
+        data = self.pending_bytes + bytes(self.proc.readAllStandardOutput())
+        usable = len(data) - len(data) % 4            # 1 mẫu stereo 16-bit = 4 byte
+        self.pending_bytes = data[usable:]
+        samples = array("h")
+        samples.frombytes(data[:usable])
+        self.add_samples(samples, 32768.0, 44100, 2)
+
+    def on_ffmpeg_finished(self, *args):
+        self.on_ffmpeg_data()                         # lấy nốt phần còn lại
+        self.on_finished()
 
 
     def on_finished(self):
@@ -2192,6 +2401,7 @@ class WaveformLoader(QObject):
         self.updated.emit()
 
     def start(self, path):
+        self.stop_process()
         self.decoder.stop()
         self.peaks.clear()
         self.peaks_left.clear()
@@ -2204,6 +2414,7 @@ class WaveformLoader(QObject):
         self.updated.emit()
 
     def reset(self):
+        self.stop_process()
         self.decoder.stop()
         self.peaks.clear()
         self.peaks_left.clear()
@@ -2230,10 +2441,13 @@ class WaveformLoader(QObject):
         data = bytes(buf.constData())
         data = data[: len(data) - len(data) % samples.itemsize]
         samples.frombytes(data)
+        self.add_samples(samples, scale, fmt.sampleRate(), fmt.channelCount())
+
+    def add_samples(self, samples, scale, sample_rate, channels):
+        # Biến các mẫu âm thanh thành các "đỉnh" (peak) để vẽ waveform. Dùng chung cho QAudioDecoder và ffmpeg.
         if self.leftover and self.leftover.typecode == samples.typecode:
             samples = self.leftover + samples
-        channels = fmt.channelCount()
-        per_peak = max(1, fmt.sampleRate() // self.peaks_per_second) * channels
+        per_peak = max(1, sample_rate // self.peaks_per_second) * channels
         count = len(samples) // per_peak
         step = channels * self.SKIP
         for k in range(count):
@@ -2258,6 +2472,8 @@ def project_to_dict():
     return {
         "version": 1,
         "music": player.source().toLocalFile(),
+        "music_track": chosen_audio_track["index"],     # audio track số mấy của file nhạc/video (0 = đầu tiên)
+        "video": video_player.source().toLocalFile(),   # "" = project không có video
         "lyrics": [raw_text(lyrics.item(r)) for r in range(lyrics.count())],
         "line_meta": lyrics_meta_list(),               # Character + Signal từng dòng
         "blocks": blocks,
@@ -2306,6 +2522,19 @@ def locate_music(missing_path):   # Hàm xử lí khi nhạc bị thiếu hoặc
         write_project(project["path"])
 
 
+def locate_video(missing_path):   # Giống locate_music: trả về đường dẫn mới, hoặc None nếu bỏ qua
+    box = QMessageBox(window)
+    box.setIcon(QMessageBox.Warning)
+    box.setWindowTitle("Video not found")
+    box.setText(f"Cannot find the video file:\n{missing_path}")
+    locate_button = box.addButton("Locate...", QMessageBox.AcceptRole)
+    box.addButton("Skip", QMessageBox.RejectRole)
+    box.exec()
+    if box.clickedButton() != locate_button:
+        return None
+    path, _ = QFileDialog.getOpenFileName(window, "Locate video file", os.path.dirname(missing_path), VIDEO_FILTER)
+    return path or None
+
 def load_project():
     path, _ = QFileDialog.getOpenFileName(window, "Open project", "", "FastKaraMaker Project (*.fkp)")
     if not path:
@@ -2332,10 +2561,22 @@ def load_project():
     apply_stroke_fx_settings(fx)
     timeline.update()
 
+    remove_video()                                   # bỏ video của project trước (nếu có)
     music = data["music"]
+    video = data.get("video", "")                    # project cũ không có key này -> không có video
+    video_saved = video
+    if video and not os.path.exists(video):
+        video = locate_video(video) or ""            # bấm Skip -> "" (project mở không có video)
+        if music == video_saved and video:
+            music = video                            # nhạc chính là audio của video: đi theo video mới
+    if video:
+        load_video(video)
     if music and os.path.exists(music):
         load_music(music)
-    elif music:
+        track = data.get("music_track", 0)
+        if track > 0:                                # project cũ không có key này -> mặc định 0
+            audio_track_pending["restore"] = track
+    elif music and music != video_saved:             # nhạc là audio của video đã bỏ qua: đừng hỏi lần nữa
         locate_music(music)
 
     window.statusBar().showMessage(f"Opened: {path}")
@@ -2418,7 +2659,8 @@ def export_video_overlay():
     has_audio = bool(music) and os.path.exists(music)
 
     # Step 1: the options window
-    dialog = video_export.ExportOverlayDialog(window, width, height, overlay_text_colors(), has_audio)
+    dialog = video_export.ExportOverlayDialog(window, width, height, overlay_text_colors(), has_audio,
+                                              settings_key=key_color_state["color"])
     if not dialog.exec():                           # 0 = Cancel was pressed
         return
     fmt = dialog.current_format()
@@ -2450,7 +2692,8 @@ def export_video_overlay():
     command = overlay_formats.build_command(
         dialog.ffmpeg, fmt, width, height, dialog.fps_text(), out_target,
         key_rgb=(key.red(), key.green(), key.blue()),
-        audio_path=music if audio_args else None, audio_args=audio_args)
+        audio_path=music if audio_args else None, audio_args=audio_args,
+        audio_track=chosen_audio_track["index"])
 
     # Step 4: draw every frame and send it to ffmpeg
     fps = dialog.fps_float()
@@ -2537,7 +2780,8 @@ def export_video():
     command = overlay_formats.build_video_command(
         dialog.ffmpeg, fmt, width, height, dialog.fps_text(), video_path, path, duration,
         audio_source=audio_source if audio_args else None,
-        audio_path=music if audio_source == "music" else None, audio_args=audio_args)
+        audio_path=music if audio_source == "music" else None, audio_args=audio_args,
+        audio_track=chosen_audio_track["index"])
 
     # Step 4: draw the lyrics frame by frame (transparent background) and send them to ffmpeg,
     # which puts them on top of the video
@@ -2561,15 +2805,43 @@ def export_video():
 
 # Menu items (added in code, so the .ui file does not need to change)
 export_video_action = QAction("Export Video...", window)
-export_video_action.setEnabled(False)                # mờ cho tới khi có video
 export_video_action.triggered.connect(export_video)
-video_player.sourceChanged.connect(
-    lambda *_: export_video_action.setEnabled(not video_player.source().isEmpty()))
 export_overlay_action = QAction("Export Video Overlay...", window)
+export_overlay_action.triggered.connect(export_video_overlay)
 window.export_action.addSeparator()                 # File > Export: .srt, .ass | Export Video, Export Video Overlay
 window.export_action.addAction(export_video_action)
 window.export_action.addAction(export_overlay_action)
-export_overlay_action.triggered.connect(export_video_overlay)
+
+# Có video -> chỉ Export Video sáng. Không có video -> chỉ Export Video Overlay sáng.
+def update_export_actions(*args):
+    has_video = not video_player.source().isEmpty()
+    export_video_action.setEnabled(has_video)
+    export_overlay_action.setEnabled(not has_video)
+
+update_export_actions()                              # trạng thái lúc mới mở app (chưa có video)
+video_player.sourceChanged.connect(update_export_actions)
+
+# Tooltip chỉ hiện khi nút đang mờ
+class DisabledTipFilter(QObject):
+    def __init__(self, menu):
+        super().__init__(menu)
+        self.menu = menu
+        self.tips = {}                               # {action: câu hiện ra khi hover}
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.ToolTip:           # chuột đứng yên trên menu một lúc
+            action = self.menu.actionAt(event.pos())
+            if action in self.tips and not action.isEnabled():
+                QToolTip.showText(event.globalPos(), self.tips[action], self.menu)
+            else:
+                QToolTip.hideText()
+            return True                              # chặn tooltip mặc định của Qt
+        return False
+
+export_tip_filter = DisabledTipFilter(window.export_action)
+export_tip_filter.tips[export_video_action] = "Import a video into this project to use this feature"
+export_tip_filter.tips[export_overlay_action] = "Remove the imported video to use this feature"
+window.export_action.installEventFilter(export_tip_filter)
 
 
 # ==========================================================
@@ -2638,12 +2910,36 @@ def new_project():
     timeline.selected = set()
     init_characters()
     project["path"] = None
+    remove_video()                                   # project mới thì không còn video của project cũ
     player.stop()
     player.setSource(QUrl())
     loader.reset()
+    chosen_audio_track["index"] = 0                  # và không còn track cũ
+    audio_track_pending["ask"] = False
+    audio_track_pending["restore"] = None
     timeline.update()
     window.statusBar().showMessage("New project")
     reset_settings_history()
+
+# ---------- Key Color (preview + dùng làm màu mặc định khi Export Video Overlay) ----------
+key_color_state = {"color": QColor(0, 255, 0)}
+
+def update_key_color_preview(*args):
+    on = window.key_color_preview_check.isChecked()
+    window.video_preview_frame.set_key_color_preview(key_color_state["color"] if on else None)
+
+def pick_key_color():
+    color = QColorDialog.getColor(key_color_state["color"], window, "Choose Key Color")
+    if color.isValid():
+        key_color_state["color"] = color
+        window.key_color_button.setStyleSheet(f"background-color: {color.name()};")
+        update_key_color_preview()
+        on_setting_changed()
+
+window.key_color_button.setStyleSheet(f"background-color: {key_color_state['color'].name()};")
+window.key_color_button.clicked.connect(pick_key_color)
+window.key_color_preview_check.toggled.connect(update_key_color_preview)
+window.key_color_preview_check.toggled.connect(lambda *a: on_setting_changed())
 
     # ---------- Basic (dùng chung toàn project) ----------
 basic_spins = {                      # key lưu trong file -> tên widget
@@ -2661,6 +2957,8 @@ def read_basic_settings():
     d = {key: getattr(window, name).value() for key, name in basic_spins.items()}
     d["rtl"] = window.rtl_check_2.isChecked()
     d["align_mode"] = window.align_mode_box.currentIndex()
+    d["key_color"] = key_color_state["color"].name()
+    d["key_color_preview"] = window.key_color_preview_check.isChecked()
     return d
 
 def apply_basic_settings(d):
@@ -2669,6 +2967,12 @@ def apply_basic_settings(d):
             getattr(window, name).setValue(d[key])
     if "rtl" in d:
         window.rtl_check_2.setChecked(d["rtl"])
+    if "key_color" in d:
+        key_color_state["color"] = QColor(d["key_color"])
+        window.key_color_button.setStyleSheet(f"background-color: {key_color_state['color'].name()};")
+    if "key_color_preview" in d:
+        window.key_color_preview_check.setChecked(d["key_color_preview"])
+    update_key_color_preview()
 
     if "align_mode" in d:
         window.align_mode_box.blockSignals(True)       # chặn để khỏi ghi đè X vừa nạp từ file

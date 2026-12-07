@@ -20,12 +20,34 @@ FPS_PRESETS = [
 ]
 DEFAULT_FPS_INDEX = 4          # 30 fps
 
-# ---------- Text shown in the "Recommended" block ----------
-RECOMMENDED = [
-    ("best quality result with alpha (and compatible with all editors)", "ProRes 4444 (alpha)"),
-    ("DaVinci Resolve (Free Linux Version)", "ProRes 4444 (alpha), or DNxHR HQ with a Key Color"),
-    ("Shotcut and Kdenlive", "ProRes 4444 (alpha), or WebM VP9 (alpha) for smaller files"),
+# ---------- Text shown in the "What to Choose" tab ----------
+BEST_CHOICE = ("ProRes 4444 (alpha)",
+               "Best quality, keeps alpha (transparency) and works in all the common video editors: "
+               "Shotcut, Kdenlive and DaVinci Resolve. A safe pick if you move the overlay to another editor. "
+               "The only downside is the big file size.")
+
+# "Key Color" in a name = the format has no alpha, so the background is filled with the Key Color
+OTHER_CHOICES = [
+    {"title": "Kdenlive and Shotcut", "intro": "", "items": [
+        ("WebM VP9 (alpha)", "much smaller files, but the edges are a little softer."),
+        ("WebM VP8 (alpha)", "older codec, kept as a fallback."),
+        ("Ut Video (alpha, lossless)", "lossless quality, but the files are big."),
+    ]},
+    {"title": "DaVinci Resolve (Linux Free)", "intro": "", "items": [
+        ("QuickTime Animation (alpha, lossless)", "keeps alpha, but the files are very large."),
+        ("DNxHR HQ + Key Color", "lighter than ProRes."),
+        ("DNxHR HQX (10-bit) + Key Color", "the 10-bit version of DNxHR HQ."),
+        ("ProRes 422 HQ + Key Color", "high quality, large files."),
+    ]},
+    {"title": "DaVinci Resolve (Paid Version)",
+     "intro": "Everything in the Linux Free list also works here, plus:", "items": [
+        ("H.264 MP4 + Key Color", "small files that play almost everywhere."),
+        ("H.265 MP4 + Key Color", "smaller than H.264, but slower to export."),
+    ]},
 ]
+KEY_COLOR_NOTE = ("Formats with \"Key Color\" have no alpha: the background is filled with the Key Color, "
+                  "and you remove it in your editor with a keyer.")
+PAID_LINUX_NOTE = "On Linux, DaVinci Resolve cannot read AAC audio, so do not use \"Export with Audio\" with H.264 or H.265."
 
 # ---------- Key colors: (label, (r, g, b)) ----------
 KEY_COLORS = [
@@ -166,12 +188,13 @@ def hex_color(rgb):
 
 
 def build_command(ffmpeg, fmt, width, height, fps_text, out_target, key_rgb=None,
-                  audio_path=None, audio_args=None):
+                  audio_path=None, audio_args=None, audio_track=0):
     """The full ffmpeg command (a list). Frames arrive on stdin as raw RGBA (straight alpha).
 
     fps_text   : "30" or "30000/1001"
     out_target : output file, or a pattern like "name_%06d.png" for a PNG sequence
     key_rgb    : (r, g, b) background color, only used when the format has no alpha
+    audio_track: which audio track of audio_path to use (0 = the first one)
     """
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostats", "-y",
            "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", f"{width}x{height}",
@@ -180,7 +203,7 @@ def build_command(ffmpeg, fmt, width, height, fps_text, out_target, key_rgb=None
         cmd += ["-i", audio_path]
     cmd += ["-map", "0:v:0"]
     if audio_path and audio_args:
-        cmd += ["-map", "1:a:0"]
+        cmd += ["-map", f"1:a:{audio_track}"]
 
     filters = []
     if fmt["needs_even"] and (width % 2 or height % 2):
@@ -233,7 +256,7 @@ def probe_fps(ffmpeg, video_path):
 
 
 def build_video_command(ffmpeg, fmt, width, height, fps_text, video_path, out_target, duration,
-                        audio_source=None, audio_path=None, audio_args=None):
+                        audio_source=None, audio_path=None, audio_args=None, audio_track=0):
     """ffmpeg command for "Export Video": the lyrics (raw RGBA frames on stdin, straight alpha)
     are drawn on top of an existing video file.
 
@@ -242,6 +265,7 @@ def build_video_command(ffmpeg, fmt, width, height, fps_text, video_path, out_ta
 
     duration     : seconds to export
     audio_source : "music" (audio_path is used), "video" (the audio of video_path) or None
+    audio_track  : which audio track of audio_path to use (0 = the first one)
     """
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostats", "-y",
            "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", f"{width}x{height}",
@@ -264,7 +288,7 @@ def build_video_command(ffmpeg, fmt, width, height, fps_text, video_path, out_ta
 
     with_audio = bool(audio_args) and (use_music or audio_source == "video")
     if with_audio:
-        cmd += ["-map", "2:a:0" if use_music else "1:a:0?"]
+        cmd += ["-map", f"2:a:{audio_track}" if use_music else "1:a:0?"]
 
     cmd += ["-t", f"{duration:.3f}"]
     cmd += fmt["args"]
