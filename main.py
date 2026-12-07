@@ -944,6 +944,7 @@ init_characters()
 CHAR_ROLE = Qt.UserRole + 1     # ngăn dữ liệu chứa tên character của dòng
 SIGNAL_ROLE = Qt.UserRole + 2   # ngăn dữ liệu: dòng này có countdown signal không (True/False)
 CI_ROLE = Qt.UserRole + 3       # ngăn dữ liệu: dòng này có Character Indicator không (True/False)
+REC_RAW_ROLE = Qt.UserRole + 4  # ngăn dữ liệu: lời gốc lúc record (chỉ có khi lời đã sửa không còn khớp số chữ/âm tiết đã record)
 SIGNAL_COL_WIDTH = 40           # độ rộng cột Signal (pixel)
 CHAR_COL_WIDTH = 80             # độ rộng cột Character (pixel)
 
@@ -1028,7 +1029,8 @@ def item_meta(item):
     """Character + Signal + Character Indicator của 1 dòng, để lưu vào file / snapshot undo."""
     return {"char": item.data(CHAR_ROLE) or "",
             "signal": bool(item.data(SIGNAL_ROLE)),
-            "ci": bool(item.data(CI_ROLE))}
+            "ci": bool(item.data(CI_ROLE)),
+            "rec_raw": item.data(REC_RAW_ROLE) or ""}
 
 def apply_item_meta(item, meta):
     if not meta:
@@ -1036,6 +1038,7 @@ def apply_item_meta(item, meta):
     item.setData(CHAR_ROLE, meta.get("char", ""))
     item.setData(SIGNAL_ROLE, bool(meta.get("signal", False)))
     item.setData(CI_ROLE, bool(meta.get("ci", False)))
+    item.setData(REC_RAW_ROLE, meta.get("rec_raw") or None)
 
 def lyrics_meta_list():
     return [item_meta(lyrics.item(r)) for r in range(lyrics.count())]
@@ -1061,6 +1064,49 @@ def line_units(raw):
     return units    
 
 
+def row_units(row, n_blocks):
+    """Các (chữ/âm tiết, hết từ?) của dòng, nếu khớp với số block đã record. Không khớp -> None."""
+    item = lyrics.item(row)
+    for raw in (raw_text(item), item.data(REC_RAW_ROLE)):
+        if raw:
+            units = line_units(raw)
+            if len(units) == n_blocks:
+                return units
+    return None
+
+def sync_blocks_to_text(row, old_raw):
+    """Sau khi sửa lời 1 dòng đã record: chữ trong các block đổi theo lời mới (giữ nguyên thời gian).
+    - Khớp số chữ/âm tiết (hoặc record theo "Line by line", 1 block = cả dòng): block lấy chữ mới.
+    - Lời mới ngắn hơn: các block dư ở cuối bị xoá.
+    - Lời mới dài hơn: để y chang line cũ (chữ, số block, cách chia từ), nhớ lời cũ để còn chia từ đúng."""
+    item = lyrics.item(row)
+    row_blocks = sorted((b for b in blocks if b[3] == row), key=lambda b: b[1])
+    if not row_blocks:
+        item.setData(REC_RAW_ROLE, None)
+        return
+    new_raw = raw_text(item)
+    if len(row_blocks) == 1 and row_blocks[0][0] == old_raw.replace("/", ""):    # record "Line by line"
+        row_blocks[0][0] = new_raw.replace("/", "")
+        item.setData(REC_RAW_ROLE, None)
+        return
+    units = line_units(new_raw)
+    n = len(row_blocks)
+    partial_ok = n < len(units) == len(line_units(old_raw))      # record thiếu chữ, nhưng dòng vẫn đủ số chữ/âm tiết như cũ
+    if len(units) == n or partial_ok:
+        for block, (part, _) in zip(row_blocks, units):
+            block[0] = part
+        item.setData(REC_RAW_ROLE, None)
+    elif len(units) < n:
+        # Lời mới ngắn hơn: chữ dư ở cuối bị xoá khỏi timeline luôn (các chữ còn lại giữ nguyên thời gian)
+        for block, (part, _) in zip(row_blocks, units):
+            block[0] = part
+        drop = {id(b) for b in row_blocks[len(units):]}
+        blocks[:] = [b for b in blocks if id(b) not in drop]
+        timeline.selected = set()
+        item.setData(REC_RAW_ROLE, None)
+    elif not item.data(REC_RAW_ROLE):                            # lời mới dài hơn: giữ y chang line cũ
+        item.setData(REC_RAW_ROLE, old_raw)
+
 def edit_selected(item=None):                    #hộp thoại chỉnh lời
     items = window.lyrics_list.selectedItems()
     if not items:
@@ -1076,6 +1122,7 @@ def edit_selected(item=None):                    #hộp thoại chỉnh lời
     if not (same_place and len(new_lines) == len(rows)):
         remap_blocks(rows, len(new_lines))
     old_metas = [item_meta(window.lyrics_list.item(r)) for r in rows]
+    old_raws = [raw_text(window.lyrics_list.item(r)) for r in rows]
     keep_meta = len(new_lines) == len(rows)       # số dòng không đổi thì giữ Character/Signal
     for r in reversed(rows):
         window.lyrics_list.takeItem(r)
@@ -1084,6 +1131,10 @@ def edit_selected(item=None):                    #hộp thoại chỉnh lời
         if keep_meta:
             apply_item_meta(item, old_metas[n])
         window.lyrics_list.insertItem(rows[0] + n, item)
+    if same_place and len(new_lines) == len(rows):      # blocks còn nguyên: cho chữ của chúng đổi theo lời mới
+        for n, old_raw in enumerate(old_raws):
+            sync_blocks_to_text(rows[0] + n, old_raw)
+        refresh_preview_text()
     timeline.update()
 
 
@@ -2141,6 +2192,8 @@ def space_down():
     if row not in rec["cleared"]:
         blocks[:] = [b for b in blocks if b[3] != row]
         rec["cleared"].add(row)
+        if row < lyrics.count():
+            lyrics.item(row).setData(REC_RAW_ROLE, None)     # record lại: lời hiện tại là chuẩn
     block = [text, now, now, row]
     blocks.append(block)
     rec["live"] = block
@@ -2864,11 +2917,8 @@ def group_blocks_by_row():
 
 def ass_line_text(row, row_blocks):
     line_start = row_blocks[0][1]
-    units = line_units(raw_text(lyrics.item(row)))
-    if len(units) == len(row_blocks):
-        ends_word = [u[1] for u in units]
-    else:
-        ends_word = [True] * len(row_blocks)
+    units = row_units(row, len(row_blocks))
+    ends_word = [u[1] for u in units] if units else [True] * len(row_blocks)
 
     pieces = []
     cursor = 0
@@ -3413,11 +3463,8 @@ def row_segments(row):
     row_blocks = sorted((b for b in blocks if b[3] == row), key=lambda b: b[1])
     if not row_blocks:
         return lyrics.item(row).text(), []
-    units = line_units(raw_text(lyrics.item(row)))
-    if len(units) == len(row_blocks):
-        ends_word = [u[1] for u in units]
-    else:
-        ends_word = [True] * len(row_blocks)
+    units = row_units(row, len(row_blocks))
+    ends_word = [u[1] for u in units] if units else [True] * len(row_blocks)
     full = ""
     segments = []
     for i, (text, start, end, _) in enumerate(row_blocks):
