@@ -1283,13 +1283,28 @@ def import_video():
     frame_timer.setInterval(33)          # có video: cập nhật UI ~30Hz thay vì 60Hz cho GUI thread đỡ nghẹt
     window.statusBar().showMessage(f"Imported video: {path}")
 
+def remove_video():
+    if video_player.source().isEmpty():
+        return
+    video_init_pending["on"] = False
+    video_player.stop()
+    video_player.setSource(QUrl())                       # gỡ video: nguồn rỗng thì các hàm sync tự bỏ qua
+    window.video_preview_frame.set_video_image(None)     # preview về lại nền caro
+    frame_timer.setInterval(16)                          # hết video: UI lại 60Hz như cũ
+    window.statusBar().showMessage("Removed video file")
+
 import_menu = QMenu("Import", window)
 import_music_action = import_menu.addAction("Import Music File")
 import_video_action = import_menu.addAction("Import Video File")
+remove_video_action = import_menu.addAction("Remove Video File")
+remove_video_action.setEnabled(False)                    # mờ cho tới khi có video
+video_player.sourceChanged.connect(
+    lambda *_: remove_video_action.setEnabled(not video_player.source().isEmpty()))
 window.menuFile.insertMenu(window.export_action.menuAction(), import_menu)
 
 import_music_action.triggered.connect(open_music)
 import_video_action.triggered.connect(import_video)
+remove_video_action.triggered.connect(remove_video)
 
 def toggle_play(): # Hàm cho phím cách, Play-Pause
     if player.playbackState() == QMediaPlayer.PlayingState:
@@ -2472,9 +2487,84 @@ def export_video_overlay():
         window.statusBar().showMessage(f"Exported: {shown_path}")
         QMessageBox.information(window, "Export Video Overlay", f"Export finished:\n{shown_path}")
 
+def export_video():
+    """Export Video: the imported video with the lyrics drawn on top (what the preview shows)."""
+    if rec["on"]:
+        QMessageBox.information(window, "Export Video", "Stop recording first.")
+        return
+    if not blocks:
+        QMessageBox.information(window, "Export Video", "Nothing to export yet. Record some lyrics first.")
+        return
+    video_path = video_player.source().toLocalFile()
+    if not video_path or not os.path.exists(video_path):
+        QMessageBox.information(window, "Export Video", "Import a video file first.")
+        return
+    player.pause()
+    preview = window.video_preview_frame
+    width, height = preview.video_w, preview.video_h
+    music = player.source().toLocalFile()
+    audio_source = "music" if (music and os.path.exists(music)) else "video"
+    duration = overlay_duration()                                   # không có nhạc: như Export Video Overlay
+    if audio_source == "music" and player.duration() > 0:
+        duration = player.duration() / 1000                         # có nhạc: nhạc tới đâu cắt tới đó
+    if video_player.duration() > 0:
+        duration = min(duration, video_player.duration() / 1000)    # và không bao giờ dài hơn video
+
+    # Step 1: the options window (the frame rate starts at the one of the video)
+    source_fps = overlay_formats.probe_fps(overlay_formats.find_ffmpeg(), video_path)
+    dialog = video_export.ExportVideoDialog(window, width, height, os.path.basename(video_path),
+                                            duration, source_fps, audio_source)
+    if not dialog.exec():
+        return
+    fmt = dialog.current_format()
+
+    # Step 2: ask where to save (never on top of a file we are reading)
+    base = os.path.splitext(os.path.basename(video_path))[0] + "_karaoke"
+    path, _ = QFileDialog.getSaveFileName(window, "Export Video", os.path.join(os.path.dirname(video_path), base + fmt["ext"]),
+                                          f"{fmt['label']} (*{fmt['ext']})")
+    if not path:
+        return
+    if not path.lower().endswith(fmt["ext"]):
+        path += fmt["ext"]
+    inputs = {os.path.abspath(video_path), os.path.abspath(music) if music else None}
+    if os.path.abspath(path) in inputs:
+        QMessageBox.warning(window, "Export Video", "Please choose a different file name: "
+                            "the output cannot replace the video or music you are exporting from.")
+        return
+
+    # Step 3: build the ffmpeg command
+    audio_args = overlay_formats.audio_args_for(fmt, dialog.encoders) if dialog.include_audio() else None
+    command = overlay_formats.build_video_command(
+        dialog.ffmpeg, fmt, width, height, dialog.fps_text(), video_path, path, duration,
+        audio_source=audio_source if audio_args else None,
+        audio_path=music if audio_source == "music" else None, audio_args=audio_args)
+
+    # Step 4: draw the lyrics frame by frame (transparent background) and send them to ffmpeg,
+    # which puts them on top of the video
+    fps = dialog.fps_float()
+    total_frames = max(1, math.ceil(duration * fps))
+    starts, ends = row_times()
+
+    def render(n):
+        show_time(n / fps, starts, ends)            # put the preview at the time of frame n
+        return preview.render_overlay_frame(None)
+
+    progress = video_export.ExportProgressDialog(window, command, total_frames, width * height * 4, render, path)
+    progress.setWindowTitle("Exporting video")
+    preview.clear_frame_cache()                     # styles may have changed since the last export
+    result = progress.start()
+    preview.clear_frame_cache()
+    refresh_preview_text()                          # put the preview back at the playhead
+    if result:                                      # 1 = export finished
+        window.statusBar().showMessage(f"Exported: {path}")
+        QMessageBox.information(window, "Export Video", f"Export finished:\n{path}")
+
 # Menu items (added in code, so the .ui file does not need to change)
-export_video_action = QAction("Export Video... (coming soon)", window)
-export_video_action.setEnabled(False)
+export_video_action = QAction("Export Video...", window)
+export_video_action.setEnabled(False)                # mờ cho tới khi có video
+export_video_action.triggered.connect(export_video)
+video_player.sourceChanged.connect(
+    lambda *_: export_video_action.setEnabled(not video_player.source().isEmpty()))
 export_overlay_action = QAction("Export Video Overlay...", window)
 window.export_action.addSeparator()                 # File > Export: .srt, .ass | Export Video, Export Video Overlay
 window.export_action.addAction(export_video_action)

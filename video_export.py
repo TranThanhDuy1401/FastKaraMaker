@@ -1,12 +1,14 @@
-"""Windows for "Export Video Overlay" (the ffmpeg details are in overlay_formats.py)."""
+"""Windows for "Export Video Overlay" and "Export Video" (the ffmpeg details are in overlay_formats.py)."""
 import os
 import shutil
 import time
+from html import escape
 
 from PySide6.QtCore import Qt, QTimer, QProcess
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QComboBox,
-                               QDoubleSpinBox, QPushButton, QProgressBar, QColorDialog, QMessageBox)
+                               QDoubleSpinBox, QPushButton, QProgressBar, QColorDialog, QMessageBox,
+                               QCheckBox)
 
 import overlay_formats as F
 
@@ -253,6 +255,156 @@ class ExportOverlayDialog(QDialog):
     def finish(self, with_audio):
         self.with_audio = with_audio
         self.accept()
+
+
+class ExportVideoDialog(QDialog):
+    """The popup for "Export Video": the imported video with the lyrics drawn on top of it."""
+
+    def __init__(self, parent, width, height, video_name, duration, source_fps, audio_source):
+        # audio_source: "music" = use the loaded music, "video" = use the audio of the imported video
+        super().__init__(parent)
+        self.setWindowTitle("Export Video")
+        self.setMinimumWidth(520)
+        self.video_w = width
+        self.video_h = height
+        self.audio_source = audio_source
+        self.ffmpeg = F.find_ffmpeg()
+        self.encoders = F.available_encoders(self.ffmpeg) if self.ffmpeg else set()
+
+        layout = QVBoxLayout(self)
+        minutes, seconds = divmod(int(round(duration)), 60)
+        info = QLabel(f"Video: <b>{escape(video_name)}</b><br>Length to export: <b>{minutes}:{seconds:02d}</b>")
+        info.setWordWrap(True)
+        layout.addWidget(info)
+
+        form = QFormLayout()
+        layout.addLayout(form)
+        form.addRow("Video resolution:", QLabel(f"{width} x {height}  (from Settings; the video is fitted "
+                                                "inside, with black bars if the shape is different)"))
+
+        # ---- FPS: starts at the frame rate of the imported video when we can read it ----
+        self.fps_box = QComboBox()
+        for label, _, _ in F.FPS_PRESETS:
+            self.fps_box.addItem(label)
+        self.fps_box.addItem("Custom...")
+        self.fps_custom = QDoubleSpinBox()
+        self.fps_custom.setRange(1.0, 240.0)
+        self.fps_custom.setDecimals(3)
+        self.fps_custom.setValue(30.0)
+        start_index = F.DEFAULT_FPS_INDEX
+        if source_fps:
+            diffs = [abs(num / den - source_fps) for _, num, den in F.FPS_PRESETS]
+            best = diffs.index(min(diffs))
+            if diffs[best] < 0.02:
+                start_index = best
+            else:
+                start_index = len(F.FPS_PRESETS)                 # Custom...
+                self.fps_custom.setValue(min(max(source_fps, 1.0), 240.0))
+        self.fps_box.setCurrentIndex(start_index)
+        fps_row = QHBoxLayout()
+        fps_row.addWidget(self.fps_box, 1)
+        fps_row.addWidget(self.fps_custom)
+        form.addRow("FPS:", fps_row)
+
+        # ---- Format: only the ones without alpha, saved as one video file ----
+        self.format_box = QComboBox()
+        self.formats = [f for f in F.FORMATS if not f["alpha"] and f["kind"] == "file"]
+        usable_indexes = []
+        model = self.format_box.model()
+        for i, fmt in enumerate(self.formats):
+            usable = fmt["encoder"] in self.encoders
+            self.format_box.addItem(fmt["label"] + ("" if usable else "  (encoder not found)"), fmt["id"])
+            model.item(i).setEnabled(usable)
+            if usable:
+                usable_indexes.append(i)
+        h264_index = next((i for i in usable_indexes if self.formats[i]["id"] == "h264"), None)
+        if h264_index is not None:                                   # H.264 first if the computer has it
+            self.format_box.setCurrentIndex(h264_index)
+        elif usable_indexes:
+            self.format_box.setCurrentIndex(usable_indexes[0])
+        form.addRow("Format:", self.format_box)
+
+        self.hint_label = QLabel()
+        self.hint_label.setWordWrap(True)
+        self.hint_label.setStyleSheet("color: gray;")
+        form.addRow("", self.hint_label)
+
+        # ---- Audio ----
+        source_text = "the loaded music" if audio_source == "music" else "the audio of the imported video"
+        self.audio_check = QCheckBox(f"Include audio ({source_text})")
+        self.audio_check.setChecked(True)
+        form.addRow("", self.audio_check)
+
+        self.warn_label = QLabel()
+        self.warn_label.setWordWrap(True)
+        self.warn_label.setStyleSheet("color: #d98200;")
+        layout.addWidget(self.warn_label)
+
+        tip = QLabel("Tip: H.264 is the fastest and the most compatible. H.265 and VP9 make smaller files but are "
+                     "slower. Real speed depends on your computer.")
+        tip.setWordWrap(True)
+        tip.setStyleSheet("color: gray;")
+        layout.addWidget(tip)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        self.export_button = QPushButton("Export Video")
+        self.cancel_button = QPushButton("Cancel")
+        buttons.addWidget(self.export_button)
+        buttons.addWidget(self.cancel_button)
+        layout.addLayout(buttons)
+
+        self.fps_box.currentIndexChanged.connect(self.on_fps_changed)
+        self.format_box.currentIndexChanged.connect(self.refresh)
+        self.export_button.clicked.connect(self.accept)
+        self.cancel_button.clicked.connect(self.reject)
+        self.on_fps_changed()
+        self.refresh()
+
+    def current_format(self):
+        index = self.format_box.currentIndex()
+        return self.formats[index] if 0 <= index < len(self.formats) else None
+
+    def fps_values(self):
+        """(numerator, denominator) of the chosen FPS."""
+        index = self.fps_box.currentIndex()
+        if index < len(F.FPS_PRESETS):
+            _, num, den = F.FPS_PRESETS[index]
+            return num, den
+        return int(round(self.fps_custom.value() * 1000)), 1000
+
+    def fps_text(self):
+        num, den = self.fps_values()
+        return f"{num}/{den}"
+
+    def fps_float(self):
+        num, den = self.fps_values()
+        return num / den
+
+    def include_audio(self):
+        return self.audio_check.isEnabled() and self.audio_check.isChecked()
+
+    def on_fps_changed(self):
+        self.fps_custom.setVisible(self.fps_box.currentIndex() == len(F.FPS_PRESETS))
+
+    def refresh(self, *args):
+        fmt = self.current_format()
+        warnings = []
+        if not self.ffmpeg:
+            warnings.append("ffmpeg was not found. Please install ffmpeg to export video.")
+        self.hint_label.setText(fmt["hint"] if fmt else "")
+        if fmt is not None and fmt["needs_even"] and (self.video_w % 2 or self.video_h % 2):
+            warnings.append(f"{self.video_w} x {self.video_h} has an odd side and this format needs even sizes. "
+                            "One extra empty row or column will be added.")
+        audio_ok = fmt is not None and F.audio_args_for(fmt, self.encoders) is not None
+        self.audio_check.setEnabled(audio_ok)
+        if not audio_ok:
+            self.audio_check.setToolTip("No audio encoder for this format was found in ffmpeg.")
+        else:
+            self.audio_check.setToolTip("")
+        self.warn_label.setText("\n".join(warnings))
+        self.warn_label.setVisible(bool(warnings))
+        self.export_button.setEnabled(bool(self.ffmpeg) and fmt is not None)
 
 
 class ExportProgressDialog(QDialog):

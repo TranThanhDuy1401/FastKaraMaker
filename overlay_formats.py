@@ -201,3 +201,76 @@ def build_command(ffmpeg, fmt, width, height, fps_text, out_target, key_rgb=None
         cmd += ["-start_number", "1"]
     cmd.append(out_target)
     return cmd
+
+
+def find_ffprobe(ffmpeg):
+    """Full path of ffprobe (usually installed next to ffmpeg), or None."""
+    path = shutil.which("ffprobe")
+    if path:
+        return path
+    if ffmpeg:
+        import os
+        sibling = os.path.join(os.path.dirname(ffmpeg), "ffprobe")
+        if os.path.exists(sibling):
+            return sibling
+    return None
+
+
+def probe_fps(ffmpeg, video_path):
+    """Frame rate of a video file as a float (24.0, 29.97...), or None if it cannot be read."""
+    ffprobe = find_ffprobe(ffmpeg)
+    if not ffprobe:
+        return None
+    try:
+        out = subprocess.run([ffprobe, "-v", "error", "-select_streams", "v:0",
+                              "-show_entries", "stream=avg_frame_rate", "-of", "csv=p=0", video_path],
+                             capture_output=True, text=True, timeout=15).stdout.strip()
+        num, _, den = out.partition("/")
+        value = float(num) / float(den or 1)
+        return value if value > 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError, ZeroDivisionError):
+        return None
+
+
+def build_video_command(ffmpeg, fmt, width, height, fps_text, video_path, out_target, duration,
+                        audio_source=None, audio_path=None, audio_args=None):
+    """ffmpeg command for "Export Video": the lyrics (raw RGBA frames on stdin, straight alpha)
+    are drawn on top of an existing video file.
+
+    The video is fitted inside width x height with black bars (the same as the preview),
+    and everything is blended in RGB so the lyrics keep exactly the colors of the preview.
+
+    duration     : seconds to export
+    audio_source : "music" (audio_path is used), "video" (the audio of video_path) or None
+    """
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostats", "-y",
+           "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", f"{width}x{height}",
+           "-framerate", fps_text, "-i", "pipe:0",
+           "-i", video_path]
+    use_music = audio_source == "music" and bool(audio_path)
+    if use_music:
+        cmd += ["-i", audio_path]
+
+    graph = (f"[1:v]fps={fps_text},setpts=PTS-STARTPTS,"
+             f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+             f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,format=rgba[bg];"
+             f"[bg][0:v]overlay=0:0:format=auto:shortest=1")
+    if fmt["needs_even"] and (width % 2 or height % 2):
+        graph += ",pad=ceil(iw/2)*2:ceil(ih/2)*2:0:0:color=black"
+    if fmt["yuv"]:
+        graph += ",scale=out_color_matrix=bt709:out_range=tv"
+    graph += f",format={fmt['pix']}[v]"
+    cmd += ["-filter_complex", graph, "-map", "[v]"]
+
+    with_audio = bool(audio_args) and (use_music or audio_source == "video")
+    if with_audio:
+        cmd += ["-map", "2:a:0" if use_music else "1:a:0?"]
+
+    cmd += ["-t", f"{duration:.3f}"]
+    cmd += fmt["args"]
+    if fmt["yuv"]:
+        cmd += BT709_TAGS
+    if with_audio:
+        cmd += audio_args
+    cmd.append(out_target)
+    return cmd
