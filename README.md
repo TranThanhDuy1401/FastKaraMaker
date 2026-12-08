@@ -1,5 +1,5 @@
 # FastKaraMaker
-A program that helps creating karaoke videos or karaoke lyrics overlay quickly for moving to another video editor programs.
+A program that helps create karaoke videos or lyric overlays quickly to import into other video editing programs.
 
 ![screenshot1](screenshots/FastKaraMaker_SS1.png)
 ![screenshot1](screenshots/FastKaraMaker_SS2.png)
