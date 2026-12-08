@@ -3,6 +3,7 @@ import math
 import json
 import os
 import time
+from pathlib import Path
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog, QAbstractItemView, QGroupBox, QTabWidget, QTabBar, QStyledItemDelegate, QStyleOptionViewItem, QLabel, QHBoxLayout, QLabel, QHBoxLayout, QDialog, QPushButton, QDialogButtonBox, QComboBox, QSlider, QToolTip, QCheckBox
 from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent, QRect, QLocale, QProcess
@@ -612,8 +613,12 @@ class VideoPreview(QFrame):
 # ---------- Khởi động app và nạp giao diện ----------
 app = QApplication(sys.argv)
 
-ui_file = QFile("karaoke-maker-ui.ui")
+APP_DIR = Path(__file__).resolve().parent
+ui_path = APP_DIR / "karaoke-maker-ui.ui"
+
+ui_file = QFile(str(ui_path))
 ui_file.open(QFile.ReadOnly)
+
 ui_loader = QUiLoader()
 ui_loader.registerCustomWidget(VideoPreview)
 window = ui_loader.load(ui_file)
@@ -2437,6 +2442,7 @@ class WaveformLoader(QObject):
         self.pending_bytes = b""
         self.t0 = time.monotonic()
         self.proc = QProcess(self)
+        self.proc.setProcessEnvironment(video_export.clean_process_environment())
         self.proc.readyReadStandardOutput.connect(self.on_ffmpeg_data)
         self.proc.finished.connect(self.on_ffmpeg_finished)
         self.proc.start(ffmpeg, ["-v", "error", "-i", path, "-map", f"0:a:{track}", "-vn",

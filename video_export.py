@@ -5,13 +5,21 @@ import subprocess
 import time
 from html import escape
 
-from PySide6.QtCore import Qt, QTimer, QProcess, QSettings
+from PySide6.QtCore import Qt, QTimer, QProcess, QSettings, QProcessEnvironment
 from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import (QApplication, QFileDialog, QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QComboBox,
                                QDoubleSpinBox, QPushButton, QProgressBar, QColorDialog, QMessageBox,
                                QCheckBox, QTabWidget, QWidget, QFrame, QScrollArea)
 
 import overlay_formats as F
+
+
+def clean_process_environment():
+    """Same as F.ffmpeg_environment(), but in the form a QProcess wants."""
+    env = QProcessEnvironment()
+    for name, value in F.ffmpeg_environment().items():
+        env.insert(name, value)
+    return env
 
 # A text color closer than this (in RGB distance) to the Key Color gets a warning
 KEY_WARN_DISTANCE = 90
@@ -107,7 +115,8 @@ class FfmpegChoice:
         if not path:
             return
         try:
-            out = subprocess.run([path, "-version"], capture_output=True, text=True, timeout=15)
+            out = subprocess.run([path, "-version"], capture_output=True, text=True, timeout=15,
+                                 env=F.ffmpeg_environment())
             good = out.returncode == 0 and "ffmpeg" in out.stdout.lower()
         except (OSError, subprocess.SubprocessError):
             good = False
@@ -702,6 +711,7 @@ class ExportProgressDialog(QDialog):
         self.cancel_button.clicked.connect(self.cancel)
 
         self.proc = QProcess(self)
+        self.proc.setProcessEnvironment(clean_process_environment())
         self.proc.setProgram(command[0])
         self.proc.setArguments(command[1:])
         self.proc.readyReadStandardError.connect(self.read_errors)

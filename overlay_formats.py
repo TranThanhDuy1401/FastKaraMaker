@@ -3,9 +3,30 @@
 This file has NO Qt code on purpose: it only decides WHICH ffmpeg arguments to use.
 The windows (dialogs) live in video_export.py.
 """
+import os
 import re
 import shutil
 import subprocess
+import sys
+
+def ffmpeg_environment():
+    """Environment for running the SYSTEM ffmpeg.
+
+    A PyInstaller build points LD_LIBRARY_PATH at its own bundled libraries. The system ffmpeg
+    must not see them, or it can crash on start. We only clean it when running as a built app.
+    """
+    env = os.environ.copy()
+
+    if getattr(sys, "frozen", False):
+        original = env.pop("LD_LIBRARY_PATH_ORIG", None)
+
+        if original:
+            env["LD_LIBRARY_PATH"] = original      # the user had their own value: put it back
+        else:
+            env.pop("LD_LIBRARY_PATH", None)       # the user had none: remove the bundled one
+
+    return env
+
 
 # Where the app sends people who need a different ffmpeg (a page of ready-made builds; we do not ship ffmpeg ourselves)
 FFMPEG_DOWNLOAD_URL = "https://github.com/BtbN/FFmpeg-Builds/releases"
@@ -204,7 +225,7 @@ def _test_gpu_encoder(ffmpeg, gpu):
            ["-f", "lavfi", "-i", "color=c=black:s=320x240:r=10:d=1", "-vf", ",".join(filters),
             "-frames:v", "3"] + args + ["-f", "null", "-"])
     try:
-        run = subprocess.run(cmd, capture_output=True, timeout=20)
+        run = subprocess.run(cmd, capture_output=True, timeout=20, env=ffmpeg_environment())
     except (OSError, subprocess.SubprocessError):
         return False, ""
     return run.returncode == 0, run.stderr.decode(errors="replace")
@@ -276,26 +297,47 @@ def list_ffmpegs():
     return found
 
 
+
+
 _encoder_cache = {}
 
-
 def available_encoders(ffmpeg):
-    """Set of encoder names this ffmpeg can use (asked once, then remembered)."""
     key = tuple(ffmpeg_cmd(ffmpeg))
+
     if key in _encoder_cache:
         return _encoder_cache[key]
+
     names = set()
+
     try:
-        out = subprocess.run(ffmpeg_cmd(ffmpeg) + ["-hide_banner", "-encoders"],
-                             capture_output=True, text=True, timeout=15).stdout
+        result = subprocess.run(
+            ffmpeg_cmd(ffmpeg) + ["-hide_banner", "-encoders"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            env=ffmpeg_environment()
+        )
+
+        out = result.stdout + "\n" + result.stderr
+
+        if result.returncode != 0:
+            print("FFmpeg encoder detection error:", out)
+
         for line in out.splitlines():
             parts = line.split()
+
             if len(parts) >= 2 and re.fullmatch(r"[VAS][.A-Z]{5}", parts[0]) and parts[1] != "=":
                 names.add(parts[1])
-    except (OSError, subprocess.SubprocessError):
-        pass
+
+    except (OSError, subprocess.SubprocessError) as e:
+        print("FFmpeg encoder detection failed:", e)
+
+    print("Detected FFmpeg encoders:", sorted(names))
+
     _encoder_cache[key] = names
     return names
+
+
 
 
 def audio_args_for(fmt, encoders):
@@ -374,7 +416,8 @@ def probe_fps(ffmpeg, video_path):
     try:
         out = subprocess.run([ffprobe, "-v", "error", "-select_streams", "v:0",
                               "-show_entries", "stream=avg_frame_rate", "-of", "csv=p=0", video_path],
-                             capture_output=True, text=True, timeout=15).stdout.strip()
+                             capture_output=True, text=True, timeout=15,
+                             env=ffmpeg_environment()).stdout.strip()
         num, _, den = out.partition("/")
         value = float(num) / float(den or 1)
         return value if value > 0 else None
