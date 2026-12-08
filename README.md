@@ -1,10 +1,37 @@
 # FastKaraMaker
 A program that helps creating karaoke videos or karaoke lyrics overlay quickly for moving to another video editor programs.
 
-![Ảnh hoặc GIF demo](screenshots/FastKaraMaker_SS1.png)
+![screenshot1](screenshots/FastKaraMaker_SS1.png)
+![screenshot1](screenshots/FastKaraMaker_SS2.png)
+
 
 # Features
 - __Easily Timing:__
-Set the start and end time of a word by holding default record key (Space). The longer you hold, the longer the word is. (When it is not the final word of a line, the word still extends even through you don't hold record key).
-- 
-- 
+Set the start and end time of a word by holding default record key (Space). The longer you hold, the longer the word is. (When it is not the final word of a lyrics line, the word still extends even through you don't hold record key).
+- __Character:__
+Character is used to make different colors for lyrics line (for songs with 2 or more singers).
+- __Character Indicator:__
+Shows a line with an indicator to people know whose lyrics it is. Default is a circle with character's color, this can be changed into a custom image.
+- __Countdown Indicator:__
+Shows a countdown signal for lyrics lines, usually used for first line or after break.
+- __Manually Adjusting Timing For Lyrics Line:__
+You can change start-end time of a lyrics word by hovering on its edge inside the timeline.
+- __Speed Change:__
+Useful for fast songs. Decrease the speed helps you timing the lyrics better.
+- __Import Video:__
+Import video to have it as an background. This should be used with "Export Video" feature.
+
+
+# Export
+- __Export Video Overlay:__
+It should be used when there is no video imported inside the project, this exports only the lyrics overlay a video with alpha (or video with a Key Color). Suitable for moving the video to another video editor programs. (ProRes 4444 is the best choice)
+
+- __Export Video:__
+It should be used when there is an video imported inside the project, this exports both the video and lyrics overlay. Suitable for making the final video file. (H264 MP4 is the best choice)
+
+# Additional Features
+- __.ASS Export:__
+The program can export .ass file with the right timing for lyrics (maybe 90%). This is tested with Aegisub.
+
+- __.SRT Export:__
+The core features of this program also helps you create subtitles file also. Usually, this should be use with "line by line" record mode (word by word is still fine).
