@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Formats and ffmpeg command building for "Export Video Overlay".
 
 This file has NO Qt code on purpose: it only decides WHICH ffmpeg arguments to use.

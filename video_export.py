@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Windows for "Export Video Overlay" and "Export Video" (the ffmpeg details are in overlay_formats.py)."""
 import os
 import shutil
@@ -62,14 +63,14 @@ _remembered_ffmpeg = {"label": None}      # the ffmpeg chosen last time, so the 
 
 def load_custom_ffmpegs():
     """Paths of the ffmpeg programs the user added with the "Add..." button (kept between runs)."""
-    value = QSettings("KaraokeMaker", "ffmpeg").value("custom_paths", [])
+    value = QSettings("FastKaraMaker", "ffmpeg").value("custom_paths", [])
     if isinstance(value, str):
         value = [value]
     return [p for p in (value or []) if isinstance(p, str)]
 
 
 def save_custom_ffmpegs(paths):
-    QSettings("KaraokeMaker", "ffmpeg").setValue("custom_paths", list(paths))
+    QSettings("FastKaraMaker", "ffmpeg").setValue("custom_paths", list(paths))
 
 
 CUSTOM_PREFIX = "Custom: "

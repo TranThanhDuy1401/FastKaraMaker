@@ -1,0 +1,48 @@
+id: io.github.TranThanhDuy1401.FastKaraMaker
+runtime: org.kde.Platform
+runtime-version: '6.11'
+sdk: org.kde.Sdk
+base: io.qt.PySide.BaseApp
+base-version: '6.11'
+command: fastkaramaker
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --filesystem=xdg-run/pipewire-0
+  - --device=dri
+
+build-options:
+  env:
+    BASEAPP_REMOVE_WEBENGINE: '1'
+    BASEAPP_DISABLE_NUMPY: '1'
+
+cleanup-commands:
+  - /app/cleanup-BaseApp.sh
+
+modules:
+  - name: fastkaramaker
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 main.py overlay_formats.py video_export.py karaoke-maker-ui.ui -t /app/share/fastkaramaker/
+      - printf '#!/bin/sh\nexec python3 /app/share/fastkaramaker/main.py "$@"\n' > fastkaramaker.sh
+      - install -Dm755 fastkaramaker.sh /app/bin/fastkaramaker
+      - install -Dm644 packaging/flatpak/io.github.TranThanhDuy1401.FastKaraMaker.desktop /app/share/applications/io.github.TranThanhDuy1401.FastKaraMaker.desktop
+      - install -Dm644 packaging/flatpak/io.github.TranThanhDuy1401.FastKaraMaker.metainfo.xml /app/share/metainfo/io.github.TranThanhDuy1401.FastKaraMaker.metainfo.xml
+      - install -Dm644 packaging/flatpak/io.github.TranThanhDuy1401.FastKaraMaker.png /app/share/icons/hicolor/512x512/apps/io.github.TranThanhDuy1401.FastKaraMaker.png
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - venv
+          - .venv
+          - __pycache__
+          - build
+          - dist
+          - .git
+          - .flatpak-builder
+          - build-dir
+          - repo
+          - FastKaraMaker.spec

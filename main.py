@@ -1,9 +1,46 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 import sys
 import math
 import json
 import os
 import time
 from pathlib import Path
+
+# ---------- Cài đặt lưu ra file (phải đọc TRƯỚC khi import PySide6) ----------
+# File nằm ở: <thư mục config>/FastKaraMaker/settings.json
+#   - chạy trong Flatpak: ~/.var/app/io.github.TranThanhDuy1401.FastKaraMaker/config/FastKaraMaker/settings.json
+#   - chạy bình thường:   ~/.config/FastKaraMaker/settings.json
+def settings_path():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "FastKaraMaker", "settings.json")
+
+def load_settings():
+    try:
+        with open(settings_path(), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):          # chưa có file, hoặc file hỏng: dùng cài đặt mặc định
+        return {}
+
+def save_settings(data):
+    path = settings_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+# Cách giải mã video để xem preview: tên lưu trong file -> giá trị của biến môi trường Qt
+DECODER_VALUES = {"cpu": ",", "cuda": "cuda", "vaapi": "vaapi"}
+HAS_NVIDIA = os.path.exists("/dev/nvidiactl")      # có card NVIDIA (driver đang chạy) hay không
+
+app_settings = load_settings()
+video_decoder = app_settings.get("video_decoder", "cpu")
+if video_decoder not in DECODER_VALUES or (video_decoder == "cuda" and not HAS_NVIDIA):
+    video_decoder = "cpu"                           # giá trị lạ, hoặc chọn cuda mà máy không có NVIDIA: về CPU
+
+# setdefault: nếu người dùng tự đặt biến này khi chạy app (vd --env=...) thì giữ giá trị của họ.
+# Dòng này phải nằm TRƯỚC các dòng import PySide6 bên dưới.
+os.environ.setdefault("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", DECODER_VALUES[video_decoder])
+
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog, QAbstractItemView, QGroupBox, QTabWidget, QTabBar, QStyledItemDelegate, QStyleOptionViewItem, QLabel, QHBoxLayout, QLabel, QHBoxLayout, QDialog, QPushButton, QDialogButtonBox, QComboBox, QSlider, QToolTip, QCheckBox
 from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent, QRect, QLocale, QProcess
@@ -100,7 +137,8 @@ class VideoPreview(QFrame):
         self.export_view = False          # True khi đang Export Video: hình video+lyrics lấy từ ffmpeg, không tự vẽ lyrics nữa
         self.key_color_preview = None     # QColor = vẽ màu Key Color phía sau lyrics; None = tắt
         self.video_scaled = None          # frame đã co sẵn theo kích thước preview (chỉ co 1 lần mỗi frame, không co mỗi lần repaint)
-        self.path_cache = {}     
+        self.path_cache = {}
+        self.line_pixmap_cache = {}     # cache QPixmap (unsung, sung) theo chữ/style/tỉ lệ để không fillPath lại mỗi frame
         self.align_mode = 0          # 0 = căn giữa, 1 = line 1 trái / line 2 phải
         self.now = 0.0
         self.record_mode = False
@@ -173,6 +211,57 @@ class VideoPreview(QFrame):
             self.path_cache[key] = entry
         return entry
 
+    def _render_styled_pixmap(self, w_log, h_log, ratio, x0, y0, aspect_x, path, outline, fill, stroke, shift):
+        pix = QPixmap(max(1, math.ceil(w_log * ratio)), max(1, math.ceil(h_log * ratio)))
+        pix.setDevicePixelRatio(ratio)
+        pix.fill(Qt.transparent)
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.translate(-x0, -y0)
+        p.scale(aspect_x, 1)
+        self.draw_styled(p, path, outline, fill, stroke, shift)
+        p.end()
+        return pix
+
+    @timed("scene.pixmaps")
+    def styled_line_pixmaps(self, text, font, scale, ratio, aspect_x,
+                            unsung_fill, unsung_stroke, unsung_stroke_w, unsung_shift,
+                            sung_fill, sung_stroke, sung_stroke_w, sung_shift):
+        key = (text, font.family(), font.pixelSize(), font.bold(), font.italic(),
+               round(aspect_x, 4), round(ratio, 3),
+               round(unsung_stroke_w * scale, 2), round(sung_stroke_w * scale, 2),
+               unsung_fill.rgba(), unsung_stroke.rgba(), round(unsung_shift.x(), 2), round(unsung_shift.y(), 2),
+               sung_fill.rgba(), sung_stroke.rgba(), round(sung_shift.x(), 2), round(sung_shift.y(), 2))
+        entry = self.line_pixmap_cache.get(key)
+        if entry is not None:
+            return entry
+
+        path, unsung_outline, sung_outline = self.line_paths(
+            text, font, scale, unsung_stroke_w, sung_stroke_w)
+        bbox = path.boundingRect()
+        if unsung_outline is not None:
+            bbox = bbox.united(unsung_outline.boundingRect().translated(unsung_shift))
+        if sung_outline is not None:
+            bbox = bbox.united(sung_outline.boundingRect().translated(sung_shift))
+        pad = 2
+        x0 = math.floor(bbox.left() * aspect_x) - pad
+        y0 = math.floor(bbox.top()) - pad
+        w_log = max(1, math.ceil(bbox.right() * aspect_x) + pad - x0)
+        h_log = max(1, math.ceil(bbox.bottom()) + pad - y0)
+
+        unsung_pix = self._render_styled_pixmap(
+            w_log, h_log, ratio, x0, y0, aspect_x,
+            path, unsung_outline, unsung_fill, unsung_stroke, unsung_shift)
+        sung_pix = self._render_styled_pixmap(
+            w_log, h_log, ratio, x0, y0, aspect_x,
+            path, sung_outline, sung_fill, sung_stroke, sung_shift)
+
+        if len(self.line_pixmap_cache) >= 64:
+            self.line_pixmap_cache.pop(next(iter(self.line_pixmap_cache)))
+        entry = (x0, y0, unsung_pix, sung_pix)
+        self.line_pixmap_cache[key] = entry
+        return entry
+
     def draw_styled(self, painter, path, outline, fill, stroke, shift=QPointF(0, 0)):
         if outline is not None:
             painter.save()
@@ -201,6 +290,7 @@ class VideoPreview(QFrame):
         self.sung_stroke_angle = sung
         self.update()
 
+    @timed("scene.wipe")
     def wipe_boundary(self, index, metrics, end_margin=0.0):
         # end_margin: phần viền/đổ bóng/độ nghiêng thò ra ngoài advance của chữ cuối từ/cuối dòng,
         # để wipe quẹt hết luôn phần đó thay vì dừng ở mép glyph rồi để lại một chút màu unsung
@@ -269,6 +359,7 @@ class VideoPreview(QFrame):
         out["ci_pixmap"] = self.ci_pixmap_for(d.get("ci_image")) if d.get("ci_type") == 1 else None
         return out
 
+    @timed("scene.style")
     def line_style(self, index):
         return self.style_of_row(self.line_rows[index])     
 
@@ -501,15 +592,19 @@ class VideoPreview(QFrame):
                     painter.drawEllipse(QPointF(cx, cy), radius + border, radius + border)
                     painter.setBrush(st["sung_fill"])
                     painter.drawEllipse(QPointF(cx, cy), radius, radius)
-            painter.scale(st["aspect"] / 100, 1)
-            painter.translate(self.align_offset(index, metrics, text), 0)
-            path, unsung_outline, sung_outline = self.line_paths(
-                text, font, scale, self.unsung_stroke_w, self.sung_stroke_w)
+            aspect_x = st["aspect"] / 100
+            painter.translate(self.align_offset(index, metrics, text) * aspect_x, 0)
             unsung_shift = self.stroke_shift(self.unsung_stroke_angle, self.unsung_stroke_w, scale,
-                                              self.unsung_shadow_x, self.unsung_shadow_y)   
-            self.draw_styled(painter, path, unsung_outline, st["unsung_fill"], st["unsung_stroke"], unsung_shift)   
+                                             self.unsung_shadow_x, self.unsung_shadow_y)
             sung_shift = self.stroke_shift(self.sung_stroke_angle, self.sung_stroke_w, scale,
                                            self.sung_shadow_x, self.sung_shadow_y)
+            ratio = painter.device().devicePixelRatioF()
+            x0, y0, unsung_pix, sung_pix = self.styled_line_pixmaps(
+                text, font, scale, ratio, aspect_x,
+                st["unsung_fill"], st["unsung_stroke"], self.unsung_stroke_w, unsung_shift,
+                st["sung_fill"], st["sung_stroke"], self.sung_stroke_w, sung_shift,
+            )
+            painter.drawPixmap(QPointF(x0, y0), unsung_pix)
             end_margin = (max(self.unsung_stroke_w, self.sung_stroke_w) * scale
                           + abs(sung_shift.x()) + abs(unsung_shift.x())
                           + (font.pixelSize() * 0.25 if font.italic() else 0))
@@ -517,13 +612,11 @@ class VideoPreview(QFrame):
             if boundary > 0:
                 if self.rtl:
                     width = metrics.horizontalAdvance(text)
-                    clip = QRectF(width - boundary, -1000, boundary + 1000, 2000)
+                    clip = QRectF((width - boundary) * aspect_x, -1000, (boundary + 1000) * aspect_x, 2000)
                 else:
-                    clip = QRectF(-1000, -1000, 1000 + boundary, 2000)
+                    clip = QRectF(-1000, -1000, 1000 + boundary * aspect_x, 2000)
                 painter.setClipRect(clip, Qt.IntersectClip)
-                sung_shift = self.stroke_shift(self.sung_stroke_angle, self.sung_stroke_w, scale,
-                                              self.sung_shadow_x, self.sung_shadow_y)   
-                self.draw_styled(painter, path, sung_outline, st["sung_fill"], st["sung_stroke"], sung_shift)   
+                painter.drawPixmap(QPointF(x0, y0), sung_pix)
             painter.restore()
 
         if self.cd_visible > 0 and self.cd_alpha > 0:
@@ -612,6 +705,11 @@ class VideoPreview(QFrame):
 
 # ---------- Khởi động app và nạp giao diện ----------
 app = QApplication(sys.argv)
+app.setApplicationName("FastKaraMaker")
+app.setDesktopFileName("io.github.TranThanhDuy1401.FastKaraMaker")
+_theme_icon = QIcon.fromTheme("io.github.TranThanhDuy1401.FastKaraMaker")
+if not _theme_icon.isNull():
+    app.setWindowIcon(_theme_icon)
 
 APP_DIR = Path(__file__).resolve().parent
 ui_path = APP_DIR / "karaoke-maker-ui.ui"
@@ -1581,6 +1679,8 @@ class TimelineView(QWidget):
         self.peaks = []
         self.peaks_left = []
         self.peaks_right = []
+        self.wave_tile_cache = {}
+        self.wave_tile_width = 512
         self.blocks = []
         self.selected = set()
         self.select_origin = None
@@ -1886,7 +1986,46 @@ class TimelineView(QWidget):
     def set_stereo_peaks(self, left, right):                  # hàm cho audio waveform Stereo
         self.peaks_left = left
         self.peaks_right = right
+        if not left:
+            self.wave_tile_cache.clear()
         self.update()
+
+    def waveform_tile(self, tile_idx, lane_h, half_lane, mid_left, mid_right, half, ratio, pen_color):
+        tile_w = self.wave_tile_width
+        pps = self.pixels_per_second
+        tile_t_end = ((tile_idx + 1) * tile_w) / pps
+        tile_peak_end = min(len(self.peaks_left), int(tile_t_end * self.PEAKS_PER_SECOND) + 2)
+        key = (tile_idx, round(pps, 4), lane_h, round(ratio, 3), pen_color.rgba(), tile_peak_end)
+        pix = self.wave_tile_cache.get(key)
+        if pix is not None:
+            return pix
+
+        pix = QPixmap(max(1, math.ceil(tile_w * ratio)), max(1, math.ceil(lane_h * ratio)))
+        pix.setDevicePixelRatio(ratio)
+        pix.fill(Qt.transparent)
+        p = QPainter(pix)
+        p.setPen(pen_color)
+        base_x = tile_idx * tile_w
+        peaks_l = self.peaks_left
+        peaks_r = self.peaks_right
+        n_peaks = len(peaks_l)
+        peaks_per_sec = self.PEAKS_PER_SECOND
+        inv_pps = 1.0 / pps
+        for px_local in range(tile_w):
+            t = (base_x + px_local) * inv_pps
+            i = int(t * peaks_per_sec)
+            if 0 <= i < n_peaks:
+                j = max(i + 1, int((t + inv_pps) * peaks_per_sec))
+                hl = int(max(peaks_l[i:j]) * half)
+                hr = int(max(peaks_r[i:j]) * half)
+                p.drawLine(px_local, mid_left - hl, px_local, mid_left + hl)
+                p.drawLine(px_local, mid_right - hr, px_local, mid_right + hr)
+        p.end()
+
+        if len(self.wave_tile_cache) >= 32:
+            self.wave_tile_cache.pop(next(iter(self.wave_tile_cache)))
+        self.wave_tile_cache[key] = pix
+        return pix
 
     def set_blocks(self, blocks):
         self.blocks = blocks
@@ -2055,21 +2194,26 @@ class TimelineView(QWidget):
             painter.setPen(QPen(text_color, 1, Qt.DashLine))
             painter.drawRect(self.select_rect)
 
-        if self.peaks_left:
+        if self.peaks_left and w > self.LABEL_WIDTH:
+            lane2_top = self.lane_top(2)
             half_lane = lane_h // 2
-            mid_left = self.lane_top(2) + half_lane // 2
-            mid_right = self.lane_top(2) + half_lane + half_lane // 2
+            mid_left = half_lane // 2
+            mid_right = half_lane + half_lane // 2
             half = half_lane // 2 - 2
-            painter.setPen(palette.color(QPalette.ColorRole.Highlight))
-            for px in range(self.LABEL_WIDTH, w):
-                t = self.view_start + (px - self.LABEL_WIDTH) / self.pixels_per_second
-                i = int(t * self.PEAKS_PER_SECOND)
-                j = max(i + 1, int((t + 1 / self.pixels_per_second) * self.PEAKS_PER_SECOND))
-                if 0 <= i < len(self.peaks_left):
-                    hl = int(max(self.peaks_left[i:j]) * half)
-                    hr = int(max(self.peaks_right[i:j]) * half)
-                    painter.drawLine(px, mid_left - hl, px, mid_left + hl)
-                    painter.drawLine(px, mid_right - hr, px, mid_right + hr)
+            pen_color = palette.color(QPalette.ColorRole.Highlight)
+            ratio = self.devicePixelRatioF()
+            tile_w = self.wave_tile_width
+            scroll_px = self.view_start * self.pixels_per_second
+            first_tile = max(0, int(scroll_px // tile_w))
+            last_tile = int((scroll_px + (w - self.LABEL_WIDTH)) // tile_w)
+            painter.save()
+            painter.setClipRect(self.LABEL_WIDTH, lane2_top, w - self.LABEL_WIDTH, lane_h)
+            for tile_idx in range(first_tile, last_tile + 1):
+                tile_pix = self.waveform_tile(
+                    tile_idx, lane_h, half_lane, mid_left, mid_right, half, ratio, pen_color)
+                x_screen = tile_idx * tile_w - scroll_px + self.LABEL_WIDTH
+                painter.drawPixmap(QPointF(x_screen, lane2_top), tile_pix)
+            painter.restore()
 
         painter.setPen(palette.color(QPalette.ColorRole.Mid))
         painter.drawLine(self.LABEL_WIDTH, 0, self.LABEL_WIDTH, self.height())
@@ -2320,6 +2464,17 @@ def open_preferences():
     pause_check.setChecked(pause_video_when_recording)
     pause_row.addWidget(pause_check)
 
+    decoder_row = QHBoxLayout()
+    decoder_row.addWidget(QLabel("Video Preview Decoder:"))
+    decoder_box = QComboBox()
+    decoder_box.addItem("CPU (default, most stable)", "cpu")
+    decoder_box.addItem("NVIDIA GPU (CUDA) - experimental" if HAS_NVIDIA else "NVIDIA GPU (CUDA) - no NVIDIA GPU found", "cuda")
+    decoder_box.addItem("VAAPI (AMD/Intel GPU) - experimental", "vaapi")
+    if not HAS_NVIDIA:
+        decoder_box.model().item(1).setEnabled(False)        # xám mục CUDA đi: không chọn được
+    decoder_box.setCurrentIndex(decoder_box.findData(video_decoder))      # hiện đúng cái đang chạy
+    decoder_row.addWidget(decoder_box)
+
     buttons = QDialogButtonBox(QDialogButtonBox.Apply | QDialogButtonBox.Cancel)
 
     def apply_changes():
@@ -2327,6 +2482,11 @@ def open_preferences():
         record_key = key_button.key
         theme_mode = theme_box.currentText()
         pause_video_when_recording = pause_check.isChecked()
+        chosen_decoder = decoder_box.currentData()
+        if chosen_decoder != app_settings.get("video_decoder", "cpu"):
+            app_settings["video_decoder"] = chosen_decoder
+            save_settings(app_settings)
+            QMessageBox.information(dialog, "Restart required", "The video decoder change will take effect the next time you start the app.")
         apply_theme(theme_mode)
         if rec["on"]:                                # đang record mà đổi ý thì áp dụng liền
             sync_video_state(player.playbackState())
@@ -2339,6 +2499,7 @@ def open_preferences():
     layout.addLayout(key_row)
     layout.addLayout(theme_row)
     layout.addLayout(pause_row)
+    layout.addLayout(decoder_row)
     layout.addWidget(buttons)
     dialog.setLayout(layout)
     dialog.exec()
