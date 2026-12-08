@@ -7,4 +7,3 @@ FastKaraMaker.spec
 .flatpak-builder/
 build-dir/
 repo/
-packaging/
