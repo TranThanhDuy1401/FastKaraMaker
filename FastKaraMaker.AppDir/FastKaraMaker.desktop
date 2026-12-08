@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=FastKaraMaker
+Exec=FastKaraMaker
+Icon=FastKaraMaker
+Categories=AudioVideo;Audio;Video;
+Terminal=false
