@@ -31,7 +31,7 @@ It should be used when there is an video imported inside the project, this expor
 
 # Additional Features
 - __.ASS Export:__
-The program can export .ass file with the right timing for lyrics (maybe 90%). This is tested with Aegisub.
+The program can export .ass file with the right timing for lyrics (maybe 90%). This is tested with Aegisub and some media player programs that support reading .ass file.
 
 - __.SRT Export:__
 The core features of this program also helps you create subtitles file also. Usually, this should be use with "line by line" record mode (word by word is still fine).
