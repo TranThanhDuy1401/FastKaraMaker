@@ -1464,6 +1464,7 @@ def import_video():
     choice = ask_audio_choice()
     if choice is None:                               # Cancel = không import video luôn
         return
+    push_media_undo()                                # ghi 1 bước undo trước khi video/nhạc bị đổi
     load_video(path)
     if choice == "video":
         load_music(path)                             # lấy file video làm nguồn nhạc
@@ -1492,6 +1493,13 @@ def remove_video():
     else:
         window.statusBar().showMessage("Removed video file")
 
+def remove_video_with_undo():
+    """Nút menu Remove Video File: ghi 1 bước undo rồi mới gỡ video."""
+    if video_player.source().isEmpty():
+        return
+    push_media_undo()
+    remove_video()
+
 import_menu = QMenu("Import", window)
 import_music_action = import_menu.addAction("Import Music File")
 import_video_action = import_menu.addAction("Import Video File")
@@ -1503,7 +1511,7 @@ window.menuFile.insertMenu(window.export_action.menuAction(), import_menu)
 
 import_music_action.triggered.connect(open_music)
 import_video_action.triggered.connect(import_video)
-remove_video_action.triggered.connect(remove_video)
+remove_video_action.triggered.connect(remove_video_with_undo)
 
 def toggle_play(): # Hàm cho phím cách, Play-Pause
     if player.playbackState() == QMediaPlayer.PlayingState:
@@ -3065,6 +3073,48 @@ def restore_snapshot(snap):
 history = {"undo": [], "redo": []}
 HISTORY_LIMIT = 100
 
+def media_state():
+    """Chụp trạng thái video/nhạc hiện tại (dùng cho undo của Remove Video). Có khóa "media" để phân biệt với snapshot thường."""
+    return {
+        "media": True,
+        "video": video_player.source().toLocalFile(),
+        "music": player.source().toLocalFile(),
+        "track": chosen_audio_track["index"],
+    }
+
+def clear_music():
+    """Gỡ nhạc đang nạp (giống phần dọn nhạc trong New project)."""
+    player.stop()
+    player.setSource(QUrl())
+    loader.reset()
+    chosen_audio_track["index"] = 0
+    audio_track_pending["ask"] = False
+    audio_track_pending["restore"] = None
+    timeline.update()
+
+def apply_media_state(state):
+    """Đưa video và nhạc về đúng trạng thái đã chụp."""
+    video = state["video"]
+    music = state["music"]
+    if video_player.source().toLocalFile() != video:
+        if video:
+            load_video(video)
+        else:
+            remove_video()                           # nếu nhạc lấy từ video này thì remove_video gỡ luôn nhạc
+    if player.source().toLocalFile() != music:
+        if music:
+            load_music(music)
+            if state["track"] > 0:
+                audio_track_pending["restore"] = state["track"]
+        else:
+            clear_music()
+
+def push_media_undo():
+    history["undo"].append(media_state())
+    if len(history["undo"]) > HISTORY_LIMIT:
+        history["undo"].pop(0)
+    history["redo"].clear()
+
 def push_undo():
     history["undo"].append(take_snapshot())
     if len(history["undo"]) > HISTORY_LIMIT:
@@ -3075,15 +3125,25 @@ timeline.edge_drag_started.connect(push_undo)
 def undo():
     if rec["on"] or not history["undo"]:
         return
-    history["redo"].append(take_snapshot())
-    restore_snapshot(history["undo"].pop())
+    entry = history["undo"].pop()
+    if entry.get("media"):                           # bước này là gỡ video
+        history["redo"].append(media_state())
+        apply_media_state(entry)
+    else:                                            # bước thường: lyrics, blocks, settings
+        history["redo"].append(take_snapshot())
+        restore_snapshot(entry)
     window.statusBar().showMessage("Undo")
 
 def redo():
     if rec["on"] or not history["redo"]:
         return
-    history["undo"].append(take_snapshot())
-    restore_snapshot(history["redo"].pop())
+    entry = history["redo"].pop()
+    if entry.get("media"):
+        history["undo"].append(media_state())
+        apply_media_state(entry)
+    else:
+        history["undo"].append(take_snapshot())
+        restore_snapshot(entry)
     window.statusBar().showMessage("Redo")    
 
 def delete_selected_blocks():
@@ -3377,7 +3437,7 @@ def break_time(k, starts, ends):
     """Sau row k có khoảng dạo nhạc không? Có thì trả về lúc 2 line cuối bắt đầu fade out."""
     if k not in ends or (k + 1) not in starts:
         return None
-    if starts[k + 1] - ends[k] < BREAK_GAP and not has_signal(k + 1):
+    if starts[k + 1] - ends[k] < BREAK_GAP:
         return None
     # giữ break_hold() giây rồi fade out, nhưng phải fade xong trước lúc dòng kế tiếp hiện
     next_in = appear_time(k + 1, starts) if has_signal(k + 1) else starts[k + 1]
@@ -3495,9 +3555,9 @@ def countdown_state(now, starts, ends):
     for row in starts:
         if not has_signal(row):
             continue
-        t_in = show_in(row, starts, ends)
+        t_in = appear_time(row, starts)      # countdown tự bắt đầu trước lúc hát signal_lead() giây, không phụ thuộc lúc dòng lyrics hiện
         end = starts[row] - CD_END_GAP
-        if t_in is None or not (t_in <= now < end):
+        if not (t_in <= now < end):
             continue
         remain = end - now
         visible = min(total, math.ceil(remain))
