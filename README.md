@@ -24,7 +24,7 @@ Import video to have it as an background. This should be used with "Export Video
 
 # Export
 - __Export Video Overlay:__
-It should be used when there is no video imported inside the project, this exports only the lyrics overlay a video with alpha (or video with a Key Color). Suitable for moving the video to another video editor programs. (ProRes 4444 is the best choice)
+It should be used when there is no video imported inside the project, this exports only the lyrics overlay as a video with alpha (or video with a Key Color). Suitable for moving the video to another video editor programs. (ProRes 4444 is the best choice)
 
 - __Export Video:__
 It should be used when there is an video imported inside the project, this exports both the video and lyrics overlay. Suitable for making the final video file. (H264 MP4 is the best choice)
