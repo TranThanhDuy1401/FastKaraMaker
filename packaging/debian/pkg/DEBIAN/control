@@ -1,0 +1,6 @@
+Package: fastkaramaker
+Version: 0.1.0~beta2
+Architecture: all
+Depends: python3, python3-pyside6.qtcore, python3-pyside6.qtgui, python3-pyside6.qtwidgets, python3-pyside6.qtsvg, python3-pyside6.qtmultimedia, python3-pyside6.qtuitools, ffmpeg
+Maintainer: Trần Thanh Duy <tranthanhduyst246@gmail.com>
+Description: Karaoke lyrics timing tool

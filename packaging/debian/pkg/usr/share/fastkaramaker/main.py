@@ -42,7 +42,7 @@ if video_decoder not in DECODER_VALUES or (video_decoder == "cuda" and not HAS_N
 os.environ.setdefault("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", DECODER_VALUES[video_decoder])
 
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog, QAbstractItemView, QGroupBox, QTabWidget, QTabBar, QStyledItemDelegate, QStyleOptionViewItem, QLabel, QHBoxLayout, QLabel, QHBoxLayout, QDialog, QPushButton, QDialogButtonBox, QComboBox, QSlider, QToolTip, QCheckBox
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog, QAbstractItemView, QGroupBox, QTabWidget, QTabBar, QStyledItemDelegate, QStyleOptionViewItem, QLabel, QHBoxLayout, QLabel, QHBoxLayout, QDialog, QPushButton, QDialogButtonBox, QSpinBox, QFormLayout, QComboBox, QSlider, QToolTip, QCheckBox
 from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent, QRect, QLocale, QProcess
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat, QVideoSink, QMediaMetaData
 from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF, QFont, QPainterPath, QPen, QFontMetricsF, QPainterPathStroker, QImage, QImageReader, QAction
@@ -136,6 +136,9 @@ class VideoPreview(QFrame):
         self.video_image = None           # khung hình video hiện tại (None = chưa có video)
         self.bg_image = None              # ảnh nền sau lyrics (None = không có)
         self.bg_scaled = None             # ảnh nền đã co sẵn theo kích thước preview
+        self.logo_image = None
+        self.logo_scaled = None
+        self.layers = {}                  # "video"/"image"/"logo" -> x, y, scale_x, scale_y, opacity
         self.export_view = False          # True khi đang Export Video: hình video+lyrics lấy từ ffmpeg, không tự vẽ lyrics nữa
         self.key_color_preview = None     # QColor = vẽ màu Key Color phía sau lyrics; None = tắt
         self.video_scaled = None          # frame đã co sẵn theo kích thước preview (chỉ co 1 lần mỗi frame, không co mỗi lần repaint)
@@ -461,31 +464,39 @@ class VideoPreview(QFrame):
         self.bg_scaled = None
         self.update()
 
-    def scaled_background_pixmap(self, rect):
-        if self.bg_image is None:
-            return None
-        size = self.bg_image.size().scaled(rect.size(), Qt.KeepAspectRatio)
-        if self.bg_scaled is None or self.bg_scaled.size() != size:
-            self.bg_scaled = QPixmap.fromImage(
-                self.bg_image.scaled(size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
-        return self.bg_scaled
+    def set_logo_image(self, image):
+        self.logo_image = image
+        self.logo_scaled = None
+        self.update()
+
+    def draw_layer(self, painter, rect, name, image, cache_attr, transform=True):
+        # Vẽ 1 lớp: vừa khung (giữ tỉ lệ), rồi áp scale X/Y, vị trí tâm X/Y và opacity
+        if image is None:
+            return
+        scale = rect.width() / self.video_w
+        t = self.layers.get(name) if transform else None
+        size = image.size().scaled(rect.size(), Qt.KeepAspectRatio)
+        cx, cy = rect.x() + rect.width() / 2, rect.y() + rect.height() / 2
+        opacity = 1.0
+        if t:
+            size = QSize(max(1, round(size.width() * t["scale_x"] / 100)),
+                         max(1, round(size.height() * t["scale_y"] / 100)))
+            cx, cy = rect.x() + t["x"] * scale, rect.y() + t["y"] * scale
+            opacity = t["opacity"] / 100
+        pix = getattr(self, cache_attr)
+        if pix is None or pix.size() != size:     # chỉ co lại khi ảnh hoặc kích thước đổi
+            pix = QPixmap.fromImage(image.scaled(size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
+            setattr(self, cache_attr, pix)
+        painter.save()
+        painter.setOpacity(opacity)
+        painter.drawPixmap(round(cx - size.width() / 2), round(cy - size.height() / 2), pix)
+        painter.restore()
 
     def set_video_image(self, image, repaint=True):
         self.video_image = image
         self.video_scaled = None
         if repaint:
             self.update()
-
-    def scaled_video_pixmap(self, rect):
-        # Frame video chỉ đổi ~24-30 lần/giây nhưng preview repaint ~60 lần/giây,
-        # nên co ảnh 1 lần rồi dùng lại; co lại khi frame mới tới hoặc preview đổi kích thước.
-        if self.video_image is None:
-            return None
-        size = self.video_image.size().scaled(rect.size(), Qt.KeepAspectRatio)
-        if self.video_scaled is None or self.video_scaled.size() != size:
-            self.video_scaled = QPixmap.fromImage(
-                self.video_image.scaled(size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
-        return self.video_scaled
 
     @timed("preview.paint")
     def paintEvent(self, event):  #vẽ background transparent cho nền video
@@ -494,18 +505,15 @@ class VideoPreview(QFrame):
         rect = self.video_rect()
         painter.setClipRect(rect)
         painter.drawPixmap(rect.x(), rect.y(), self.checker_pixmap(rect))
-        pix = self.scaled_video_pixmap(rect)
-        if pix is not None:
-            x = rect.x() + (rect.width() - pix.width()) // 2
-            y = rect.y() + (rect.height() - pix.height()) // 2
-            painter.drawPixmap(x, y, pix)
-        # ảnh nền: trên video, dưới lyrics. Đang Export Video thì ẩn để thấy hình từ ffmpeg
-        bg = None if self.export_view else self.scaled_background_pixmap(rect)
-        if bg is not None:
-            painter.drawPixmap(rect.x() + (rect.width() - bg.width()) // 2,
-                               rect.y() + (rect.height() - bg.height()) // 2, bg)
+        # Đang Export Video: hình từ ffmpeg vẽ nguyên khung, ẩn ảnh và logo
+        live = not self.export_view
+        self.draw_layer(painter, rect, "video", self.video_image, "video_scaled", transform=live)
+        if live:
+            self.draw_layer(painter, rect, "image", self.bg_image, "bg_scaled")
         if self.key_color_preview is not None:      # Key Color preview: solid color behind the lyrics
             painter.fillRect(rect, self.key_color_preview)
+        if live:
+            self.draw_layer(painter, rect, "logo", self.logo_image, "logo_scaled")
         if self.record_mode:
             self.paint_record_cached(painter, rect)
         elif not self.export_view:
@@ -702,6 +710,8 @@ class VideoPreview(QFrame):
         # Call before and after an export: styles may have changed in between
         self.frame_cache_key = None
         self.frame_cache_bytes = None
+        self.bg_export = None            # ảnh / logo đã co theo cỡ export
+        self.logo_export = None
 
     def render_overlay_frame(self, background=None):
         # Draws ONE full-size frame (video_w x video_h) without the checkerboard.
@@ -715,7 +725,11 @@ class VideoPreview(QFrame):
         image = QImage(self.video_w, self.video_h, QImage.Format_ARGB32_Premultiplied)
         image.fill(background if background is not None else Qt.transparent)
         painter = QPainter(image)
-        self.paint_scene(painter, QRect(0, 0, self.video_w, self.video_h))
+        full = QRect(0, 0, self.video_w, self.video_h)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        self.draw_layer(painter, full, "image", self.bg_image, "bg_export")     # cùng thứ tự với preview:
+        self.draw_layer(painter, full, "logo", self.logo_image, "logo_export")  # ảnh -> logo -> lyrics
+        self.paint_scene(painter, full)
         painter.end()
         image = image.convertToFormat(QImage.Format_RGBA8888)
         data = bytes(image.constBits())
@@ -1641,7 +1655,43 @@ def set_background(path):
     window.video_preview_frame.set_background_image(image)
     remove_image_action.setEnabled(bool(path))
     update_key_color_availability()      # có ảnh nền thì khoá Key Color để nó không che ảnh
+    update_layer_tabs()
     return True
+
+logo = {"path": ""}
+
+def set_logo(path):
+    """Giống set_background nhưng cho ảnh logo."""
+    image = None
+    if path:
+        reader = QImageReader(path)
+        reader.setAutoTransform(True)
+        image = reader.read()
+        if image.isNull():
+            return False
+    logo["path"] = path
+    window.video_preview_frame.set_logo_image(image)
+    remove_logo_action.setEnabled(bool(path))
+    update_layer_tabs()
+    return True
+
+def import_logo():
+    path, _ = QFileDialog.getOpenFileName(window, "Import logo image file", "", IMAGE_FILTER)
+    if not path or path == logo["path"]:
+        return
+    before_change = media_state()
+    if not set_logo(path):
+        QMessageBox.warning(window, "Import logo image", "Can't open this image.")
+        return
+    push_media_undo(before_change)
+    window.statusBar().showMessage(f"Imported logo image: {path}")
+
+def remove_logo_with_undo():
+    if not logo["path"]:
+        return
+    push_media_undo()
+    set_logo("")
+    window.statusBar().showMessage("Removed logo image file")
 
 def import_image():
     path, _ = QFileDialog.getOpenFileName(window, "Import image file", "", IMAGE_FILTER)
@@ -1665,10 +1715,13 @@ import_menu = QMenu("Import", window)
 import_music_action = import_menu.addAction("Import Music File")
 import_video_action = import_menu.addAction("Import Video File")
 import_image_action = import_menu.addAction("Import Image File")
+import_logo_action = import_menu.addAction("Import Logo Image File")
 remove_video_action = import_menu.addAction("Remove Video File")
 remove_video_action.setEnabled(False)                    # mờ cho tới khi có video
 remove_image_action = import_menu.addAction("Remove Image File")
 remove_image_action.setEnabled(False)                    # mờ cho tới khi có ảnh
+remove_logo_action = import_menu.addAction("Remove Logo Image File")
+remove_logo_action.setEnabled(False)
 video_player.sourceChanged.connect(
     lambda *_: remove_video_action.setEnabled(not video_player.source().isEmpty()))
 window.menuFile.insertMenu(window.export_action.menuAction(), import_menu)
@@ -1678,6 +1731,8 @@ import_video_action.triggered.connect(import_video)
 remove_video_action.triggered.connect(remove_video_with_undo)
 import_image_action.triggered.connect(import_image)
 remove_image_action.triggered.connect(remove_image_with_undo)
+import_logo_action.triggered.connect(import_logo)
+remove_logo_action.triggered.connect(remove_logo_with_undo)
 
 def toggle_play(): # Hàm cho phím cách, Play-Pause
     if player.playbackState() == QMediaPlayer.PlayingState:
@@ -2544,8 +2599,8 @@ def open_preferences():
     decoder_row.addWidget(QLabel("Video preview decoder:"))
     decoder_box = QComboBox()
     decoder_box.addItem("CPU (default, most stable)", "cpu")
-    decoder_box.addItem("NVIDIA GPU (CUDA) - experimental" if HAS_NVIDIA else "NVIDIA GPU (CUDA) - no NVIDIA GPU found", "cuda")
-    decoder_box.addItem("VAAPI (AMD/Intel GPU) - experimental", "vaapi")
+    decoder_box.addItem("NVIDIA GPU (CUDA)" if HAS_NVIDIA else "NVIDIA GPU (CUDA) - no NVIDIA GPU found", "cuda")
+    decoder_box.addItem("VAAPI (AMD/Intel GPU)", "vaapi")
     if not HAS_NVIDIA:
         decoder_box.model().item(1).setEnabled(False)        # xám mục CUDA đi: không chọn được
     decoder_box.setCurrentIndex(decoder_box.findData(video_decoder))      # hiện đúng cái đang chạy
@@ -2787,6 +2842,8 @@ def project_to_dict():
         "music_track": chosen_audio_track["index"],     # audio track số mấy của file nhạc/video (0 = đầu tiên)
         "video": video_player.source().toLocalFile(),   # "" = project không có video
         "image": background["path"],                    # "" = project không có ảnh nền
+        "logo": logo["path"],
+        "layers": read_layers(),
         "lyrics": [raw_text(lyrics.item(r)) for r in range(lyrics.count())],
         "line_meta": lyrics_meta_list(),               # Character + Signal từng dòng
         "blocks": blocks,
@@ -2924,10 +2981,17 @@ def open_project_file(path):
         cur = characters.get(char_state["current"]) or {}
         fx = {k: cur[c] for k, c in (("unsung_w", "unsung_stroke_w"), ("sung_w", "sung_stroke_w")) if c in cur}
     apply_stroke_fx_settings(fx)
+    apply_layers(data.get("layers") or {})
     timeline.update()
 
     remove_video()                                   # bỏ video của project trước (nếu có)
     set_background("")                               # và ảnh nền của project trước
+    set_logo("")
+    logo_path = data.get("logo", "")
+    if logo_path and not os.path.exists(logo_path):
+        logo_path = locate_image(logo_path) or ""
+    if logo_path and not set_logo(logo_path):
+        QMessageBox.warning(window, "Open project", f"Can't open the logo image:\n{logo_path}")
     image = data.get("image", "")                    # project cũ không có key này
     if image and not os.path.exists(image):
         image = locate_image(image) or ""
@@ -3154,6 +3218,7 @@ def export_video():
         audio_source=audio_source if audio_args else None,
         audio_path=music if audio_source == "music" else None, audio_args=audio_args,
         audio_track=chosen_audio_track["index"],
+        video_layer=preview.layers.get("video"),                    # X/Y, scale, opacity của tab Video
         preview_fps=4, preview_width=min(width, 1920))              # ffmpeg gửi thêm hình preview (video + lyrics) theo cỡ project, tối đa 1920
 
     # Step 4: draw the lyrics frame by frame (transparent background) and send them to ffmpeg,
@@ -3294,6 +3359,8 @@ def new_project():
     project["path"] = None
     remove_video()                                   # project mới thì không còn video của project cũ
     set_background("")
+    set_logo("")
+    apply_layers({})
     player.stop()
     player.setSource(QUrl())
     loader.reset()
@@ -3400,6 +3467,7 @@ def media_state():
         "video": video_player.source().toLocalFile(),
         "music": player.source().toLocalFile(),
         "image": background["path"],
+        "logo": logo["path"],
         "track": chosen_audio_track["index"],
     }
 
@@ -3415,6 +3483,8 @@ def clear_music():
 
 def apply_media_state(state):
     """Đưa video, ảnh nền và nhạc về đúng trạng thái đã chụp."""
+    if logo["path"] != state["logo"] and not set_logo(state["logo"]):
+        QMessageBox.warning(window, "Undo / Redo", f"Can't open the logo image:\n{state['logo']}")
     if background["path"] != state["image"] and not set_background(state["image"]):
         QMessageBox.warning(window, "Undo / Redo", f"Can't open the image:\n{state['image']}")
     video = state["video"]
@@ -3535,6 +3605,120 @@ loader.updated.connect(timeline.update)
 update_record_button()                     #hiện nút record khi app đã mở
 
 
+
+# ---------- Tab Video / Image / Logo Image ----------
+LAYER_TABS = {"video": "Video", "image": "Image", "logo": "Logo Image"}
+layer_boxes = {}                     # tên lớp -> {key: widget}
+layer_pages = {}
+layer_res = {"w": window.width_res_sbox_2.value(), "h": window.height_res_box_2.value()}
+
+def default_layer():
+    return {"x": window.width_res_sbox_2.value() // 2, "y": window.height_res_box_2.value() // 2,
+            "scale_x": 100, "scale_y": 100, "opacity": 100}
+
+def read_layers():
+    return {name: {k: w.value() for k, w in boxes.items()} for name, boxes in layer_boxes.items()}
+
+def update_layers(*args):
+    window.video_preview_frame.layers = read_layers()
+    window.video_preview_frame.update()
+
+def apply_layers(d):
+    for name, boxes in layer_boxes.items():
+        values = {**default_layer(), **(d.get(name) or {})}
+        for key, w in boxes.items():
+            w.blockSignals(True)
+            w.setValue(values[key])
+            w.blockSignals(False)
+        opacity_labels[name].setText(f"{values['opacity']}%")
+        remember_ratio(name)
+    update_layers()
+
+opacity_labels = {}
+lock_checks = {}                     # tên lớp -> ô "Lock ratio"
+lock_ratio = {}                      # tên lớp -> scale Y / scale X lúc khoá
+
+def remember_ratio(name):
+    boxes = layer_boxes[name]
+    lock_ratio[name] = boxes["scale_y"].value() / boxes["scale_x"].value()
+
+def follow_scale(name, key):
+    """Đang khoá tỉ lệ: đổi 1 ô scale thì ô còn lại đổi theo."""
+    if not lock_checks[name].isChecked():
+        return
+    other = "scale_y" if key == "scale_x" else "scale_x"
+    factor = lock_ratio[name] if key == "scale_x" else 1 / lock_ratio[name]
+    source, target = layer_boxes[name][key], layer_boxes[name][other]
+    wanted = source.value() * factor
+    for box, value in ((target, wanted), (source, min(source.value(), target.maximum() / factor))):
+        box.blockSignals(True)
+        box.setValue(max(1, round(value)))
+        box.blockSignals(False)
+
+for name, title in LAYER_TABS.items():
+    page = QWidget()
+    form = QFormLayout(page)
+    boxes = {}
+    for key, label, low, high in (("x", "X:", -10000, 10000), ("y", "Y:", -10000, 10000),
+                                  ("scale_x", "Scale X (%):", 1, 500), ("scale_y", "Scale Y (%):", 1, 500)):
+        box = QSpinBox()
+        box.setRange(low, high)
+        box.setValue(default_layer()[key])
+        if key == "scale_x":                 # ô khoá tỉ lệ nằm kế bên Scale X
+            check = QCheckBox("Lock ratio")
+            check.toggled.connect(lambda on, n=name: remember_ratio(n))
+            lock_checks[name] = check
+            scale_row = QHBoxLayout()
+            scale_row.addWidget(box, 1)
+            scale_row.addWidget(check)
+            form.addRow(label, scale_row)
+        else:
+            form.addRow(label, box)
+        boxes[key] = box
+    slider = QSlider(Qt.Horizontal)
+    slider.setRange(0, 100)
+    slider.setValue(100)
+    value_label = QLabel("100%")
+    slider.valueChanged.connect(lambda v, lb=value_label: lb.setText(f"{v}%"))
+    row = QHBoxLayout()
+    row.addWidget(slider)
+    row.addWidget(value_label)
+    form.addRow("Transparency:", row)
+    boxes["opacity"] = slider
+    opacity_labels[name] = value_label
+    for key in ("scale_x", "scale_y"):
+        boxes[key].valueChanged.connect(lambda v, n=name, k=key: follow_scale(n, k))
+    for w in boxes.values():
+        w.valueChanged.connect(update_layers)
+        w.valueChanged.connect(lambda *a: on_setting_changed())
+    layer_boxes[name] = boxes
+    remember_ratio(name)
+    layer_pages[name] = page
+    window.settings_tab.addTab(page, title)
+
+def update_layer_tabs(*args):
+    has = {"video": not video_player.source().isEmpty(),
+           "image": bool(background["path"]), "logo": bool(logo["path"])}
+    for name, page in layer_pages.items():
+        window.settings_tab.setTabEnabled(window.settings_tab.indexOf(page), has[name])
+
+def recenter_layers(*args):
+    """Đổi độ phân giải: lớp nào đang nằm giữa thì vẫn nằm giữa."""
+    for key, res in (("x", "w"), ("y", "h")):
+        new = (window.width_res_sbox_2 if res == "w" else window.height_res_box_2).value()
+        for boxes in layer_boxes.values():
+            if boxes[key].value() == layer_res[res] // 2:
+                boxes[key].blockSignals(True)
+                boxes[key].setValue(new // 2)
+                boxes[key].blockSignals(False)
+        layer_res[res] = new
+    update_layers()
+
+window.width_res_sbox_2.valueChanged.connect(recenter_layers)
+window.height_res_box_2.valueChanged.connect(recenter_layers)
+video_player.sourceChanged.connect(update_layer_tabs)
+update_layer_tabs()
+update_layers()
 
 class ThemeFilter(QObject):
     def eventFilter(self, obj, event):
@@ -4210,6 +4394,7 @@ def read_all_settings():
         "stroke_fx": read_stroke_fx_settings(),
         "characters": [{"name": c["name"], "settings": dict(c["settings"])} for c in characters_to_list()],
         "current_character": char_state["current"],
+        "layers": read_layers(),
     }
 
 def sync_settings_baseline():
@@ -4222,6 +4407,7 @@ def apply_all_settings(d):
         apply_basic_settings(d["basic"])
         apply_advanced_settings(d["advanced"])
         apply_stroke_fx_settings(d.get("stroke_fx") or {})
+        apply_layers(d.get("layers") or {})
     finally:
         settings_hist["applying"] = False
     settings_hist["last"] = 0.0
