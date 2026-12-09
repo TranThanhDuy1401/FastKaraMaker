@@ -14,3 +14,16 @@ jobs:
             --add-data "karaoke-maker-ui.ui:." \
             main.py
       - run: ls dist/FastKaraMaker
+      - run: |
+          rm -rf FastKaraMaker.AppDir/usr
+          mkdir -p FastKaraMaker.AppDir/usr/lib
+          cp -r dist/FastKaraMaker FastKaraMaker.AppDir/usr/lib/
+          chmod +x FastKaraMaker.AppDir/AppRun
+      - run: |
+          wget https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-aarch64.AppImage
+          chmod +x appimagetool-aarch64.AppImage
+          ARCH=aarch64 ./appimagetool-aarch64.AppImage --appimage-extract-and-run FastKaraMaker.AppDir FastKaraMaker-aarch64.AppImage
+      - uses: actions/upload-artifact@v5
+        with:
+          name: FastKaraMaker-aarch64
+          path: FastKaraMaker-aarch64.AppImage
