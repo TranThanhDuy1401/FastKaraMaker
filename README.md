@@ -6,6 +6,9 @@ A program that helps:
 ![screenshot1](screenshots/FastKaraMaker_SS1.png)
 ![screenshot1](screenshots/FastKaraMaker_SS2.png)
 
+# Downloads:
+https://github.com/TranThanhDuy1401/FastKaraMaker/releases
+
 
 # Features
 - __Easily Timing:__
