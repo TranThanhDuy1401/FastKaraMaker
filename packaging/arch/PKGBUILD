@@ -1,6 +1,6 @@
 pkgname=fastkaramaker
-_tag=v0.1.0-beta1
-pkgver=0.1.0beta1
+_tag=v0.1.0.beta2
+pkgver=0.1.0.beta2
 pkgrel=1
 pkgdesc="Create karaoke videos and lyric overlays quickly"
 arch=('any')
@@ -18,4 +18,8 @@ package() {
   install -m644 main.py overlay_formats.py video_export.py karaoke-maker-ui.ui \
     "$pkgdir/usr/share/$pkgname/"
   install -Dm755 "$srcdir/fastkaramaker" "$pkgdir/usr/bin/fastkaramaker"
+  install -Dm644 packaging/io.github.TranThanhDuy1401.FastKaraMaker.desktop \
+    "$pkgdir/usr/share/applications/io.github.TranThanhDuy1401.FastKaraMaker.desktop"
+  install -Dm644 packaging/io.github.TranThanhDuy1401.FastKaraMaker.png \
+    "$pkgdir/usr/share/icons/hicolor/512x512/apps/io.github.TranThanhDuy1401.FastKaraMaker.png"
 }

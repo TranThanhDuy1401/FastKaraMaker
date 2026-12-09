@@ -2599,8 +2599,8 @@ def open_preferences():
     decoder_row.addWidget(QLabel("Video preview decoder:"))
     decoder_box = QComboBox()
     decoder_box.addItem("CPU (default, most stable)", "cpu")
-    decoder_box.addItem("NVIDIA GPU (CUDA) - experimental" if HAS_NVIDIA else "NVIDIA GPU (CUDA) - no NVIDIA GPU found", "cuda")
-    decoder_box.addItem("VAAPI (AMD/Intel GPU) - experimental", "vaapi")
+    decoder_box.addItem("NVIDIA GPU (CUDA)" if HAS_NVIDIA else "NVIDIA GPU (CUDA) - no NVIDIA GPU found", "cuda")
+    decoder_box.addItem("VAAPI (AMD/Intel GPU)", "vaapi")
     if not HAS_NVIDIA:
         decoder_box.model().item(1).setEnabled(False)        # xám mục CUDA đi: không chọn được
     decoder_box.setCurrentIndex(decoder_box.findData(video_decoder))      # hiện đúng cái đang chạy
