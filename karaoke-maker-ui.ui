@@ -2149,9 +2149,14 @@ QGroupBox {
      <addaction name="srt_action"/>
      <addaction name="ass_action"/>
     </widget>
+    <widget class="QMenu" name="recent_menu">
+     <property name="title">
+      <string>Recent</string>
+     </property>
+    </widget>
     <addaction name="new_project_action"/>
     <addaction name="open_project_action"/>
-    <addaction name="recent_project_action"/>
+    <addaction name="recent_menu"/>
     <addaction name="save_project_action"/>
     <addaction name="save_project_as_action"/>
     <addaction name="separator"/>
@@ -2184,11 +2189,6 @@ QGroupBox {
    </property>
    <property name="shortcut">
     <string>Ctrl+O</string>
-   </property>
-  </action>
-  <action name="recent_project_action">
-   <property name="text">
-    <string>Recent</string>
    </property>
   </action>
   <action name="save_project_action">

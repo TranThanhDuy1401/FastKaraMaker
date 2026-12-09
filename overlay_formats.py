@@ -428,7 +428,7 @@ def probe_fps(ffmpeg, video_path):
 
 def build_video_command(ffmpeg, fmt, width, height, fps_text, video_path, out_target, duration,
                         audio_source=None, audio_path=None, audio_args=None, audio_track=0,
-                        preview_fps=None, preview_width=640):
+                        preview_fps=None, preview_width=640, video_layer=None):
     """ffmpeg command for "Export Video": the lyrics (raw RGBA frames on stdin, straight alpha)
     are drawn on top of an existing video file.
 
@@ -454,6 +454,15 @@ def build_video_command(ffmpeg, fmt, width, height, fps_text, video_path, out_ta
              f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
              f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,format=rgba[bg];"
              f"[bg][0:v]overlay=0:0:format=auto:shortest=1")
+    t = video_layer                                 # x, y (center), scale_x, scale_y, opacity (percent)
+    if t and (t["x"], t["y"], t["scale_x"], t["scale_y"], t["opacity"]) != (width // 2, height // 2, 100, 100, 100):
+        graph = (f"color=c=black:s={width}x{height}:r={fps_text},format=rgba[base];"
+                 f"[1:v]fps={fps_text},setpts=PTS-STARTPTS,"
+                 f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                 f"scale=w='max(1,round(iw*{t['scale_x'] / 100}))':h='max(1,round(ih*{t['scale_y'] / 100}))',"
+                 f"format=rgba,colorchannelmixer=aa={t['opacity'] / 100}[vid];"
+                 f"[base][vid]overlay=x={t['x']}-w/2:y={t['y']}-h/2:format=auto:shortest=1[bg];"
+                 f"[bg][0:v]overlay=0:0:format=auto:shortest=1")
     post = []                                       # what happens to the picture before the encoder
     if fmt["needs_even"] and (width % 2 or height % 2):
         post.append("pad=ceil(iw/2)*2:ceil(ih/2)*2:0:0:color=black")
