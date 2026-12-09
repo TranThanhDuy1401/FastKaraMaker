@@ -21,7 +21,7 @@ You can change start-end time of a lyrics word by hovering on its edge inside th
 - __Speed Change:__
 Useful for fast songs. Decrease the speed helps you timing the lyrics better.
 - __Import Video:__
-Import video to have it as an background. This should be used with "Export Video" feature.
+Import video to have it as an background. This should be used with "Export Video" feature (Not "Export Video Overlay").
 
 
 # Export
