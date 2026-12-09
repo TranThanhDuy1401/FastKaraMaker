@@ -35,4 +35,5 @@ modules:
     sources:
       - type: git
         url: https://github.com/TranThanhDuy1401/FastKaraMaker.git
-        commit: 32ca0b1988e65968fcd8c8e0f8284b3f68b591a8
+        commit: accc423e2832a5402e520e1c33686c87c4c025d5
+        tag: v0.1.0-beta1
