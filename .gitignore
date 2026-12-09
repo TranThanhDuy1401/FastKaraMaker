@@ -8,3 +8,8 @@ FastKaraMaker.spec
 build-dir/
 repo/
 *.AppImage
+*.pkg.tar.zst
+FastKaraMaker.AppDir/usr/
+packaging/arch/src/
+packaging/arch/pkg/
+packaging/arch/*.tar.gz

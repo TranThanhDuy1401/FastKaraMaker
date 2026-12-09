@@ -1,0 +1,21 @@
+pkgname=fastkaramaker
+_tag=v0.1.0-beta1
+pkgver=0.1.0beta1
+pkgrel=1
+pkgdesc="Create karaoke videos and lyric overlays quickly"
+arch=('any')
+url="https://github.com/TranThanhDuy1401/FastKaraMaker"
+license=('GPL-3.0-or-later')
+depends=('python' 'pyside6' 'qt6-multimedia-ffmpeg' 'ffmpeg')
+source=("$pkgname-$_tag.tar.gz::$url/archive/refs/tags/$_tag.tar.gz"
+        "fastkaramaker")
+sha256sums=('SKIP' 'SKIP')
+
+package() {
+  cd "$srcdir/FastKaraMaker-${_tag#v}"
+
+  install -d "$pkgdir/usr/share/$pkgname"
+  install -m644 main.py overlay_formats.py video_export.py karaoke-maker-ui.ui \
+    "$pkgdir/usr/share/$pkgname/"
+  install -Dm755 "$srcdir/fastkaramaker" "$pkgdir/usr/bin/fastkaramaker"
+}
