@@ -18,7 +18,7 @@ Character is used to make different colors for lyrics line (for songs with 2 or 
 - __Character Indicator:__
 Shows a line with an indicator to people know whose lyrics it is. Default is a circle with character's color, this can be changed into a custom image.
 - __Countdown Indicator:__
-Shows a countdown signal for lyrics lines, usually used for first line or after break.
+Shows a countdown signal for lyrics lines, usually used for first line or after a break.
 - __Manually Adjusting Timing For Lyrics Line:__
 You can change start-end time of a lyrics word by hovering on its edge inside the timeline.
 - __Speed Change:__
