@@ -763,6 +763,74 @@ QGroupBox {
                      </layout>
                     </widget>
                    </item>
+                   <item>
+                    <widget class="QGroupBox" name="bg_appearance_box">
+                     <property name="title">
+                      <string>Transparent Background Appearance</string>
+                     </property>
+                     <layout class="QGridLayout" name="gridLayout_bg_appearance">
+                      <item row="0" column="0">
+                       <widget class="QLabel" name="bg_appearance_label">
+                        <property name="text">
+                         <string>Background color</string>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="0" column="1">
+                       <widget class="QComboBox" name="bg_appearance_combo">
+                        <item>
+                         <property name="text">
+                          <string>Transparent</string>
+                         </property>
+                        </item>
+                        <item>
+                         <property name="text">
+                          <string>Custom Color</string>
+                         </property>
+                        </item>
+                       </widget>
+                      </item>
+                      <item row="0" column="2">
+                       <widget class="QPushButton" name="bg_appearance_color_button">
+                        <property name="enabled">
+                         <bool>false</bool>
+                        </property>
+                        <property name="sizePolicy">
+                         <sizepolicy hsizetype="Minimum" vsizetype="Preferred">
+                          <horstretch>0</horstretch>
+                          <verstretch>0</verstretch>
+                         </sizepolicy>
+                        </property>
+                        <property name="minimumSize">
+                         <size>
+                          <width>10</width>
+                          <height>0</height>
+                         </size>
+                        </property>
+                        <property name="maximumSize">
+                         <size>
+                          <width>35</width>
+                          <height>16777215</height>
+                         </size>
+                        </property>
+                        <property name="text">
+                         <string/>
+                        </property>
+                       </widget>
+                      </item>
+                      <item row="1" column="0" colspan="3">
+                       <widget class="QLabel" name="bg_appearance_note_label">
+                        <property name="text">
+                         <string>This feature is for preview only and has no effect on the final exported video.</string>
+                        </property>
+                        <property name="wordWrap">
+                         <bool>true</bool>
+                        </property>
+                       </widget>
+                      </item>
+                     </layout>
+                    </widget>
+                   </item>
                   </layout>
                  </widget>
                 </widget>
@@ -1858,6 +1926,411 @@ QGroupBox {
                </item>
               </layout>
              </widget>
+             <widget class="QWidget" name="video_tab">
+              <attribute name="title">
+               <string>Video</string>
+              </attribute>
+              <layout class="QFormLayout" name="video_form">
+               <item row="0" column="0">
+                <widget class="QLabel" name="video_x_caption">
+                 <property name="text">
+                  <string>X:</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="0" column="1">
+                <widget class="QSpinBox" name="video_x_box">
+                 <property name="minimum">
+                  <number>-10000</number>
+                 </property>
+                 <property name="maximum">
+                  <number>10000</number>
+                 </property>
+                 <property name="value">
+                  <number>960</number>
+                 </property>
+                </widget>
+               </item>
+               <item row="1" column="0">
+                <widget class="QLabel" name="video_y_caption">
+                 <property name="text">
+                  <string>Y:</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="1" column="1">
+                <widget class="QSpinBox" name="video_y_box">
+                 <property name="minimum">
+                  <number>-10000</number>
+                 </property>
+                 <property name="maximum">
+                  <number>10000</number>
+                 </property>
+                 <property name="value">
+                  <number>540</number>
+                 </property>
+                </widget>
+               </item>
+               <item row="2" column="0">
+                <widget class="QLabel" name="video_scale_x_caption">
+                 <property name="text">
+                  <string>Scale X (%):</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="2" column="1">
+                <layout class="QHBoxLayout" name="video_scale_x_row" stretch="1,0">
+                 <item>
+                  <widget class="QSpinBox" name="video_scale_x_box">
+                   <property name="minimum">
+                    <number>1</number>
+                   </property>
+                   <property name="maximum">
+                    <number>500</number>
+                   </property>
+                   <property name="value">
+                    <number>100</number>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QCheckBox" name="video_lock_check">
+                   <property name="text">
+                    <string>Lock ratio</string>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+               </item>
+               <item row="3" column="0">
+                <widget class="QLabel" name="video_scale_y_caption">
+                 <property name="text">
+                  <string>Scale Y (%):</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="3" column="1">
+                <widget class="QSpinBox" name="video_scale_y_box">
+                 <property name="minimum">
+                  <number>1</number>
+                 </property>
+                 <property name="maximum">
+                  <number>500</number>
+                 </property>
+                 <property name="value">
+                  <number>100</number>
+                 </property>
+                </widget>
+               </item>
+               <item row="4" column="0">
+                <widget class="QLabel" name="video_opacity_caption">
+                 <property name="text">
+                  <string>Transparency:</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="4" column="1">
+                <layout class="QHBoxLayout" name="video_opacity_row">
+                 <item>
+                  <widget class="QSlider" name="video_opacity_slider">
+                   <property name="maximum">
+                    <number>100</number>
+                   </property>
+                   <property name="value">
+                    <number>100</number>
+                   </property>
+                   <property name="orientation">
+                    <enum>Qt::Orientation::Horizontal</enum>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QSpinBox" name="video_opacity_spin">
+   <property name="suffix">
+    <string>%</string>
+   </property>
+   <property name="maximum">
+    <number>100</number>
+   </property>
+   <property name="value">
+    <number>100</number>
+   </property>
+  </widget>
+                 </item>
+                </layout>
+               </item>
+              </layout>
+             </widget>
+             <widget class="QWidget" name="image_tab">
+              <attribute name="title">
+               <string>Image</string>
+              </attribute>
+              <layout class="QFormLayout" name="image_form">
+               <item row="0" column="0">
+                <widget class="QLabel" name="image_x_caption">
+                 <property name="text">
+                  <string>X:</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="0" column="1">
+                <widget class="QSpinBox" name="image_x_box">
+                 <property name="minimum">
+                  <number>-10000</number>
+                 </property>
+                 <property name="maximum">
+                  <number>10000</number>
+                 </property>
+                 <property name="value">
+                  <number>960</number>
+                 </property>
+                </widget>
+               </item>
+               <item row="1" column="0">
+                <widget class="QLabel" name="image_y_caption">
+                 <property name="text">
+                  <string>Y:</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="1" column="1">
+                <widget class="QSpinBox" name="image_y_box">
+                 <property name="minimum">
+                  <number>-10000</number>
+                 </property>
+                 <property name="maximum">
+                  <number>10000</number>
+                 </property>
+                 <property name="value">
+                  <number>540</number>
+                 </property>
+                </widget>
+               </item>
+               <item row="2" column="0">
+                <widget class="QLabel" name="image_scale_x_caption">
+                 <property name="text">
+                  <string>Scale X (%):</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="2" column="1">
+                <layout class="QHBoxLayout" name="image_scale_x_row" stretch="1,0">
+                 <item>
+                  <widget class="QSpinBox" name="image_scale_x_box">
+                   <property name="minimum">
+                    <number>1</number>
+                   </property>
+                   <property name="maximum">
+                    <number>500</number>
+                   </property>
+                   <property name="value">
+                    <number>100</number>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QCheckBox" name="image_lock_check">
+                   <property name="text">
+                    <string>Lock ratio</string>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+               </item>
+               <item row="3" column="0">
+                <widget class="QLabel" name="image_scale_y_caption">
+                 <property name="text">
+                  <string>Scale Y (%):</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="3" column="1">
+                <widget class="QSpinBox" name="image_scale_y_box">
+                 <property name="minimum">
+                  <number>1</number>
+                 </property>
+                 <property name="maximum">
+                  <number>500</number>
+                 </property>
+                 <property name="value">
+                  <number>100</number>
+                 </property>
+                </widget>
+               </item>
+               <item row="4" column="0">
+                <widget class="QLabel" name="image_opacity_caption">
+                 <property name="text">
+                  <string>Transparency:</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="4" column="1">
+                <layout class="QHBoxLayout" name="image_opacity_row">
+                 <item>
+                  <widget class="QSlider" name="image_opacity_slider">
+                   <property name="maximum">
+                    <number>100</number>
+                   </property>
+                   <property name="value">
+                    <number>100</number>
+                   </property>
+                   <property name="orientation">
+                    <enum>Qt::Orientation::Horizontal</enum>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QSpinBox" name="image_opacity_spin">
+   <property name="suffix">
+    <string>%</string>
+   </property>
+   <property name="maximum">
+    <number>100</number>
+   </property>
+   <property name="value">
+    <number>100</number>
+   </property>
+  </widget>
+                 </item>
+                </layout>
+               </item>
+              </layout>
+             </widget>
+             <widget class="QWidget" name="logo_tab">
+              <attribute name="title">
+               <string>Logo Image</string>
+              </attribute>
+              <layout class="QFormLayout" name="logo_form">
+               <item row="0" column="0">
+                <widget class="QLabel" name="logo_x_caption">
+                 <property name="text">
+                  <string>X:</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="0" column="1">
+                <widget class="QSpinBox" name="logo_x_box">
+                 <property name="minimum">
+                  <number>-10000</number>
+                 </property>
+                 <property name="maximum">
+                  <number>10000</number>
+                 </property>
+                 <property name="value">
+                  <number>960</number>
+                 </property>
+                </widget>
+               </item>
+               <item row="1" column="0">
+                <widget class="QLabel" name="logo_y_caption">
+                 <property name="text">
+                  <string>Y:</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="1" column="1">
+                <widget class="QSpinBox" name="logo_y_box">
+                 <property name="minimum">
+                  <number>-10000</number>
+                 </property>
+                 <property name="maximum">
+                  <number>10000</number>
+                 </property>
+                 <property name="value">
+                  <number>540</number>
+                 </property>
+                </widget>
+               </item>
+               <item row="2" column="0">
+                <widget class="QLabel" name="logo_scale_x_caption">
+                 <property name="text">
+                  <string>Scale X (%):</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="2" column="1">
+                <layout class="QHBoxLayout" name="logo_scale_x_row" stretch="1,0">
+                 <item>
+                  <widget class="QSpinBox" name="logo_scale_x_box">
+                   <property name="minimum">
+                    <number>1</number>
+                   </property>
+                   <property name="maximum">
+                    <number>500</number>
+                   </property>
+                   <property name="value">
+                    <number>100</number>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QCheckBox" name="logo_lock_check">
+                   <property name="text">
+                    <string>Lock ratio</string>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+               </item>
+               <item row="3" column="0">
+                <widget class="QLabel" name="logo_scale_y_caption">
+                 <property name="text">
+                  <string>Scale Y (%):</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="3" column="1">
+                <widget class="QSpinBox" name="logo_scale_y_box">
+                 <property name="minimum">
+                  <number>1</number>
+                 </property>
+                 <property name="maximum">
+                  <number>500</number>
+                 </property>
+                 <property name="value">
+                  <number>100</number>
+                 </property>
+                </widget>
+               </item>
+               <item row="4" column="0">
+                <widget class="QLabel" name="logo_opacity_caption">
+                 <property name="text">
+                  <string>Transparency:</string>
+                 </property>
+                </widget>
+               </item>
+               <item row="4" column="1">
+                <layout class="QHBoxLayout" name="logo_opacity_row">
+                 <item>
+                  <widget class="QSlider" name="logo_opacity_slider">
+                   <property name="maximum">
+                    <number>100</number>
+                   </property>
+                   <property name="value">
+                    <number>100</number>
+                   </property>
+                   <property name="orientation">
+                    <enum>Qt::Orientation::Horizontal</enum>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QSpinBox" name="logo_opacity_spin">
+   <property name="suffix">
+    <string>%</string>
+   </property>
+   <property name="maximum">
+    <number>100</number>
+   </property>
+   <property name="value">
+    <number>100</number>
+   </property>
+  </widget>
+                 </item>
+                </layout>
+               </item>
+              </layout>
+             </widget>
             </widget>
            </item>
           </layout>
@@ -2156,6 +2629,7 @@ QGroupBox {
     </widget>
     <addaction name="new_project_action"/>
     <addaction name="open_project_action"/>
+    <addaction name="close_project_action"/>
     <addaction name="recent_menu"/>
     <addaction name="save_project_action"/>
     <addaction name="save_project_as_action"/>
@@ -2189,6 +2663,14 @@ QGroupBox {
    </property>
    <property name="shortcut">
     <string>Ctrl+O</string>
+   </property>
+  </action>
+  <action name="close_project_action">
+   <property name="text">
+    <string>Close Project</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+W</string>
    </property>
   </action>
   <action name="save_project_action">

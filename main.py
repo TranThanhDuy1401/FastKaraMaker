@@ -141,6 +141,7 @@ class VideoPreview(QFrame):
         self.layers = {}                  # "video"/"image"/"logo" -> x, y, scale_x, scale_y, opacity
         self.export_view = False          # True khi đang Export Video: hình video+lyrics lấy từ ffmpeg, không tự vẽ lyrics nữa
         self.key_color_preview = None     # QColor = vẽ màu Key Color phía sau lyrics; None = tắt
+        self.bg_appearance = None         # QColor = thay nền caro (nền trong suốt) bằng màu này; None = giữ nền caro
         self.video_scaled = None          # frame đã co sẵn theo kích thước preview (chỉ co 1 lần mỗi frame, không co mỗi lần repaint)
         self.path_cache = {}
         self.line_pixmap_cache = {}     # cache QPixmap (unsung, sung) theo chữ/style/tỉ lệ để không fillPath lại mỗi frame
@@ -454,6 +455,11 @@ class VideoPreview(QFrame):
             self.checker_size = size
         return self.checker
 
+    def set_bg_appearance(self, color):
+        # color = QColor -> vẽ nền trong suốt bằng màu này thay cho nền caro (chỉ ảnh hưởng preview); None -> nền caro
+        self.bg_appearance = QColor(color) if color is not None else None
+        self.update()
+
     def set_key_color_preview(self, color):
         # color = QColor -> fill the video area with it (behind the lyrics); None -> off
         self.key_color_preview = QColor(color) if color is not None else None
@@ -504,16 +510,19 @@ class VideoPreview(QFrame):
         painter = QPainter(self)
         rect = self.video_rect()
         painter.setClipRect(rect)
-        painter.drawPixmap(rect.x(), rect.y(), self.checker_pixmap(rect))
+        if self.bg_appearance is not None:
+            painter.fillRect(rect, self.bg_appearance)
+        else:
+            painter.drawPixmap(rect.x(), rect.y(), self.checker_pixmap(rect))
         # Đang Export Video: hình từ ffmpeg vẽ nguyên khung, ẩn ảnh và logo
         live = not self.export_view
         self.draw_layer(painter, rect, "video", self.video_image, "video_scaled", transform=live)
         if live:
             self.draw_layer(painter, rect, "image", self.bg_image, "bg_scaled")
-        if self.key_color_preview is not None:      # Key Color preview: solid color behind the lyrics
-            painter.fillRect(rect, self.key_color_preview)
         if live:
             self.draw_layer(painter, rect, "logo", self.logo_image, "logo_scaled")
+        if live and self.key_color_preview is not None:     # Key Color preview: nằm trên video, image, logo; dưới lyrics
+            painter.fillRect(rect, self.key_color_preview)
         if self.record_mode:
             self.paint_record_cached(painter, rect)
         elif not self.export_view:
@@ -1455,6 +1464,8 @@ video_sink = QVideoSink()
 video_player.setVideoSink(video_sink)
 
 last_video_seek = {"t": 0.0}
+last_video_state_change = {"t": 0.0}     # lúc nhạc vừa play/pause (để video không bị seek giật ngay sau đó)
+RESYNC_MS = 100                          # lệch dưới mức này thì KHÔNG seek lại khi play/pause (seek làm decoder flush -> khựng)
 
 def seek_video(ms):
     _vseeks[0] += 1
@@ -1481,12 +1492,16 @@ def video_held_for_recording():
 def sync_video_state(state):
     if video_player.source().isEmpty():
         return
+    last_video_state_change["t"] = time.perf_counter()
+    off = abs(video_player.position() - player.position())
     if state == QMediaPlayer.PlayingState and not video_held_for_recording():
-        seek_video(player.position())
+        if off > RESYNC_MS:                  # lệch ít thì play luôn, không seek (lúc pause video đã được giữ sát nhạc rồi)
+            seek_video(player.position())
         video_player.play()
     else:
-        video_player.pause()
-        seek_video(player.position())
+        video_player.pause()                 # video đứng ngay frame đang hiện, không nhảy sang frame khác
+        if off > RESYNC_MS:
+            seek_video(player.position())
 
 def sync_video_position(ms):
     if video_player.source().isEmpty() or video_held_for_recording():
@@ -1496,8 +1511,11 @@ def sync_video_position(ms):
         # đang phát: để video tự chạy, chỉ kéo lại khi lệch nhiều VÀ đã quá 1s kể từ lần seek trước
         if drift > 400 and time.perf_counter() - last_video_seek["t"] > 1.0:
             seek_video(ms)
-    elif drift > 20:
-        seek_video(ms)
+    else:
+        # ngay sau khi pause/play: nới ngưỡng để không seek nhích 1 frame; lúc khác (tua, nhích từng frame) vẫn 20ms
+        settling = time.perf_counter() - last_video_state_change["t"] < 0.3
+        if drift > (80 if settling else 20):
+            seek_video(ms)
 
 def finish_video_load():
     video_player.setPlaybackRate(player.playbackRate())
@@ -1592,7 +1610,7 @@ def load_video(path):
     """Nạp video vào preview (không hỏi gì). import_video và mở project đều dùng hàm này."""
     video_init_pending["on"] = True
     video_player.setSource(QUrl.fromLocalFile(path))
-    frame_timer.setInterval(33)          # có video: cập nhật UI ~30Hz thay vì 60Hz cho GUI thread đỡ nghẹt
+    frame_timer.setInterval(1)
     window.statusBar().showMessage(f"Imported video: {path}")
 
 def import_video():
@@ -1654,7 +1672,6 @@ def set_background(path):
     background["path"] = path
     window.video_preview_frame.set_background_image(image)
     remove_image_action.setEnabled(bool(path))
-    update_key_color_availability()      # có ảnh nền thì khoá Key Color để nó không che ảnh
     update_layer_tabs()
     return True
 
@@ -3350,6 +3367,16 @@ def new_project():
     answer = QMessageBox.question(window, "New project", "Start a new project? Unsaved changes will be lost.")
     if answer != QMessageBox.Yes:
         return
+    clear_project("New project")
+
+def close_project():
+    answer = QMessageBox.question(window, "Close project", "Close the current project? Unsaved changes will be lost.")
+    if answer != QMessageBox.Yes:
+        return
+    clear_project("Closed project")
+
+def clear_project(message):
+    """Đưa app về trạng thái trống: New Project và Close Project dùng chung."""
     if rec["on"]:
         stop_recording()
     lyrics.clear()
@@ -3368,15 +3395,14 @@ def new_project():
     audio_track_pending["ask"] = False
     audio_track_pending["restore"] = None
     timeline.update()
-    window.statusBar().showMessage("New project")
+    window.statusBar().showMessage(message)
     reset_settings_history()
 
 # ---------- Key Color (preview + dùng làm màu mặc định khi Export Video Overlay) ----------
 key_color_state = {"color": QColor(0, 255, 0)}
 
 def update_key_color_preview(*args):
-    on = (window.key_color_preview_check.isChecked() and video_player.source().isEmpty()
-          and not background["path"])               # có video/ảnh nền thì không tô màu đè lên
+    on = window.key_color_preview_check.isChecked()       # Key Color luôn dùng được, có video/ảnh hay không cũng vậy
     window.video_preview_frame.set_key_color_preview(key_color_state["color"] if on else None)
 
 def pick_key_color():
@@ -3392,13 +3418,29 @@ window.key_color_button.clicked.connect(pick_key_color)
 window.key_color_preview_check.toggled.connect(update_key_color_preview)
 window.key_color_preview_check.toggled.connect(lambda *a: on_setting_changed())
 
-def update_key_color_availability(*args):
-    has_video = not video_player.source().isEmpty()
-    window.key_color_box.setEnabled(not has_video and not background["path"])   # có video/ảnh: mờ Key Color
-    update_key_color_preview()                              # và gỡ/hiện lại màu key trong preview cho khớp
+update_key_color_preview()                                  # chạy 1 lần lúc mở app
 
-video_player.sourceChanged.connect(update_key_color_availability)
-update_key_color_availability()                             # chạy 1 lần lúc mở app
+# ---------- Transparent Background Appearance ----------
+bg_appearance_state = {"color": QColor(0, 0, 0)}
+
+def update_bg_appearance(*args):
+    custom = window.bg_appearance_combo.currentIndex() == 1       # 0 = Transparent (nền caro), 1 = Custom Color
+    window.bg_appearance_color_button.setEnabled(custom)
+    window.video_preview_frame.set_bg_appearance(bg_appearance_state["color"] if custom else None)
+
+def pick_bg_appearance_color():
+    color = QColorDialog.getColor(bg_appearance_state["color"], window, "Choose Background Color")
+    if color.isValid():
+        bg_appearance_state["color"] = color
+        window.bg_appearance_color_button.setStyleSheet(f"background-color: {color.name()};")
+        update_bg_appearance()
+        on_setting_changed()
+
+window.bg_appearance_color_button.setStyleSheet(f"background-color: {bg_appearance_state['color'].name()};")
+window.bg_appearance_color_button.clicked.connect(pick_bg_appearance_color)
+window.bg_appearance_combo.currentIndexChanged.connect(update_bg_appearance)
+window.bg_appearance_combo.currentIndexChanged.connect(lambda *a: on_setting_changed())
+update_bg_appearance()
 
     # ---------- Basic (dùng chung toàn project) ----------
 basic_spins = {                      # key lưu trong file -> tên widget
@@ -3418,6 +3460,8 @@ def read_basic_settings():
     d["align_mode"] = window.align_mode_box.currentIndex()
     d["key_color"] = key_color_state["color"].name()
     d["key_color_preview"] = window.key_color_preview_check.isChecked()
+    d["bg_appearance"] = window.bg_appearance_combo.currentIndex()
+    d["bg_appearance_color"] = bg_appearance_state["color"].name()
     return d
 
 def apply_basic_settings(d):
@@ -3432,6 +3476,12 @@ def apply_basic_settings(d):
     if "key_color_preview" in d:
         window.key_color_preview_check.setChecked(d["key_color_preview"])
     update_key_color_preview()
+    if "bg_appearance_color" in d:
+        bg_appearance_state["color"] = QColor(d["bg_appearance_color"])
+        window.bg_appearance_color_button.setStyleSheet(f"background-color: {bg_appearance_state['color'].name()};")
+    if "bg_appearance" in d:
+        window.bg_appearance_combo.setCurrentIndex(d["bg_appearance"])
+    update_bg_appearance()
 
     if "align_mode" in d:
         window.align_mode_box.blockSignals(True)       # chặn để khỏi ghi đè X vừa nạp từ file
@@ -3589,6 +3639,7 @@ window.open_project_action.triggered.connect(load_project)
 window.save_project_action.triggered.connect(save_project)
 window.save_project_as_action.triggered.connect(save_project_as)
 window.new_project_action.triggered.connect(new_project)
+window.close_project_action.triggered.connect(close_project)
 
 window.undo_action.triggered.connect(undo) #undo - redo
 window.redo_action.triggered.connect(redo)
@@ -3630,11 +3681,13 @@ def apply_layers(d):
             w.blockSignals(True)
             w.setValue(values[key])
             w.blockSignals(False)
-        opacity_labels[name].setText(f"{values['opacity']}%")
+        opacity_spins[name].blockSignals(True)
+        opacity_spins[name].setValue(values["opacity"])
+        opacity_spins[name].blockSignals(False)
         remember_ratio(name)
     update_layers()
 
-opacity_labels = {}
+opacity_spins = {}                   # tên lớp -> ô nhập số Transparency (đồng bộ với thanh trượt)
 lock_checks = {}                     # tên lớp -> ô "Lock ratio"
 lock_ratio = {}                      # tên lớp -> scale Y / scale X lúc khoá
 
@@ -3655,37 +3708,26 @@ def follow_scale(name, key):
         box.setValue(max(1, round(value)))
         box.blockSignals(False)
 
-for name, title in LAYER_TABS.items():
-    page = QWidget()
-    form = QFormLayout(page)
-    boxes = {}
-    for key, label, low, high in (("x", "X:", -10000, 10000), ("y", "Y:", -10000, 10000),
-                                  ("scale_x", "Scale X (%):", 1, 500), ("scale_y", "Scale Y (%):", 1, 500)):
-        box = QSpinBox()
-        box.setRange(low, high)
-        box.setValue(default_layer()[key])
-        if key == "scale_x":                 # ô khoá tỉ lệ nằm kế bên Scale X
-            check = QCheckBox("Lock ratio")
-            check.toggled.connect(lambda on, n=name: remember_ratio(n))
-            lock_checks[name] = check
-            scale_row = QHBoxLayout()
-            scale_row.addWidget(box, 1)
-            scale_row.addWidget(check)
-            form.addRow(label, scale_row)
-        else:
-            form.addRow(label, box)
-        boxes[key] = box
-    slider = QSlider(Qt.Horizontal)
-    slider.setRange(0, 100)
-    slider.setValue(100)
-    value_label = QLabel("100%")
-    slider.valueChanged.connect(lambda v, lb=value_label: lb.setText(f"{v}%"))
-    row = QHBoxLayout()
-    row.addWidget(slider)
-    row.addWidget(value_label)
-    form.addRow("Transparency:", row)
-    boxes["opacity"] = slider
-    opacity_labels[name] = value_label
+for name in LAYER_TABS:
+    # Các widget đã được vẽ sẵn trong file .ui: <name>_x_box, <name>_y_box, <name>_scale_x_box,
+    # <name>_scale_y_box, <name>_lock_check, <name>_opacity_slider, <name>_opacity_spin, <name>_tab
+    boxes = {
+        "x": getattr(window, f"{name}_x_box"),
+        "y": getattr(window, f"{name}_y_box"),
+        "scale_x": getattr(window, f"{name}_scale_x_box"),
+        "scale_y": getattr(window, f"{name}_scale_y_box"),
+        "opacity": getattr(window, f"{name}_opacity_slider"),
+    }
+    defaults = default_layer()
+    for key in ("x", "y"):                   # x/y mặc định = giữa khung theo độ phân giải hiện tại
+        boxes[key].setValue(defaults[key])
+    opacity_spin = getattr(window, f"{name}_opacity_spin")
+    check = getattr(window, f"{name}_lock_check")
+    check.toggled.connect(lambda on, n=name: remember_ratio(n))
+    lock_checks[name] = check
+    boxes["opacity"].valueChanged.connect(opacity_spin.setValue)     # kéo thanh trượt -> ô số đổi theo
+    opacity_spin.valueChanged.connect(boxes["opacity"].setValue)     # nhập số -> thanh trượt (và preview) đổi theo
+    opacity_spins[name] = opacity_spin
     for key in ("scale_x", "scale_y"):
         boxes[key].valueChanged.connect(lambda v, n=name, k=key: follow_scale(n, k))
     for w in boxes.values():
@@ -3693,8 +3735,7 @@ for name, title in LAYER_TABS.items():
         w.valueChanged.connect(lambda *a: on_setting_changed())
     layer_boxes[name] = boxes
     remember_ratio(name)
-    layer_pages[name] = page
-    window.settings_tab.addTab(page, title)
+    layer_pages[name] = getattr(window, f"{name}_tab")
 
 def update_layer_tabs(*args):
     has = {"video": not video_player.source().isEmpty(),
