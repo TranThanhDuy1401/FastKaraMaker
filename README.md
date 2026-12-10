@@ -17,7 +17,7 @@ Set the start and end time of a word by holding record key (default is Space). T
 - __Character:__
 Character is used to make different colors for lyrics line (for songs with 2 or more singers).
 - __Character Indicator:__
-Shows a line with an indicator to people know whose lyrics it is. Default is a circle with character's color, this can be changed into a custom image.
+Shows an indicator to people know whose lyrics it is. Default is a circle with character's color, this can be changed into a custom image.
 - __Countdown Indicator:__
 Shows a countdown signal for lyrics lines, usually used for first line or after a break.
 - __Manually Adjusting Timing For Lyrics Line:__
