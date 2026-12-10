@@ -21,7 +21,7 @@ Shows a line with an indicator to people know whose lyrics it is. Default is a c
 - __Countdown Indicator:__
 Shows a countdown signal for lyrics lines, usually used for first line or after a break.
 - __Manually Adjusting Timing For Lyrics Line:__
-You can change start-end time of a lyrics word by hovering on its edge inside the timeline.
+You can change start-end time of a lyrics word by hovering on its edge and drag inside the timeline.
 - __Speed Change:__
 Useful for fast songs. Decrease the speed helps you timing the lyrics better.
 - __Import Video:__
