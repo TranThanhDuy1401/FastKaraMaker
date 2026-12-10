@@ -1,5 +1,5 @@
 Package: fastkaramaker
-Version: 0.1.0~beta3
+Version: 0.1.0~beta4
 Architecture: amd64
 Depends: ffmpeg, libxcb-cursor0, libxkbcommon-x11-0, libegl1, libgl1
 Maintainer: Trần Thanh Duy <tranthanhduyst246@gmail.com>

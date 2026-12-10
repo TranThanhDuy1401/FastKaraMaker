@@ -31,9 +31,9 @@
   <url type="vcs-browser">https://github.com/TranThanhDuy1401/FastKaraMaker</url>
 
   <releases>
-    <release version="0.1.0-beta1" date="2026-12-08">
+    <release version="0.1.0~beta4" date="2026-12-10">
       <description>
-        <p>Initial Flatpak build.</p>
+        <p>Added 3 new features and fixes.</p>
       </description>
     </release>
   </releases>
