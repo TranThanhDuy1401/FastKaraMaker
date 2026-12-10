@@ -1,4 +1,4 @@
-name: Test arm64
+name: Build appimage arm64
 on: workflow_dispatch
 jobs:
   test:
