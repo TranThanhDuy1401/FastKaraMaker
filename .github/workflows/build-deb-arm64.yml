@@ -36,7 +36,7 @@ jobs:
           sed -i 's/^Depends:.*/Depends: ffmpeg, libgl1, libegl1, libxkbcommon-x11-0, libxcb-cursor0/' pkgroot/DEBIAN/control
           printf '#!/bin/sh\nexec /usr/lib/fastkaramaker/FastKaraMaker "$@"\n' > pkgroot/usr/bin/fastkaramaker
           chmod 755 pkgroot/usr/bin/fastkaramaker
-          cat pkgroot/DEBIAN/
+          cat pkgroot/DEBIAN/control
 
       - name: Build .deb
         run: |
