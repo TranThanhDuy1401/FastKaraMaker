@@ -22,3 +22,31 @@ jobs:
         run: |
           venv/bin/pyinstaller FastKaraMaker.spec
           ls dist/FastKaraMaker
+
+      - name: Assemble package folder
+        run: |
+          cp -r packaging/debian/pkg pkgroot
+          mkdir -p pkgroot/usr/lib/fastkaramaker
+          cp -r dist/FastKaraMaker/. pkgroot/usr/lib/fastkaramaker/
+          find pkgroot -maxdepth 3 | sort
+
+      - name: Adjust control file and launcher
+        run: |
+          sed -i 's/^Architecture:.*/Architecture: arm64/' pkgroot/DEBIAN/control
+          sed -i 's/^Depends:.*/Depends: ffmpeg, libgl1, libegl1, libxkbcommon-x11-0, libxcb-cursor0/' pkgroot/DEBIAN/control
+          printf '#!/bin/sh\nexec /usr/lib/fastkaramaker/FastKaraMaker "$@"\n' > pkgroot/usr/bin/fastkaramaker
+          chmod 755 pkgroot/usr/bin/fastkaramaker
+          cat pkgroot/DEBIAN/
+
+      - name: Build .deb
+        run: |
+          VERSION=$(grep '^Version:' pkgroot/DEBIAN/control | cut -d' ' -f2)
+          dpkg-deb --root-owner-group --build pkgroot "fastkaramaker_${VERSION}_arm64.deb"
+          dpkg-deb --info "fastkaramaker_${VERSION}_arm64.deb"
+          ls -lh *.deb
+
+      - name: Upload .deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: fastkaramaker-deb-arm64
+          path: "*.deb"
