@@ -1,0 +1,24 @@
+name: Build deb arm64
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1 libegl1 libxkbcommon-x11-0 libxcb-cursor0
+
+      - name: Create venv and install requirements
+        run: |
+          python3 -m venv venv
+          venv/bin/pip install -r requirements-build.txt
+
+      - name: Build with PyInstaller
+        run: |
+          venv/bin/pyinstaller FastKaraMaker.spec
+          ls dist/FastKaraMaker

@@ -1,2 +1,2 @@
 #!/bin/sh
-exec python3 /usr/share/fastkaramaker/main.py "$@"
+exec /usr/lib/fastkaramaker/FastKaraMaker "$@"
