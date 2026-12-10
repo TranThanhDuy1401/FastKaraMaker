@@ -20,7 +20,7 @@ jobs:
 
       - name: Build with PyInstaller
         run: |
-          venv/bin/pyinstaller FastKaraMaker.spec
+          venv/bin/pyinstaller fastkaramaker.spec
           ls dist/FastKaraMaker
 
       - name: Assemble package folder

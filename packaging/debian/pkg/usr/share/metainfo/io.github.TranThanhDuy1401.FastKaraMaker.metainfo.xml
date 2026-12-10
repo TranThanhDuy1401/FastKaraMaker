@@ -31,6 +31,11 @@
   <url type="vcs-browser">https://github.com/TranThanhDuy1401/FastKaraMaker</url>
 
   <releases>
+    <release version="0.1.0~beta5" date="2026-12-10">
+      <description>
+        <p>Fast version changing test</p>
+      </description>
+    </release>
     <release version="0.1.0~beta4" date="2026-12-10">
       <description>
         <p>Added 3 new features and fixes.</p>

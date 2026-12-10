@@ -43,8 +43,11 @@ install -Dm 644 packaging/%{appid}.png %{buildroot}%{_datadir}/icons/hicolor/512
 %{_datadir}/icons/hicolor/512x512/apps/%{appid}.png
 
 %changelog
-* Thu Dec 10 2026 Tran Thanh Duy <tranthanhduyst246@gmail.com> - 0.1.0~beta3-1
-- Initial RPM package
+* Thu Dec 10 2026 Tran Thanh Duy <tranthanhduyst246@gmail.com> - 0.1.0~beta5-1
+- Update to 0.1.0~beta5
 
 * Thu Dec 10 2026 Tran Thanh Duy <tranthanhduyst246@gmail.com> - 0.1.0~beta4-1
 - Update to 0.1.0~beta4
+
+* Thu Dec 10 2026 Tran Thanh Duy <tranthanhduyst246@gmail.com> - 0.1.0~beta3-1
+- Initial RPM package
