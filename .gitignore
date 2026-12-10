@@ -3,7 +3,6 @@ venv/
 __pycache__/
 build/
 dist/
-FastKaraMaker.spec
 .flatpak-builder/
 build-dir/
 repo/
