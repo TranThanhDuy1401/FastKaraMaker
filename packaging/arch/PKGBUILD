@@ -15,7 +15,6 @@ package() {
   cd "$srcdir/FastKaraMaker-${_tag#v}"
 
   install -d "$pkgdir/usr/share/$pkgname"
-  install -m644 main.py overlay_formats.py video_export.py karaoke-maker-ui.ui
   install -m644 main.py overlay_formats.py video_export.py karaoke-maker-ui.ui about-logo.png \
     "$pkgdir/usr/share/$pkgname/"
   install -Dm755 "$srcdir/fastkaramaker" "$pkgdir/usr/bin/fastkaramaker"
