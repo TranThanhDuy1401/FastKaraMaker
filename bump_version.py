@@ -42,6 +42,15 @@ def edit(path: Path, pattern: str, repl: str, label: str = "") -> None:
         path.write_text(new, encoding="utf-8")
 
 
+def bump_main(ver: str) -> None:
+    """Sua APP_VERSION trong main.py (so hien trong hop About)."""
+    f = ROOT / "main.py"
+    if not f.exists():
+        return
+    print(f"- {f.relative_to(ROOT)}")
+    edit(f, r'^APP_VERSION = "[^"]*"', f'APP_VERSION = "{ver}"', "APP_VERSION")
+
+
 def bump_debian(deb: str) -> None:
     f = PKG / "debian/pkg/DEBIAN/control"
     if not f.exists():
@@ -127,6 +136,7 @@ def main() -> int:
     print(f"Version {ver}  (tag {tag}, deb/rpm {deb}, arch {arch})\n")
     (ROOT / "VERSION").write_text(ver + "\n", encoding="utf-8")
     print("- VERSION")
+    bump_main(ver)
     bump_debian(deb)
     bump_metainfo(deb, iso, note)
     bump_fedora(tag, ver, deb, rpm_date)

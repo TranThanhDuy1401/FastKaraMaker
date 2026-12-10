@@ -748,6 +748,9 @@ class VideoPreview(QFrame):
 
 
 # ---------- Khởi động app và nạp giao diện ----------
+APP_NAME = "FastKaraMaker"
+APP_VERSION = "0.1.1-beta1"      # mỗi lần ra bản mới chỉ cần sửa dòng này
+
 app = QApplication(sys.argv)
 app.setApplicationName("FastKaraMaker")
 app.setDesktopFileName("io.github.TranThanhDuy1401.FastKaraMaker")
@@ -1750,6 +1753,50 @@ import_image_action.triggered.connect(import_image)
 remove_image_action.triggered.connect(remove_image_with_undo)
 import_logo_action.triggered.connect(import_logo)
 remove_logo_action.triggered.connect(remove_logo_with_undo)
+
+# ---------- Menu About ----------
+def show_about():
+    dialog = QDialog(window)                        # cửa sổ nhỏ, nằm trên cửa sổ chính
+    dialog.setWindowTitle(f"About {APP_NAME}")
+    dialog.setMinimumWidth(380)                     # hộp không được hẹp hơn 380 px
+    layout = QVBoxLayout(dialog)                    # xếp các thứ từ trên xuống dưới
+
+    logo_pixmap = QPixmap(str(APP_DIR / "about-logo.png"))   # file ảnh nằm cạnh main.py, giống file .ui
+    if not logo_pixmap.isNull():                    # chỉ hiện logo khi đọc được ảnh (không có thì bỏ qua, app vẫn chạy)
+        logo_pixmap = logo_pixmap.scaled(96, 96, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        logo_label = QLabel()
+        logo_label.setPixmap(logo_pixmap)
+        logo_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(logo_label)
+
+    name_label = QLabel(APP_NAME)
+    name_font = name_label.font()                   # lấy font đang dùng...
+    name_font.setPointSize(20)                      # ...làm to lên 20...
+    name_font.setBold(True)                         # ...và in đậm
+    name_label.setFont(name_font)                   # gắn font mới trở lại cho dòng chữ
+    name_label.setAlignment(Qt.AlignCenter)         # căn giữa
+
+    version_label = QLabel(f"Version {APP_VERSION}")
+    version_label.setAlignment(Qt.AlignCenter)
+
+    description_label = QLabel("A tool for making karaoke lyrics timing and subtitle files")
+    description_label.setAlignment(Qt.AlignCenter)
+    description_label.setWordWrap(True)             # chữ dài quá thì tự xuống dòng
+
+    author_label = QLabel("Author: Trần Thanh Duy")
+    author_label.setAlignment(Qt.AlignCenter)
+
+    layout.addWidget(name_label)
+    layout.addWidget(version_label)
+    layout.addSpacing(10)                           # chừa một khoảng trống 10 px
+    layout.addWidget(description_label)
+    layout.addSpacing(10)
+    layout.addWidget(author_label)
+    dialog.exec()                                   # hiện lên và chờ người dùng đóng lại
+
+about_menu = window.menuBar().addMenu("About")      # thêm menu "About" vào cuối thanh menu (sau Edit)
+about_action = about_menu.addAction(f"About {APP_NAME}")
+about_action.triggered.connect(show_about)          # bấm vào thì gọi hàm show_about
 
 def toggle_play(): # Hàm cho phím cách, Play-Pause
     if player.playbackState() == QMediaPlayer.PlayingState:

@@ -1,7 +1,7 @@
-%global upstream_tag v0.1.0-beta4
+%global upstream_tag v0.1.1-beta1
 %global appid io.github.TranThanhDuy1401.FastKaraMaker
 Name:           fastkaramaker
-Version:        0.1.0~beta4
+Version:        0.1.1~beta1
 Release:        1%{?dist}
 Summary:        Karaoke lyrics timing and video overlay maker
 License:        GPL-3.0-or-later
@@ -19,11 +19,12 @@ music, preview them live, and export subtitles (.srt, .ass) or a video
 overlay for editors such as Shotcut, Kdenlive and DaVinci Resolve.
 
 %prep
-%autosetup -n FastKaraMaker-0.1.0-beta4
+%autosetup -n FastKaraMaker-0.1.1-beta1
 
 %install
 install -d %{buildroot}%{_datadir}/fastkaramaker
 install -m 644 main.py overlay_formats.py video_export.py karaoke-maker-ui.ui %{buildroot}%{_datadir}/fastkaramaker/
+install -m 644 main.py overlay_formats.py video_export.py karaoke-maker-ui.ui about-logo.png %{buildroot}%{_datadir}/fastkaramaker/
 install -d %{buildroot}%{_bindir}
 cat > %{buildroot}%{_bindir}/fastkaramaker << 'EOF'
 #!/bin/sh
@@ -43,6 +44,9 @@ install -Dm 644 packaging/%{appid}.png %{buildroot}%{_datadir}/icons/hicolor/512
 %{_datadir}/icons/hicolor/512x512/apps/%{appid}.png
 
 %changelog
+* Thu Dec 10 2026 Tran Thanh Duy <tranthanhduyst246@gmail.com> - 0.1.1~beta1-1
+- Update to 0.1.1~beta1
+
 * Thu Dec 10 2026 Tran Thanh Duy <tranthanhduyst246@gmail.com> - 0.1.0~beta5-1
 - Update to 0.1.0~beta5
 

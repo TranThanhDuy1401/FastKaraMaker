@@ -12,6 +12,7 @@ jobs:
       - run: |
           pyinstaller --noconfirm --onedir --windowed --name FastKaraMaker \
             --add-data "karaoke-maker-ui.ui:." \
+            --add-data "about-logo.png:." \
             main.py
       - run: ls dist/FastKaraMaker
       - run: |
