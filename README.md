@@ -2,6 +2,7 @@
 A program that helps:
 - Creating karaoke videos quickly
 - Creating lyric overlays quickly to import into other video editing programs.
+- Creating .ass files and .srt files
 
 ![screenshot1](screenshots/FastKaraMaker_SS1.png)
 ![screenshot1](screenshots/FastKaraMaker_SS2.png)
