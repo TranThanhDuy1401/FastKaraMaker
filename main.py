@@ -141,7 +141,6 @@ class VideoPreview(QFrame):
         self.layers = {}                  # "video"/"image"/"logo" -> x, y, scale_x, scale_y, opacity
         self.export_view = False          # True khi đang Export Video: hình video+lyrics lấy từ ffmpeg, không tự vẽ lyrics nữa
         self.key_color_preview = None     # QColor = vẽ màu Key Color phía sau lyrics; None = tắt
-        self.bg_appearance = None         # QColor = thay nền caro (nền trong suốt) bằng màu này; None = giữ nền caro
         self.video_scaled = None          # frame đã co sẵn theo kích thước preview (chỉ co 1 lần mỗi frame, không co mỗi lần repaint)
         self.path_cache = {}
         self.line_pixmap_cache = {}     # cache QPixmap (unsung, sung) theo chữ/style/tỉ lệ để không fillPath lại mỗi frame
@@ -455,11 +454,6 @@ class VideoPreview(QFrame):
             self.checker_size = size
         return self.checker
 
-    def set_bg_appearance(self, color):
-        # color = QColor -> vẽ nền trong suốt bằng màu này thay cho nền caro (chỉ ảnh hưởng preview); None -> nền caro
-        self.bg_appearance = QColor(color) if color is not None else None
-        self.update()
-
     def set_key_color_preview(self, color):
         # color = QColor -> fill the video area with it (behind the lyrics); None -> off
         self.key_color_preview = QColor(color) if color is not None else None
@@ -510,10 +504,7 @@ class VideoPreview(QFrame):
         painter = QPainter(self)
         rect = self.video_rect()
         painter.setClipRect(rect)
-        if self.bg_appearance is not None:
-            painter.fillRect(rect, self.bg_appearance)
-        else:
-            painter.drawPixmap(rect.x(), rect.y(), self.checker_pixmap(rect))
+        painter.drawPixmap(rect.x(), rect.y(), self.checker_pixmap(rect))
         # Đang Export Video: hình từ ffmpeg vẽ nguyên khung, ẩn ảnh và logo
         live = not self.export_view
         self.draw_layer(painter, rect, "video", self.video_image, "video_scaled", transform=live)
@@ -3420,9 +3411,12 @@ def close_project():
     answer = QMessageBox.question(window, "Close project", "Close the current project? Unsaved changes will be lost.")
     if answer != QMessageBox.Yes:
         return
-    clear_project("Closed project")
+    if rec["on"]:
+        stop_recording()                             # dừng record trước, để ảnh chụp không dính block đang vẽ dở
+    push_full_undo()                                 # chụp TOÀN BỘ project vào undo, rồi mới dọn
+    clear_project("Closed project", keep_history=True)
 
-def clear_project(message):
+def clear_project(message, keep_history=False):
     """Đưa app về trạng thái trống: New Project và Close Project dùng chung."""
     if rec["on"]:
         stop_recording()
@@ -3443,7 +3437,11 @@ def clear_project(message):
     audio_track_pending["restore"] = None
     timeline.update()
     window.statusBar().showMessage(message)
-    reset_settings_history()
+    if keep_history:                                 # Close Project: giữ lịch sử để còn Undo
+        settings_hist["last"] = 0.0
+        sync_settings_baseline()
+    else:                                            # New Project: xoá sạch lịch sử như cũ
+        reset_settings_history()
 
 # ---------- Key Color (preview + dùng làm màu mặc định khi Export Video Overlay) ----------
 key_color_state = {"color": QColor(0, 255, 0)}
@@ -3467,28 +3465,6 @@ window.key_color_preview_check.toggled.connect(lambda *a: on_setting_changed())
 
 update_key_color_preview()                                  # chạy 1 lần lúc mở app
 
-# ---------- Transparent Background Appearance ----------
-bg_appearance_state = {"color": QColor(0, 0, 0)}
-
-def update_bg_appearance(*args):
-    custom = window.bg_appearance_combo.currentIndex() == 1       # 0 = Transparent (nền caro), 1 = Custom Color
-    window.bg_appearance_color_button.setEnabled(custom)
-    window.video_preview_frame.set_bg_appearance(bg_appearance_state["color"] if custom else None)
-
-def pick_bg_appearance_color():
-    color = QColorDialog.getColor(bg_appearance_state["color"], window, "Choose Background Color")
-    if color.isValid():
-        bg_appearance_state["color"] = color
-        window.bg_appearance_color_button.setStyleSheet(f"background-color: {color.name()};")
-        update_bg_appearance()
-        on_setting_changed()
-
-window.bg_appearance_color_button.setStyleSheet(f"background-color: {bg_appearance_state['color'].name()};")
-window.bg_appearance_color_button.clicked.connect(pick_bg_appearance_color)
-window.bg_appearance_combo.currentIndexChanged.connect(update_bg_appearance)
-window.bg_appearance_combo.currentIndexChanged.connect(lambda *a: on_setting_changed())
-update_bg_appearance()
-
     # ---------- Basic (dùng chung toàn project) ----------
 basic_spins = {                      # key lưu trong file -> tên widget
     "res_w": "width_res_sbox_2",
@@ -3507,8 +3483,6 @@ def read_basic_settings():
     d["align_mode"] = window.align_mode_box.currentIndex()
     d["key_color"] = key_color_state["color"].name()
     d["key_color_preview"] = window.key_color_preview_check.isChecked()
-    d["bg_appearance"] = window.bg_appearance_combo.currentIndex()
-    d["bg_appearance_color"] = bg_appearance_state["color"].name()
     return d
 
 def apply_basic_settings(d):
@@ -3523,12 +3497,6 @@ def apply_basic_settings(d):
     if "key_color_preview" in d:
         window.key_color_preview_check.setChecked(d["key_color_preview"])
     update_key_color_preview()
-    if "bg_appearance_color" in d:
-        bg_appearance_state["color"] = QColor(d["bg_appearance_color"])
-        window.bg_appearance_color_button.setStyleSheet(f"background-color: {bg_appearance_state['color'].name()};")
-    if "bg_appearance" in d:
-        window.bg_appearance_combo.setCurrentIndex(d["bg_appearance"])
-    update_bg_appearance()
 
     if "align_mode" in d:
         window.align_mode_box.blockSignals(True)       # chặn để khỏi ghi đè X vừa nạp từ file
@@ -3605,6 +3573,27 @@ def push_media_undo(state=None):
         history["undo"].pop(0)
     history["redo"].clear()
 
+def full_state():
+    """Chụp TOÀN BỘ project (lyrics, blocks, settings + video, nhạc, ảnh, logo + đường dẫn file .fkp)."""
+    return {
+        "full": True,                                # khoá "full" để undo() nhận ra bước này
+        "snap": take_snapshot(),
+        "media": media_state(),
+        "path": project["path"],
+    }
+
+def apply_full_state(entry):
+    """Đưa toàn bộ project về đúng trạng thái đã chụp bằng full_state()."""
+    restore_snapshot(entry["snap"])
+    apply_media_state(entry["media"])
+    project["path"] = entry["path"]
+
+def push_full_undo():
+    history["undo"].append(full_state())
+    if len(history["undo"]) > HISTORY_LIMIT:
+        history["undo"].pop(0)
+    history["redo"].clear()
+
 def push_undo():
     history["undo"].append(take_snapshot())
     if len(history["undo"]) > HISTORY_LIMIT:
@@ -3616,7 +3605,10 @@ def undo():
     if rec["on"] or not history["undo"]:
         return
     entry = history["undo"].pop()
-    if entry.get("media"):                           # bước đổi video/ảnh nền
+    if entry.get("full"):                            # bước Close Project
+        history["redo"].append({"reclose": True})    # redo chỉ cần biết "đóng project lại"
+        apply_full_state(entry)
+    elif entry.get("media"):                         # bước đổi video/ảnh nền
         history["redo"].append(media_state())
         apply_media_state(entry)
     else:                                            # bước thường: lyrics, blocks, settings
@@ -3628,7 +3620,10 @@ def redo():
     if rec["on"] or not history["redo"]:
         return
     entry = history["redo"].pop()
-    if entry.get("media"):
+    if entry.get("reclose"):                         # redo của Close Project: đóng lại
+        history["undo"].append(full_state())         # chụp project hiện tại để còn undo tiếp
+        clear_project("Closed project", keep_history=True)
+    elif entry.get("media"):
         history["undo"].append(media_state())
         apply_media_state(entry)
     else:
