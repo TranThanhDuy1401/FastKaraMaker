@@ -9,6 +9,8 @@ build-dir/
 repo/
 *.AppImage
 *.pkg.tar.zst
+*.deb
+*.rpm
 FastKaraMaker.AppDir/usr/
 packaging/arch/src/
 packaging/arch/pkg/
