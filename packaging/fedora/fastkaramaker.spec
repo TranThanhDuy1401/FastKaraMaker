@@ -19,7 +19,7 @@ music, preview them live, and export subtitles (.srt, .ass) or a video
 overlay for editors such as Shotcut, Kdenlive and DaVinci Resolve.
 
 %prep
-%autosetup -n FastKaraMaker-0.1.0.beta4
+%autosetup -n FastKaraMaker-0.1.0-beta4
 
 %install
 install -d %{buildroot}%{_datadir}/fastkaramaker
