@@ -40,3 +40,6 @@ The program can export .ass file with the right timing for lyrics (maybe 90%). T
 
 - __.SRT Export:__
 The core features of this program also helps you create subtitles file also. Usually, this should be use with "line by line" record mode (word by word is still fine, but unnecessary).
+
+# Note
+- .deb files are bigger than .rpm (Fedora) and .pkg.tar.zst (Arch). The reason is in Debian 12 and some debian-based distros, there are no necessary dependencies can be installed. The dependencies are built inside the .deb files instead.
