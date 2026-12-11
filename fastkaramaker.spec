@@ -32,6 +32,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon='packaging/windows/FastKaraMaker.ico',
 )
 coll = COLLECT(
     exe,
