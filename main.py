@@ -809,7 +809,7 @@ class VideoPreview(QFrame):
 
 # ---------- Khởi động app và nạp giao diện ----------
 APP_NAME = "FastKaraMaker"
-APP_VERSION = "0.1.1-beta1"      # mỗi lần ra bản mới chỉ cần sửa dòng này
+APP_VERSION = "0.1.1-beta1"
 
 app = QApplication(sys.argv)
 app.setApplicationName("FastKaraMaker")
@@ -819,6 +819,12 @@ if not _theme_icon.isNull():
     app.setWindowIcon(_theme_icon)
 
 APP_DIR = Path(__file__).resolve().parent
+
+# Windows không có icon theme như Linux: nếu chưa có icon thì lấy từ file FastKaraMaker.ico đi kèm app
+_icon_file = APP_DIR / "FastKaraMaker.ico"
+if app.windowIcon().isNull() and _icon_file.exists():
+    app.setWindowIcon(QIcon(str(_icon_file)))
+
 ui_path = APP_DIR / "karaoke-maker-ui.ui"
 
 ui_file = QFile(str(ui_path))
@@ -827,6 +833,7 @@ ui_file.open(QFile.ReadOnly)
 ui_loader = QUiLoader()
 ui_loader.registerCustomWidget(VideoPreview)
 window = ui_loader.load(ui_file)
+window.setWindowTitle(APP_NAME)                 # file .ui đặt tên cửa sổ là "MainWindow", đổi lại thành tên app
 print(type(window.video_preview_frame))
 ui_file.close()
 
