@@ -8,7 +8,6 @@ from pathlib import Path
 
 # ---------- Cài đặt lưu ra file (phải đọc TRƯỚC khi import PySide6) ----------
 # File nằm ở: <thư mục config>/FastKaraMaker/settings.json
-#   - chạy trong Flatpak: ~/.var/app/io.github.TranThanhDuy1401.FastKaraMaker/config/FastKaraMaker/settings.json
 #   - chạy bình thường:   ~/.config/FastKaraMaker/settings.json
 def settings_path():
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
