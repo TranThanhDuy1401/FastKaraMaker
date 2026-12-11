@@ -162,27 +162,25 @@ class VideoPreview(QFrame):
         self.style_provider = None
         self.rtl = False
 
-        self.cd_x = 640
-        self.cd_y = 540
-        self.cd_size = 60
-        self.cd_fill = QColor(255, 255, 255)
-        self.cd_stroke = QColor(0, 0, 0)
-        self.cd_stroke_w = 2
-        self.cd_visible = 0        # số chấm đang hiện
-        self.cd_total = 3          # tổng số chấm (để biết chỗ của từng chấm)
-        self.cd_alpha = 1.0
+        # Countdown Signal: [Line 1, Line 2], mỗi line có style riêng (xem default_cd_style)
+        self.cd_styles = [self.default_cd_style(), self.default_cd_style()]
+        self.cd_active = []        # countdown đang hiện: mỗi phần tử {row, visible, total, alpha, last_alpha, text}
 
-        self.cd_last_alpha = 1.0   # độ mờ riêng của chấm cuối (dùng cho Fade)
-
-        self.cd_use_char = False   # True = lấy màu theo character của dòng
-        self.cd_pixmap = None
-        self.cd_row = 0            # dòng đang có countdown signal
-        
         self.ci_provider = None    # hàm (row) -> True nếu dòng đó có Character Indicator
         self.ci_size = 40
         self.ci_stroke_w = 2
         self.ci_pixmap = None
         self.ci_pix_cache = {}      # path -> QPixmap, cho CI của các character không phải cái đang chọn
+
+    @staticmethod
+    def default_cd_style():
+        return {"x": 640, "y": 540, "size": 60,
+                "fill": QColor(255, 255, 255), "stroke": QColor(0, 0, 0), "stroke_w": 2,
+                "use_char": False,       # True = lấy màu theo character của dòng
+                "mode": 0,               # 0 = Default (chấm tròn), 1 = Custom Image, 2 = Countdown Numbers
+                "pixmap": None,          # ảnh của Custom Image
+                "direction": 0,          # 0 = Left to Right (chấm biến mất từ trái), 1 = Right to Left (từ phải)
+                "font": "Noto Sans", "font_size": 32, "bold": False, "italic": False}   # chữ số của Countdown Numbers
 
     def video_rect(self):
         scale = min(self.width() / self.video_w, self.height() / self.video_h)
@@ -385,14 +383,9 @@ class VideoPreview(QFrame):
     def set_record_pieces(self, index, pieces):
         self.rec_pieces[index] = pieces    
 
-    def set_countdown_style(self, x, y, size, fill, stroke, stroke_w, use_char):
-        self.cd_x, self.cd_y, self.cd_size = x, y, size
-        self.cd_fill, self.cd_stroke, self.cd_stroke_w = fill, stroke, stroke_w
-        self.cd_use_char = use_char
-        self.update()
-
-    def set_countdown_pixmap(self, pixmap):
-        self.cd_pixmap = pixmap
+    def set_countdown_style(self, line, style):
+        # line 0 = Line 1, line 1 = Line 2
+        self.cd_styles[line] = dict(style)
         self.update()
 
     def set_ci_style(self, size, stroke_w):
@@ -404,12 +397,9 @@ class VideoPreview(QFrame):
         self.ci_pixmap = pixmap
         self.update()    
 
-    def set_countdown(self, visible, total, alpha, row, last_alpha=1.0):
-        self.cd_visible = visible
-        self.cd_total = total
-        self.cd_alpha = alpha
-        self.cd_row = row
-        self.cd_last_alpha = last_alpha    
+    def set_countdowns(self, active):
+        # active = list các countdown đang hiện (mỗi cái là dict: row, visible, total, alpha, last_alpha, text)
+        self.cd_active = list(active)
 
     def align_offset(self, index, metrics, text):
         width = metrics.horizontalAdvance(text)
@@ -527,7 +517,8 @@ class VideoPreview(QFrame):
             lines.append((text, self.alphas[index], size, tuple(self.rec_pieces[index])))
         colors = tuple(c.rgba() for c in self.rec_colors)
         return (rect.width(), rect.height(), ratio, self.video_w, self.video_h, self.rec_x,
-                tuple(self.rec_y), colors, tuple(lines), self.cd_visible, self.cd_alpha)
+                tuple(self.rec_y), colors, tuple(lines),
+                tuple((c["row"], c["visible"], c["alpha"]) for c in self.cd_active))
 
     def paint_record_cached(self, painter, rect):
         ratio = self.devicePixelRatioF()
@@ -648,34 +639,103 @@ class VideoPreview(QFrame):
                 painter.drawPixmap(QPointF(x0, y0), sung_pix)
             painter.restore()
 
-        if self.cd_visible > 0 and self.cd_alpha > 0:
-            fill = self.cd_fill
-            if self.cd_use_char:
-                fill = self.style_of_row(self.cd_row)["sung_fill"]
+        self.paint_countdowns(painter, rect, scale)
+
+    def countdown_fill(self, st, row):
+        return self.style_of_row(row)["sung_fill"] if st["use_char"] else st["fill"]
+
+    def countdown_anchor(self, line, st, rect, scale, radius, border):
+        """Trả về (hàm tâm_x(i, n_slot), cy) của countdown ở line này, tính bằng pixel màn hình.
+        Line 1: X, Y là toạ độ cố định (chấm đầu tiên nằm ở X).
+        Line 2: bám theo câu ĐANG hiện ở ngăn 2 (câu cũ nếu nó chưa mờ, câu mới khi đã đổi), nằm ở phía trước chữ:
+        Left to Right = bên trái chữ, Right to Left = bên phải chữ. X = khoảng cách tới chữ, Y = lệch so với giữa dòng chữ."""
+        spacing = st["size"] * 1.5 * scale
+        if line == 0:
+            cy = rect.y() + st["y"] * scale
+            return (lambda i, n: rect.x() + st["x"] * scale + i * spacing), cy
+        text, lx, ly = self.lines[1]
+        rs = self.style_of_row(self.line_rows[1])
+        font = QFont(rs["font"])
+        font.setPixelSize(max(1, int(rs["size"] * scale)))
+        font.setBold(rs["bold"])
+        font.setItalic(rs.get("italic", False))
+        font.setHintingPreference(QFont.PreferNoHinting)
+        metrics = QFontMetricsF(font)
+        aspect_x = rs["aspect"] / 100
+        left = rect.x() + lx * scale + self.align_offset(1, metrics, text) * aspect_x      # mép trái chữ
+        right = left + metrics.horizontalAdvance(text) * aspect_x                           # mép phải chữ
+        cy = rect.y() + ly * scale - (metrics.capHeight() or metrics.ascent() * 0.7) / 2 + st["y"] * scale
+        if st["direction"] == 0:
+            last_cx = left - st["x"] * scale - radius - border                              # tâm chấm ngoài cùng bên phải
+            return (lambda i, n: last_cx - (n - 1 - i) * spacing), cy
+        first_cx = right + st["x"] * scale + radius + border                                # tâm chấm đầu tiên bên trái
+        return (lambda i, n: first_cx + i * spacing), cy
+
+    def paint_countdowns(self, painter, rect, scale):
+        for cd in self.cd_active:
+            visible, total, alpha, last_alpha = cd["visible"], cd["total"], cd["alpha"], cd["last_alpha"]
+            if visible <= 0 or alpha <= 0:
+                continue
+            row = cd["row"]
+            line = row % 2                                   # row chẵn = Line 1, row lẻ = Line 2
+            st = self.cd_styles[line]
+            if line == 1:
+                # Line 2 đi cùng câu ở ngăn 2: câu đó mờ thì countdown mờ theo, câu mới hiện thì countdown hiện chung
+                if not self.lines[1][0] or self.alphas[1] <= 0:
+                    continue
+                alpha *= self.alphas[1]
+            numbers = st["mode"] == 2
+            fill = self.countdown_fill(st, row)
+            radius = st["size"] * scale / 2
+            border = st["stroke_w"] * scale
+            center_x, cy = self.countdown_anchor(line, st, rect, scale, radius, border)
             painter.save()
-            radius = self.cd_size * scale / 2
-            border = self.cd_stroke_w * scale
-            spacing = self.cd_size * 1.5
-            pix = self.cd_pixmap
+            if numbers:
+                # 1 hình tròn duy nhất; số đổi thẳng (không fade giữa các số), chỉ fade in lúc hiện và fade out lúc hết
+                painter.setOpacity(alpha * (last_alpha if visible == 1 else 1.0))
+                cx = center_x(0, 1)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(st["stroke"])
+                painter.drawEllipse(QPointF(cx, cy), radius + border, radius + border)
+                painter.setBrush(fill)
+                painter.drawEllipse(QPointF(cx, cy), radius, radius)
+                font = QFont(st["font"])
+                font.setPixelSize(max(1, int(st["font_size"] * scale)))
+                font.setBold(st["bold"])
+                font.setItalic(st["italic"])
+                font.setHintingPreference(QFont.PreferNoHinting)
+                digits = str(visible)
+                box = QFontMetricsF(font).tightBoundingRect(digits)
+                painter.setFont(font)
+                painter.setPen(st["stroke"])                 # chữ số dùng màu Stroke color
+                painter.drawText(QPointF(cx - box.center().x(), cy - box.center().y()), digits)
+                painter.restore()
+                continue
+            pix = st["pixmap"] if st["mode"] == 1 else None
             if pix is not None:
                 painter.setRenderHint(QPainter.SmoothPixmapTransform)
-                side = self.cd_size * scale
+                side = st["size"] * scale
                 factor = min(side / pix.width(), side / pix.height())
                 target_w = pix.width() * factor
                 target_h = pix.height() * factor
-            for i in range(self.cd_visible):
-                dot_alpha = self.cd_alpha
-                if i == self.cd_visible - 1:              # chấm cuối cùng (đang biến mất)
-                    dot_alpha *= self.cd_last_alpha
+            if st["direction"] == 0:                         # Left to Right: chấm bên trái biến mất trước
+                slots = range(total - visible, total)
+                vanishing = total - visible
+            else:                                            # Right to Left: chấm bên phải biến mất trước
+                slots = range(visible)
+                vanishing = visible - 1
+            for i in slots:
+                dot_alpha = alpha
+                if i == vanishing:                           # chấm đang biến mất
+                    dot_alpha *= last_alpha
                 painter.setOpacity(dot_alpha)
-                cx = rect.x() + (self.cd_x + i * spacing) * scale
-                cy = rect.y() + self.cd_y * scale
+                cx = center_x(i, total)
                 if pix is not None:
                     target = QRectF(cx - target_w / 2, cy - target_h / 2, target_w, target_h)
                     painter.drawPixmap(target, pix, QRectF(pix.rect()))
                     continue
                 painter.setPen(Qt.NoPen)
-                painter.setBrush(self.cd_stroke)
+                painter.setBrush(st["stroke"])
                 painter.drawEllipse(QPointF(cx, cy), radius + border, radius + border)
                 painter.setBrush(fill)
                 painter.drawEllipse(QPointF(cx, cy), radius, radius)
@@ -701,9 +761,9 @@ class VideoPreview(QFrame):
                 else:
                     states.append(0)
             parts.append((index, text, self.alphas[index], self.line_rows[index], tuple(states), moving))
-        if self.cd_visible > 0 and self.cd_alpha > 0:    # same test as paint_scene: countdown dots are drawn
-            parts.append(("cd", self.cd_visible, self.cd_total, self.cd_alpha, self.cd_last_alpha,
-                          getattr(self, "cd_row", 0)))
+        for cd in self.cd_active:                        # same test as paint_countdowns: this countdown is drawn
+            if cd["visible"] > 0 and cd["alpha"] > 0:
+                parts.append(("cd", cd["row"], cd["visible"], cd["total"], cd["alpha"], cd["last_alpha"]))
         return (self.video_w, self.video_h, bg, tuple(parts))
 
     def clear_frame_cache(self):
@@ -3125,8 +3185,9 @@ def overlay_text_colors():
     for settings in characters.values():
         for key in ("unsung_fill", "unsung_stroke", "sung_fill", "sung_stroke"):
             colors.append(QColor(settings[key]))
-    colors.append(QColor(cd_style["fill"]))
-    colors.append(QColor(cd_style["stroke"]))
+    for cd in cd_colors:
+        colors.append(QColor(cd["fill"]))
+        colors.append(QColor(cd["stroke"]))
     return colors
 
 def overlay_duration():
@@ -4017,12 +4078,18 @@ def has_signal(row):
 
 CD_END_GAP = 0.5    # chấm cuối biến mất trước lúc hát bao nhiêu giây
 
-def signal_lead():
-    return window.cd_count_sbox.value() + window.cd_duration_sbox.value() / 1000 + CD_END_GAP    
+CD_PREFIXES = ("cd", "cd2")          # tiền tố widget: Line 1 = cd_*, Line 2 = cd2_*
+
+def cd_w(line, name):
+    return getattr(window, f"{CD_PREFIXES[line]}_{name}")
+
+def signal_lead(row):
+    line = row % 2                   # row chẵn = Line 1, row lẻ = Line 2
+    return cd_w(line, "count_sbox").value() + cd_w(line, "duration_sbox").value() / 1000 + CD_END_GAP
 
 def appear_time(row, starts):
     if has_signal(row):
-        return starts[row] - signal_lead()
+        return starts[row] - signal_lead(row)
     return starts[row] - pre_roll()    
 
 
@@ -4143,12 +4210,14 @@ def row_segments(row):
     return full, segments    
 
 def countdown_state(now, starts, ends):
-    """Trả về (số chấm đang hiện, tổng số chấm, độ mờ cả nhóm, dòng có signal, độ mờ chấm cuối)."""
-    total = window.cd_count_sbox.value()
-    fade = window.cd_transition_box.currentIndex() == 1      # 0 = None, 1 = Fade
-    for row in starts:
+    """Trả về list các countdown đang hiện (mỗi cái: row, visible, total, alpha, last_alpha, text)."""
+    active = []
+    for row in sorted(starts):
         if not has_signal(row):
             continue
+        line = row % 2
+        total = cd_w(line, "count_sbox").value()
+        fade = cd_w(line, "transition_box").currentIndex() == 1      # 0 = None, 1 = Fade
         t_in = appear_time(row, starts)      # countdown tự bắt đầu trước lúc hát signal_lead() giây, không phụ thuộc lúc dòng lyrics hiện
         end = starts[row] - CD_END_GAP
         if not (t_in <= now < end):
@@ -4161,8 +4230,9 @@ def countdown_state(now, starts, ends):
         else:
             alpha = 1.0
             last_alpha = 1.0
-        return visible, total, alpha, row, last_alpha
-    return 0, total, 1.0, 0, 1.0
+        active.append({"row": row, "visible": visible, "total": total,
+                       "alpha": alpha, "last_alpha": last_alpha})
+    return active
 
 def record_rows():                       #hàm xử lí khi trong record mode
     units = rec["units"]
@@ -4202,8 +4272,7 @@ def show_time(now, starts, ends):
         preview.set_line(i, text, segments)
         preview.set_line_row(i, row)
         preview.set_alpha(i, alpha)
-    visible, total, alpha, cd_row, last_alpha = countdown_state(now, starts, ends)
-    preview.set_countdown(visible, total, alpha, cd_row, last_alpha)
+    preview.set_countdowns(countdown_state(now, starts, ends))
     preview.set_time(now)
 
 @timed("refresh_text")
@@ -4224,7 +4293,7 @@ def refresh_preview_text(*args):
             preview.set_line_row(i, row + i)
             preview.set_alpha(i, 1.0)
             preview.set_record_pieces(i, pieces)
-        preview.set_countdown(0, window.cd_count_sbox.value(), 1.0, 0, 1.0)
+        preview.set_countdowns([])
         preview.set_time(now)
         return
     starts, ends = row_times()
@@ -4240,76 +4309,89 @@ window.step_out_sbox_2.valueChanged.connect(refresh_preview_text)
 #player.positionChanged.connect(refresh_preview_text)
 refresh_preview_text()
 
-cd_style = {"fill": QColor(255, 255, 255), "stroke": QColor(0, 0, 0)}
-cd_color_buttons = {"fill": window.cd_color_button, "stroke": window.cd_stroke_button}
-
-cd_image = {"path": "", "pixmap": None}
+cd_colors = [{"fill": QColor(255, 255, 255), "stroke": QColor(0, 0, 0)} for _ in CD_PREFIXES]
+cd_images = [{"path": "", "pixmap": None} for _ in CD_PREFIXES]
 
 def update_countdown_style(*args):
-    use_char = window.cd_color_mode_box.currentIndex() == 1
-    window.cd_color_button.setEnabled(not use_char)
-    custom = window.cd_type_box.currentIndex() == 1
-    pixmap = cd_image["pixmap"] if custom else None
-    window.video_preview_frame.set_countdown_pixmap(pixmap)
-    window.video_preview_frame.set_countdown_style(
-        window.cd_x_sbox.value(), window.cd_y_sbox.value(), window.cd_size_sbox.value(),
-        cd_style["fill"], cd_style["stroke"], window.cd_stroke_w_sbox.value(), use_char)
+    for line in (0, 1):
+        use_char = cd_w(line, "color_mode_box").currentIndex() == 1
+        cd_w(line, "color_button").setEnabled(not use_char)
+        mode = cd_w(line, "type_box").currentIndex()          # 0 = Default, 1 = Custom Image, 2 = Countdown Numbers
+        window.video_preview_frame.set_countdown_style(line, {
+            "x": cd_w(line, "x_sbox").value(), "y": cd_w(line, "y_sbox").value(),
+            "size": cd_w(line, "size_sbox").value(),
+            "fill": cd_colors[line]["fill"], "stroke": cd_colors[line]["stroke"],
+            "stroke_w": cd_w(line, "stroke_w_sbox").value(),
+            "use_char": use_char, "mode": mode,
+            "pixmap": cd_images[line]["pixmap"] if mode == 1 else None,
+            "direction": cd_w(line, "direction_box").currentIndex(),
+            "font": cd_w(line, "font_box").currentFont().family(),
+            "font_size": cd_w(line, "font_size_sbox").value(),
+            "bold": cd_w(line, "bold_checkbox").isChecked(),
+            "italic": cd_w(line, "italic_checkbox").isChecked(),
+        })
     refresh_preview_text()
 
-def pick_cd_color(key):
-    color = QColorDialog.getColor(cd_style[key], window, "Choose color")
+def pick_cd_color(line, key):
+    color = QColorDialog.getColor(cd_colors[line][key], window, "Choose color")
     if color.isValid():
-        cd_style[key] = color
-        cd_color_buttons[key].setStyleSheet(f"background-color: {color.name()};")
+        cd_colors[line][key] = color
+        cd_w(line, "color_button" if key == "fill" else "stroke_button").setStyleSheet(f"background-color: {color.name()};")
         update_countdown_style()
         on_setting_changed()
 
-for key, button in cd_color_buttons.items():
-    button.setStyleSheet(f"background-color: {cd_style[key].name()};")
-    button.clicked.connect(lambda checked=False, k=key: pick_cd_color(k))
-
-for box in (window.cd_x_sbox, window.cd_y_sbox, window.cd_size_sbox, window.cd_stroke_w_sbox):
-    box.valueChanged.connect(update_countdown_style)
-
-window.cd_color_mode_box.currentIndexChanged.connect(update_countdown_style)
-window.cd_type_box.currentIndexChanged.connect(update_countdown_style)
-window.cd_transition_box.currentIndexChanged.connect(refresh_preview_text)
-window.cd_count_sbox.valueChanged.connect(refresh_preview_text)
-window.cd_duration_sbox.valueChanged.connect(refresh_preview_text)
-update_countdown_style()
-
-
-
-def load_cd_image(path):
+def load_cd_image(line, path):
     pixmap = QPixmap(path)
     if pixmap.isNull():
         return False
-    cd_image["path"] = path
-    cd_image["pixmap"] = pixmap
-    window.cd_image_label.setText(os.path.basename(path))
+    cd_images[line]["path"] = path
+    cd_images[line]["pixmap"] = pixmap
+    cd_w(line, "image_label").setText(os.path.basename(path))
     return True
 
-def pick_cd_image():
+def pick_cd_image(line):
     path, _ = QFileDialog.getOpenFileName(
         window, "Choose countdown image", "",
         "Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp);;All files (*)")
     if not path:
         return
-    if not load_cd_image(path):
+    if not load_cd_image(line, path):
         QMessageBox.warning(window, "Countdown image", "Can't open this image.")
         return
     update_countdown_style()
     on_setting_changed()
 
-window.cd_image_button.clicked.connect(pick_cd_image)
+def update_cd_type(line):
+    mode = cd_w(line, "type_box").currentIndex()
+    image, numbers = mode == 1, mode == 2
+    cd_w(line, "image_button").setEnabled(image)
+    cd_w(line, "image_label").setEnabled(image)
+    for name in ("font_label", "font_box", "font_size_label", "font_size_sbox",
+                 "font_style_label", "bold_checkbox", "italic_checkbox"):
+        cd_w(line, name).setEnabled(numbers)                  # chỉ dùng cho Countdown Numbers
+    cd_w(line, "direction_label").setEnabled(not numbers)     # Countdown Numbers chỉ có 1 hình tròn nên không có hướng
+    cd_w(line, "direction_box").setEnabled(not numbers)
 
-def update_cd_type(*args):
-    custom = window.cd_type_box.currentIndex() == 1
-    window.cd_image_button.setEnabled(custom)
-    window.cd_image_label.setEnabled(custom)
-
-window.cd_type_box.currentIndexChanged.connect(update_cd_type)
-update_cd_type()
+for line in (0, 1):
+    cd_w(line, "font_box").setCurrentFont(QFont("Noto Sans"))
+    for key, name in (("fill", "color_button"), ("stroke", "stroke_button")):
+        button = cd_w(line, name)
+        button.setStyleSheet(f"background-color: {cd_colors[line][key].name()};")
+        button.clicked.connect(lambda checked=False, l=line, k=key: pick_cd_color(l, k))
+    for name in ("x_sbox", "y_sbox", "size_sbox", "stroke_w_sbox", "font_size_sbox"):
+        cd_w(line, name).valueChanged.connect(update_countdown_style)
+    for name in ("color_mode_box", "type_box", "direction_box"):
+        cd_w(line, name).currentIndexChanged.connect(update_countdown_style)
+    cd_w(line, "font_box").currentFontChanged.connect(update_countdown_style)
+    cd_w(line, "bold_checkbox").toggled.connect(update_countdown_style)
+    cd_w(line, "italic_checkbox").toggled.connect(update_countdown_style)
+    cd_w(line, "transition_box").currentIndexChanged.connect(refresh_preview_text)
+    cd_w(line, "count_sbox").valueChanged.connect(refresh_preview_text)
+    cd_w(line, "duration_sbox").valueChanged.connect(refresh_preview_text)
+    cd_w(line, "image_button").clicked.connect(lambda checked=False, l=line: pick_cd_image(l))
+    cd_w(line, "type_box").currentIndexChanged.connect(lambda *a, l=line: update_cd_type(l))
+    update_cd_type(line)
+update_countdown_style()
 
 # ---------- Character Indicator ----------
 def row_has_ci(row):
@@ -4385,32 +4467,32 @@ window.transition_duration_sbox.valueChanged.connect(update_transition)
 update_transition()
 
 # ---------- Advanced (lưu / nạp) ----------
-adv_spins = {                        # key lưu trong file -> tên widget
-    "cd_duration": "cd_duration_sbox",
-    "cd_count": "cd_count_sbox",
-    "cd_x": "cd_x_sbox",
-    "cd_y": "cd_y_sbox",
-    "cd_size": "cd_size_sbox",
-    "cd_stroke_w": "cd_stroke_w_sbox",
-    "transition_duration": "transition_duration_sbox",
-}
-adv_combos = {
-    "cd_type": "cd_type_box",
-    "cd_color_mode": "cd_color_mode_box",
-    "transition_type": "transition_type_box",
-    "cd_transition": "cd_transition_box",
-}
+adv_spins = {"transition_duration": "transition_duration_sbox"}      # key lưu trong file -> tên widget
+adv_combos = {"transition_type": "transition_type_box"}
+for _p in CD_PREFIXES:           # Line 1 giữ key cũ (cd_x, cd_count...), Line 2 là cd2_x, cd2_count...
+    for _key, _name in (("duration", "duration_sbox"), ("count", "count_sbox"), ("x", "x_sbox"), ("y", "y_sbox"),
+                        ("size", "size_sbox"), ("stroke_w", "stroke_w_sbox"), ("font_size", "font_size_sbox")):
+        adv_spins[f"{_p}_{_key}"] = f"{_p}_{_name}"
+    for _key, _name in (("type", "type_box"), ("color_mode", "color_mode_box"),
+                        ("transition", "transition_box"), ("direction", "direction_box")):
+        adv_combos[f"{_p}_{_key}"] = f"{_p}_{_name}"
 
 def read_advanced_settings():
     d = {key: getattr(window, name).value() for key, name in adv_spins.items()}
     d.update({key: getattr(window, name).currentIndex() for key, name in adv_combos.items()})
-    d["cd_fill"] = cd_style["fill"].name()
-    d["cd_stroke"] = cd_style["stroke"].name()
+    for line, p in enumerate(CD_PREFIXES):
+        d[f"{p}_fill"] = cd_colors[line]["fill"].name()
+        d[f"{p}_stroke"] = cd_colors[line]["stroke"].name()
+        d[f"{p}_font"] = cd_w(line, "font_box").currentFont().family()
+        d[f"{p}_bold"] = cd_w(line, "bold_checkbox").isChecked()
+        d[f"{p}_italic"] = cd_w(line, "italic_checkbox").isChecked()
     return d
 
 def apply_advanced_settings(d):
     # chặn signal để khỏi vẽ lại preview nhiều lần khi nạp từng ô
     widgets = [getattr(window, n) for n in list(adv_spins.values()) + list(adv_combos.values())]
+    for line in (0, 1):
+        widgets += [cd_w(line, "font_box"), cd_w(line, "bold_checkbox"), cd_w(line, "italic_checkbox")]
     for w in widgets:
         w.blockSignals(True)
     for key, name in adv_spins.items():
@@ -4419,12 +4501,23 @@ def apply_advanced_settings(d):
     for key, name in adv_combos.items():
         if key in d:
             getattr(window, name).setCurrentIndex(d[key])
+    if d and "cd_direction" not in d:
+        window.cd_direction_box.setCurrentIndex(1)       # project cũ (chưa có Direction): giữ kiểu cũ, chấm bên phải biến mất trước
+    for line, p in enumerate(CD_PREFIXES):
+        if f"{p}_font" in d:
+            cd_w(line, "font_box").setCurrentFont(QFont(d[f"{p}_font"]))
+        if f"{p}_bold" in d:
+            cd_w(line, "bold_checkbox").setChecked(d[f"{p}_bold"])
+        if f"{p}_italic" in d:
+            cd_w(line, "italic_checkbox").setChecked(d[f"{p}_italic"])
     for w in widgets:
         w.blockSignals(False)
-    for key, color_key in (("cd_fill", "fill"), ("cd_stroke", "stroke")):
-        if key in d:
-            cd_style[color_key] = QColor(d[key])
-            cd_color_buttons[color_key].setStyleSheet(f"background-color: {cd_style[color_key].name()};")
+    for line, p in enumerate(CD_PREFIXES):
+        for key, name in (("fill", "color_button"), ("stroke", "stroke_button")):
+            if f"{p}_{key}" in d:
+                cd_colors[line][key] = QColor(d[f"{p}_{key}"])
+                cd_w(line, name).setStyleSheet(f"background-color: {cd_colors[line][key].name()};")
+        update_cd_type(line)        # bật/tắt ô theo Type (blockSignals nên phải gọi tay)
     update_countdown_style()        # đồng bộ preview + bật/tắt nút màu theo chế độ
     update_ci_style()               # Character Indicator cũng phải cập nhật lại
     update_transition()             # nạp xong thì áp lại kiểu chuyển dòng
@@ -4527,6 +4620,10 @@ for name in (list(basic_spins.values()) + list(adv_spins.values())
 for name in adv_combos.values():
     getattr(window, name).currentIndexChanged.connect(on_setting_changed)
 window.align_mode_box.currentIndexChanged.connect(on_setting_changed)
+for _line in (0, 1):
+    cd_w(_line, "font_box").currentFontChanged.connect(on_setting_changed)
+    cd_w(_line, "bold_checkbox").toggled.connect(on_setting_changed)
+    cd_w(_line, "italic_checkbox").toggled.connect(on_setting_changed)
 window.font_change_box.currentFontChanged.connect(on_setting_changed)
 window.bold_checkbox.toggled.connect(on_setting_changed)
 window.italic_checkbox.toggled.connect(on_setting_changed)
