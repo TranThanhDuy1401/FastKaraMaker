@@ -14,6 +14,8 @@ https://github.com/TranThanhDuy1401/FastKaraMaker/releases
 # Features
 - __Easily Timing:__
 Set the start and end time of a word by holding record key (default is Space). The longer you hold, the longer the word is. (When it is not the final word of a lyrics line, the word still extends even through you don't hold record key).
+- __Syllable Separation:__
+Use "/" in lyrics to separate syllable of a word. Example: *beau/ti/ful*
 - __Character:__
 Character is used to make different colors for lyrics line (for songs with 2 or more singers).
 - __Character Indicator:__
