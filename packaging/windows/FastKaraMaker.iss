@@ -1,5 +1,9 @@
 ﻿; FastKaraMaker installer script (Inno Setup).
 ; The version number comes from the command line: ISCC /DAppVersion=0.1.1-beta1 ...
+; Optional: /DArch=arm64 builds the ARM64 installer. Without it, the x64 installer is built.
+#ifndef Arch
+#define Arch "x64"
+#endif
 
 [Setup]
 AppId={{70C19359-6DBA-4071-A2E6-543A14050D92}
@@ -10,10 +14,15 @@ AppPublisherURL=https://github.com/TranThanhDuy1401/FastKaraMaker
 DefaultDirName={autopf}\FastKaraMaker
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+#if Arch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+#else
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+#endif
 OutputDir=..\..\installer-output
-OutputBaseFilename=FastKaraMaker-{#AppVersion}-windows-x64-setup
+OutputBaseFilename=FastKaraMaker-{#AppVersion}-windows-{#Arch}-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

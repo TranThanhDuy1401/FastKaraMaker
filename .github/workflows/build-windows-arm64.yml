@@ -1,0 +1,71 @@
+name: Build Windows ARM64
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-11-arm
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-build.txt
+
+      - name: Build with PyInstaller
+        run: pyinstaller fastkaramaker.spec
+
+      - name: Download ffmpeg
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-winarm64-gpl-8.1.zip" -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-tmp
+          $src = Get-ChildItem ffmpeg-tmp -Directory | Select-Object -First 1
+          Get-ChildItem $src.FullName
+          New-Item -ItemType Directory -Force dist\FastKaraMaker\ffmpeg | Out-Null
+          Copy-Item "$($src.FullName)\bin\ffmpeg.exe" dist\FastKaraMaker\ffmpeg\
+          Copy-Item "$($src.FullName)\bin\ffprobe.exe" dist\FastKaraMaker\ffmpeg\
+          Copy-Item "$($src.FullName)\LICENSE.txt" dist\FastKaraMaker\ffmpeg\
+          Copy-Item packaging\windows\FFMPEG-NOTICE.txt dist\FastKaraMaker\ffmpeg\
+
+      - name: Add app license
+        run: Copy-Item LICENSE dist\FastKaraMaker\LICENSE.txt
+
+      - name: Zip the app
+        run: Compress-Archive -Path dist\FastKaraMaker -DestinationPath FastKaraMaker-windows-arm64.zip
+
+      - name: Upload zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: FastKaraMaker-windows-arm64
+          path: FastKaraMaker-windows-arm64.zip
+
+      - name: Ensure Inno Setup is available
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          if (-not (Test-Path $iscc)) { throw "Inno Setup not found at $iscc" }
+
+      - name: Prepare license for installer
+        run: |
+          $text = Get-Content LICENSE -Raw -Encoding utf8
+          [System.IO.File]::WriteAllText("$PWD\packaging\windows\license-installer.txt", $text, (New-Object System.Text.UTF8Encoding($true)))
+
+      - name: Build installer
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc "/DAppVersion=$version" "/DArch=arm64" packaging\windows\FastKaraMaker.iss
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: FastKaraMaker-windows-arm64-installer
+          path: installer-output\*.exe
