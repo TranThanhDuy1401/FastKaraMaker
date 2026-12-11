@@ -1848,12 +1848,22 @@ def show_about():
     author_label = QLabel("Author: Trần Thanh Duy")
     author_label.setAlignment(Qt.AlignCenter)
 
+    license_label = QLabel("License: GPL-3.0-or-later")
+    license_label.setAlignment(Qt.AlignCenter)
+
+    ffmpeg_label = QLabel("Uses FFmpeg (ffmpeg.org), licensed under the GPL")
+    ffmpeg_label.setAlignment(Qt.AlignCenter)
+    ffmpeg_label.setWordWrap(True)                  # chữ dài quá thì tự xuống dòng
+
     layout.addWidget(name_label)
     layout.addWidget(version_label)
     layout.addSpacing(10)                           # chừa một khoảng trống 10 px
     layout.addWidget(description_label)
     layout.addSpacing(10)
     layout.addWidget(author_label)
+    layout.addSpacing(10)
+    layout.addWidget(license_label)
+    layout.addWidget(ffmpeg_label)
     dialog.exec()                                   # hiện lên và chờ người dùng đóng lại
 
 about_menu = window.menuBar().addMenu("About")      # thêm menu "About" vào cuối thanh menu (sau Edit)

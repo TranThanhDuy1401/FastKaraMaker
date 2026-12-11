@@ -35,6 +35,9 @@ jobs:
           Copy-Item "$($src.FullName)\LICENSE.txt" dist\FastKaraMaker\ffmpeg\
           Copy-Item packaging\windows\FFMPEG-NOTICE.txt dist\FastKaraMaker\ffmpeg\
 
+      - name: Add app license
+        run: Copy-Item LICENSE dist\FastKaraMaker\LICENSE.txt
+
       - name: Zip the app
         run: Compress-Archive -Path dist\FastKaraMaker -DestinationPath FastKaraMaker-windows-x64.zip
 

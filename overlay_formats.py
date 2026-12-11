@@ -29,7 +29,7 @@ def ffmpeg_environment():
     return env
 
 
-# Where the app sends people who need a different ffmpeg (a page of ready-made builds; we do not ship ffmpeg ourselves)
+# Where the app sends people who need a different ffmpeg (a page of ready-made builds). Linux uses the system ffmpeg; the Windows zip ships its own
 FFMPEG_DOWNLOAD_URL = "https://github.com/BtbN/FFmpeg-Builds/releases"
 
 # ---------- FPS presets: (label, numerator, denominator) ----------
@@ -272,9 +272,19 @@ def with_encoder(fmt, gpu):
     return new
 
 
+def find_bundled_ffmpeg():
+    """Full path of the ffmpeg that ships with the app (the Windows zip has it in an "ffmpeg" folder
+    next to the app's .exe), or None. Only a built app can have one, so running from source gives None."""
+    if not getattr(sys, "frozen", False):
+        return None
+    name = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
+    path = os.path.join(os.path.dirname(sys.executable), "ffmpeg", name)
+    return path if os.path.isfile(path) else None
+
+
 def find_ffmpeg():
-    """Full path of ffmpeg, or None if it is not installed."""
-    return shutil.which("ffmpeg")
+    """Full path of ffmpeg, or None if there is none. The one that ships with the app comes first."""
+    return find_bundled_ffmpeg() or shutil.which("ffmpeg")
 
 
 def ffmpeg_cmd(ffmpeg):
@@ -291,7 +301,10 @@ def list_ffmpegs():
     if _ffmpeg_list_cache:
         return list(_ffmpeg_list_cache)
     found = []
-    system = find_ffmpeg()
+    bundled = find_bundled_ffmpeg()
+    if bundled:
+        found.append(("Bundled ffmpeg", (bundled,)))
+    system = shutil.which("ffmpeg")
     if system:
         found.append(("System ffmpeg", (system,)))
     _ffmpeg_list_cache.extend(found)
@@ -403,9 +416,10 @@ def find_ffprobe(ffmpeg):
         ffmpeg = ffmpeg[0] if len(ffmpeg) == 1 else None
     if ffmpeg:
         import os
-        sibling = os.path.join(os.path.dirname(ffmpeg), "ffprobe")
-        if os.path.exists(sibling):
-            return sibling
+        for name in ("ffprobe.exe", "ffprobe"):          # Windows files end in .exe
+            sibling = os.path.join(os.path.dirname(ffmpeg), name)
+            if os.path.exists(sibling):
+                return sibling
     return None
 
 
