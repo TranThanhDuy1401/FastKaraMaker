@@ -17,9 +17,20 @@ OutputBaseFilename=FastKaraMaker-{#AppVersion}-windows-x64-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+LicenseFile=license-installer.txt
+SetupIconFile=FastKaraMaker.ico
+UninstallDisplayIcon={app}\FastKaraMaker.ico
+
+[Tasks]
+Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Files]
 Source: "..\..\dist\FastKaraMaker\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "FastKaraMaker.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\FastKaraMaker"; Filename: "{app}\FastKaraMaker.exe"
+Name: "{autoprograms}\FastKaraMaker"; Filename: "{app}\FastKaraMaker.exe"; IconFilename: "{app}\FastKaraMaker.ico"
+Name: "{autodesktop}\FastKaraMaker"; Filename: "{app}\FastKaraMaker.exe"; IconFilename: "{app}\FastKaraMaker.ico"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\FastKaraMaker.exe"; Description: "Launch FastKaraMaker"; Flags: nowait postinstall skipifsilent

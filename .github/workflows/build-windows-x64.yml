@@ -38,17 +38,30 @@ jobs:
       - name: Add app license
         run: Copy-Item LICENSE dist\FastKaraMaker\LICENSE.txt
 
-      - name: Upload portable app
+      - name: Zip the app
+        run: Compress-Archive -Path dist\FastKaraMaker -DestinationPath FastKaraMaker-windows-x64.zip
+
+      - name: Upload zip
         uses: actions/upload-artifact@v4
         with:
-          name: FastKaraMaker-windows-x64-portable
-          path: dist
+          name: FastKaraMaker-windows-x64
+          path: FastKaraMaker-windows-x64.zip
 
       - name: Ensure Inno Setup is available
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
           if (-not (Test-Path $iscc)) { throw "Inno Setup not found at $iscc" }
+
+      - name: Make installer icon
+        run: |
+          pip install pillow
+          python -c "from PIL import Image; Image.open(r'packaging\io.github.TranThanhDuy1401.FastKaraMaker.png').save(r'packaging\windows\FastKaraMaker.ico', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+
+      - name: Prepare license for installer
+        run: |
+          $text = Get-Content LICENSE -Raw -Encoding utf8
+          [System.IO.File]::WriteAllText("$PWD\packaging\windows\license-installer.txt", $text, (New-Object System.Text.UTF8Encoding($true)))
 
       - name: Build installer
         run: |
