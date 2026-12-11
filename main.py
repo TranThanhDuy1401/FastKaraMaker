@@ -170,6 +170,7 @@ class VideoPreview(QFrame):
         self.ci_size = 40
         self.ci_stroke_w = 2
         self.ci_pixmap = None
+        self.ci_align = 0           # 0 = Left (bên trái chữ), 1 = Right (bên phải chữ)
         self.ci_pix_cache = {}      # path -> QPixmap, cho CI của các character không phải cái đang chọn
 
     @staticmethod
@@ -353,7 +354,7 @@ class VideoPreview(QFrame):
                     "unsung_stroke_angle": self.unsung_stroke_angle,
                     "sung_stroke_angle": self.sung_stroke_angle,
                     "ci_size": self.ci_size, "ci_stroke_w": self.ci_stroke_w,
-                    "ci_pixmap": self.ci_pixmap}
+                    "ci_pixmap": self.ci_pixmap, "ci_align": self.ci_align}
         out = dict(d)
         for key in ("unsung_fill", "unsung_stroke", "sung_fill", "sung_stroke"):
             out[key] = QColor(d[key])
@@ -396,6 +397,10 @@ class VideoPreview(QFrame):
     def set_ci_pixmap(self, pixmap):
         self.ci_pixmap = pixmap
         self.update()    
+
+    def set_ci_align(self, align):
+        self.ci_align = align
+        self.update()
 
     def set_countdowns(self, active):
         # active = list các countdown đang hiện (mỗi cái là dict: row, visible, total, alpha, last_alpha, text)
@@ -596,7 +601,11 @@ class VideoPreview(QFrame):
                 radius = st["ci_size"] * scale / 2
                 border = 0 if ci_pix is not None else st["ci_stroke_w"] * scale
                 gap = max(6 * scale, st["ci_size"] * scale * 0.3)
-                cx = left - gap - radius - border
+                if st.get("ci_align", 0) == 0:
+                    cx = left - gap - radius - border
+                else:
+                    right = left + metrics.horizontalAdvance(text) * st["aspect"] / 100
+                    cx = right + gap + radius + border
                 cy = -(metrics.capHeight() or metrics.ascent() * 0.7) / 2
                 if ci_pix is not None:
                     painter.setRenderHint(QPainter.SmoothPixmapTransform)
@@ -997,6 +1006,7 @@ def read_char_settings():
         "ci_size": window.ci_size_sbox.value(),
         "ci_stroke": window.ci_stroke_sbox.value(),
         "ci_image": ci_image["path"],
+        "ci_align": window.ci_alignment_box.currentIndex(),
     }
 
 def _apply_char_settings(d):
@@ -1013,6 +1023,7 @@ def _apply_char_settings(d):
     window.ci_type_box.setCurrentIndex(d["ci_type"])
     window.ci_size_sbox.setValue(d["ci_size"])
     window.ci_stroke_sbox.setValue(d["ci_stroke"])
+    window.ci_alignment_box.setCurrentIndex(d["ci_align"])
     set_ci_image(d["ci_image"])
     update_font_settings()
     update_styles()
@@ -4405,7 +4416,9 @@ def update_ci_style(*args):
     pixmap = ci_image["pixmap"] if custom else None
     window.video_preview_frame.set_ci_pixmap(pixmap)
     window.video_preview_frame.set_ci_style(window.ci_size_sbox.value(), window.ci_stroke_sbox.value())
+    window.video_preview_frame.set_ci_align(window.ci_alignment_box.currentIndex())
 
+window.ci_alignment_box.currentIndexChanged.connect(update_ci_style)
 window.ci_size_sbox.valueChanged.connect(update_ci_style)
 window.ci_stroke_sbox.valueChanged.connect(update_ci_style)
 update_ci_style()
@@ -4628,6 +4641,7 @@ window.font_change_box.currentFontChanged.connect(on_setting_changed)
 window.bold_checkbox.toggled.connect(on_setting_changed)
 window.italic_checkbox.toggled.connect(on_setting_changed)
 window.ci_type_box.currentIndexChanged.connect(on_setting_changed)
+window.ci_alignment_box.currentIndexChanged.connect(on_setting_changed)
 window.unsung_lyrics_adv_stroke_check.toggled.connect(on_setting_changed)
 window.sung_lyrics_adv_stroke_check.toggled.connect(on_setting_changed)
 window.rtl_check_2.toggled.connect(on_setting_changed)
