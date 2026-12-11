@@ -1,4 +1,4 @@
-name: Build Windows x64
+name: Build Windows
 
 on:
   workflow_dispatch:
@@ -22,6 +22,18 @@ jobs:
 
       - name: Build with PyInstaller
         run: pyinstaller fastkaramaker.spec
+
+      - name: Download ffmpeg
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-gpl-8.1.zip" -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-tmp
+          $src = Get-ChildItem ffmpeg-tmp -Directory | Select-Object -First 1
+          Get-ChildItem $src.FullName
+          New-Item -ItemType Directory -Force dist\FastKaraMaker\ffmpeg | Out-Null
+          Copy-Item "$($src.FullName)\bin\ffmpeg.exe" dist\FastKaraMaker\ffmpeg\
+          Copy-Item "$($src.FullName)\bin\ffprobe.exe" dist\FastKaraMaker\ffmpeg\
+          Copy-Item "$($src.FullName)\LICENSE.txt" dist\FastKaraMaker\ffmpeg\
+          Copy-Item packaging\windows\FFMPEG-NOTICE.txt dist\FastKaraMaker\ffmpeg\
 
       - name: Zip the app
         run: Compress-Archive -Path dist\FastKaraMaker -DestinationPath FastKaraMaker-windows-x64.zip

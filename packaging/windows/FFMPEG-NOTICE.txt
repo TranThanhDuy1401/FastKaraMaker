@@ -1,0 +1,11 @@
+FastKaraMaker bundles FFmpeg (ffmpeg.exe and ffprobe.exe) in this folder.
+
+FFmpeg is licensed under the GNU General Public License. These binaries are a
+GPL build made by the BtbN FFmpeg-Builds project (FFmpeg 8.1 branch).
+The license text that comes with this build is in LICENSE.txt, next to this file.
+
+FFmpeg source code: https://ffmpeg.org/download.html
+FFmpeg git repository: https://git.ffmpeg.org/ffmpeg.git
+Build scripts used to make these binaries: https://github.com/BtbN/FFmpeg-Builds
+
+FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.
