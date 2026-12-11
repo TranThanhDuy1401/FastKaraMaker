@@ -38,14 +38,11 @@ jobs:
       - name: Add app license
         run: Copy-Item LICENSE dist\FastKaraMaker\LICENSE.txt
 
-      - name: Zip the app
-        run: Compress-Archive -Path dist\FastKaraMaker -DestinationPath FastKaraMaker-windows-arm64.zip
-
-      - name: Upload zip
+      - name: Upload portable app
         uses: actions/upload-artifact@v4
         with:
           name: FastKaraMaker-windows-arm64
-          path: FastKaraMaker-windows-arm64.zip
+          path: dist
 
       - name: Ensure Inno Setup is available
         run: |
