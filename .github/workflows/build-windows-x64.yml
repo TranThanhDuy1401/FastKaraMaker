@@ -1,4 +1,4 @@
-name: Build Windows x64
+name: Build Windows
 
 on:
   workflow_dispatch:
@@ -38,11 +38,26 @@ jobs:
       - name: Add app license
         run: Copy-Item LICENSE dist\FastKaraMaker\LICENSE.txt
 
-      - name: Zip the app
-        run: Compress-Archive -Path dist\FastKaraMaker -DestinationPath FastKaraMaker-windows-x64.zip
-
-      - name: Upload zip
+      - name: Upload portable app
         uses: actions/upload-artifact@v4
         with:
-          name: FastKaraMaker-windows-x64
-          path: FastKaraMaker-windows-x64.zip
+          name: FastKaraMaker-windows-x64-portable
+          path: dist
+
+      - name: Ensure Inno Setup is available
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          if (-not (Test-Path $iscc)) { throw "Inno Setup not found at $iscc" }
+
+      - name: Build installer
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc "/DAppVersion=$version" packaging\windows\FastKaraMaker.iss
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: FastKaraMaker-windows-x64-installer
+          path: installer-output\*.exe
