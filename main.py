@@ -3,6 +3,7 @@ import sys
 import math
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -44,8 +45,9 @@ from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox, QStyle, QFileDialog, QWidget, QVBoxLayout, QListWidgetItem, QFrame, QColorDialog, QAbstractItemView, QGroupBox, QTabWidget, QTabBar, QStyledItemDelegate, QStyleOptionViewItem, QLabel, QHBoxLayout, QLabel, QHBoxLayout, QDialog, QPushButton, QDialogButtonBox, QSpinBox, QFormLayout, QComboBox, QSlider, QToolTip, QCheckBox
 from PySide6.QtCore import QFile, Qt, QSize, QUrl, QByteArray, QRectF, QPointF, Signal, QObject, QTimer, QEvent, QRect, QLocale, QProcess
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat, QVideoSink, QMediaMetaData
-from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF, QFont, QPainterPath, QPen, QFontMetricsF, QPainterPathStroker, QImage, QImageReader, QAction
+from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter, QColor, QIcon, QPalette, QPolygonF, QFont, QPainterPath, QPen, QFontMetricsF, QPainterPathStroker, QImage, QImageReader, QAction, QDesktopServices
 from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest, QNetworkReply
 from array import array
 import video_export        # the Export Video Overlay windows
 import overlay_formats     # export formats and ffmpeg commands
@@ -140,6 +142,7 @@ class VideoPreview(QFrame):
         self.layers = {}                  # "video"/"image"/"logo" -> x, y, scale_x, scale_y, opacity
         self.export_view = False          # True khi đang Export Video: hình video+lyrics lấy từ ffmpeg, không tự vẽ lyrics nữa
         self.key_color_preview = None     # QColor = vẽ màu Key Color phía sau lyrics; None = tắt
+        self.bg_preview_color = None      # QColor = nền đặc của preview (Black / Custom Color); None = nền caro (Transparent)
         self.video_scaled = None          # frame đã co sẵn theo kích thước preview (chỉ co 1 lần mỗi frame, không co mỗi lần repaint)
         self.path_cache = {}
         self.line_pixmap_cache = {}     # cache QPixmap (unsung, sung) theo chữ/style/tỉ lệ để không fillPath lại mỗi frame
@@ -178,7 +181,7 @@ class VideoPreview(QFrame):
         return {"x": 640, "y": 540, "size": 60,
                 "fill": QColor(255, 255, 255), "stroke": QColor(0, 0, 0), "stroke_w": 2,
                 "use_char": False,       # True = lấy màu theo character của dòng
-                "mode": 0,               # 0 = Default (chấm tròn), 1 = Custom Image, 2 = Countdown Numbers
+                "mode": 0,               # 0 = Default (chấm tròn), 1 = Custom Image, 2 = Countdown Numbers, 3 = Countdown Numbers (Line)
                 "pixmap": None,          # ảnh của Custom Image
                 "direction": 0,          # 0 = Left to Right (chấm biến mất từ trái), 1 = Right to Left (từ phải)
                 "font": "Noto Sans", "font_size": 32, "bold": False, "italic": False}   # chữ số của Countdown Numbers
@@ -455,6 +458,11 @@ class VideoPreview(QFrame):
         self.key_color_preview = QColor(color) if color is not None else None
         self.update()
 
+    def set_background_preview(self, color):
+        # color = QColor -> nền preview là màu đặc đó; None -> nền caro (Transparent)
+        self.bg_preview_color = QColor(color) if color is not None else None
+        self.update()
+
     def set_background_image(self, image):
         self.bg_image = image
         self.bg_scaled = None
@@ -500,7 +508,10 @@ class VideoPreview(QFrame):
         painter = QPainter(self)
         rect = self.video_rect()
         painter.setClipRect(rect)
-        painter.drawPixmap(rect.x(), rect.y(), self.checker_pixmap(rect))
+        if self.bg_preview_color is None:
+            painter.drawPixmap(rect.x(), rect.y(), self.checker_pixmap(rect))     # Transparent: nền caro
+        else:
+            painter.fillRect(rect, self.bg_preview_color)                         # Black / Custom Color
         # Đang Export Video: hình từ ffmpeg vẽ nguyên khung, ẩn ảnh và logo
         live = not self.export_view
         self.draw_layer(painter, rect, "video", self.video_image, "video_scaled", transform=live)
@@ -681,6 +692,18 @@ class VideoPreview(QFrame):
         first_cx = right + st["x"] * scale + radius + border                                # tâm chấm đầu tiên bên trái
         return (lambda i, n: first_cx + i * spacing), cy
 
+    def draw_countdown_digits(self, painter, st, scale, cx, cy, digits):
+        # Vẽ chữ số `digits` nằm chính giữa chấm tại (cx, cy)
+        font = QFont(st["font"])
+        font.setPixelSize(max(1, int(st["font_size"] * scale)))
+        font.setBold(st["bold"])
+        font.setItalic(st["italic"])
+        font.setHintingPreference(QFont.PreferNoHinting)
+        box = QFontMetricsF(font).tightBoundingRect(digits)
+        painter.setFont(font)
+        painter.setPen(st["stroke"])                         # chữ số dùng màu Stroke color
+        painter.drawText(QPointF(cx - box.center().x(), cy - box.center().y()), digits)
+
     def paint_countdowns(self, painter, rect, scale):
         for cd in self.cd_active:
             visible, total, alpha, last_alpha = cd["visible"], cd["total"], cd["alpha"], cd["last_alpha"]
@@ -749,6 +772,9 @@ class VideoPreview(QFrame):
                 painter.drawEllipse(QPointF(cx, cy), radius + border, radius + border)
                 painter.setBrush(fill)
                 painter.drawEllipse(QPointF(cx, cy), radius, radius)
+                if st["mode"] == 3:                          # Countdown Numbers (Line): có số nằm trong chấm
+                    number = total - i if st["direction"] == 0 else i + 1
+                    self.draw_countdown_digits(painter, st, scale, cx, cy, str(number))
             painter.restore()
 
     def frame_key(self, background):
@@ -1863,6 +1889,15 @@ def show_about():
     ffmpeg_label.setAlignment(Qt.AlignCenter)
     ffmpeg_label.setWordWrap(True)                  # chữ dài quá thì tự xuống dòng
 
+    icon_credit_label = QLabel(
+        'Music note icon by PianistHere, '
+        '<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>, recolored. '
+        'Source: <a href="https://commons.wikimedia.org/wiki/File:8thNote.svg">Wikimedia Commons</a>')
+    icon_credit_label.setTextFormat(Qt.RichText)     # cho phép dùng thẻ <a> để làm link
+    icon_credit_label.setOpenExternalLinks(True)     # bấm vào link thì mở bằng trình duyệt
+    icon_credit_label.setAlignment(Qt.AlignCenter)
+    icon_credit_label.setWordWrap(True)
+
     layout.addWidget(name_label)
     layout.addWidget(version_label)
     layout.addSpacing(10)                           # chừa một khoảng trống 10 px
@@ -1872,11 +1907,94 @@ def show_about():
     layout.addSpacing(10)
     layout.addWidget(license_label)
     layout.addWidget(ffmpeg_label)
+    layout.addWidget(icon_credit_label)
     dialog.exec()                                   # hiện lên và chờ người dùng đóng lại
 
 about_menu = window.menuBar().addMenu("About")      # thêm menu "About" vào cuối thanh menu (sau Edit)
 about_action = about_menu.addAction(f"About {APP_NAME}")
 about_action.triggered.connect(show_about)          # bấm vào thì gọi hàm show_about
+
+# ---------- Check for updates ----------
+RELEASES_API = "https://api.github.com/repos/TranThanhDuy1401/FastKaraMaker/releases"
+
+def parse_version(text):
+    """Đổi chuỗi như "v0.1.1-beta2" thành thứ so sánh được. Không hiểu thì trả về None."""
+    match = re.match(r"(\d+(?:\.\d+)*)(?:[-.~]?([A-Za-z]+)[-.]?(\d*))?", text.strip().lstrip("vV"))
+    if not match:
+        return None
+    numbers = tuple(int(part) for part in match.group(1).split("."))
+    numbers = numbers + (0,) * (3 - len(numbers))        # "0.1" thành (0, 1, 0)
+    if match.group(2):                                   # có chữ như beta/rc: bản thử, nhỏ hơn bản chính thức
+        pre = (0, int(match.group(3) or 0))
+    else:                                                # không có chữ: bản chính thức
+        pre = (1, 0)
+    return (numbers, pre)
+
+network_manager = QNetworkAccessManager(window)          # một "người đưa thư" dùng chung để gọi mạng
+
+def check_for_updates(silent=False):
+    # silent=True (tự kiểm tra lúc mở app): lỗi hay không có bản mới thì im lặng, chỉ báo khi CÓ bản mới
+    check_updates_action.setEnabled(False)               # xám mục menu đi, tránh bấm liên tục
+    request = QNetworkRequest(QUrl(RELEASES_API))
+    request.setRawHeader(b"User-Agent", b"FastKaraMaker")             # GitHub bắt buộc phải có dòng này
+    request.setRawHeader(b"Accept", b"application/vnd.github+json")
+    request.setTransferTimeout(10000)                    # quá 10 giây không có trả lời thì coi là lỗi
+    request.setAttribute(QNetworkRequest.RedirectPolicyAttribute, QNetworkRequest.NoLessSafeRedirectPolicy)
+    reply = network_manager.get(request)                 # gửi đi rồi quay lại làm việc khác, không chờ
+    reply.finished.connect(lambda: handle_update_reply(reply, silent))   # có trả lời (hoặc lỗi) thì gọi hàm này
+
+def handle_update_reply(reply, silent):
+    check_updates_action.setEnabled(True)
+    failed = reply.error() != QNetworkReply.NoError
+    error_text = reply.errorString()
+    if reply.attribute(QNetworkRequest.HttpStatusCodeAttribute) in (403, 429):    # GitHub giới hạn số lần hỏi (60 lần/giờ cho mỗi địa chỉ mạng)
+        error_text = "GitHub is limiting requests from your network right now. Please try again later."
+    data = bytes(reply.readAll())
+    reply.deleteLater()                                  # trả bộ nhớ lại cho Qt
+
+    releases = None
+    if not failed:
+        try:
+            releases = json.loads(data.decode("utf-8"))
+        except ValueError:
+            pass
+    if not isinstance(releases, list):                   # lỗi mạng, hoặc GitHub trả về thứ lạ
+        if not silent:
+            QMessageBox.warning(window, "Check for updates", f"Couldn't check for updates.\n{error_text if failed else 'Unexpected answer from GitHub.'}")
+        return
+
+    current = parse_version(APP_VERSION)
+    current_is_beta = current is not None and current[1][0] == 0
+    newest = None                                        # (version, release) cao nhất tìm được
+    for release in releases:
+        if not isinstance(release, dict) or release.get("draft"):
+            continue
+        if release.get("prerelease") and not current_is_beta:     # đang dùng bản chính thức thì bỏ qua bản thử
+            continue
+        version = parse_version(str(release.get("tag_name", "")))
+        if version and (newest is None or version > newest[0]):
+            newest = (version, release)
+
+    if current is None or newest is None or newest[0] <= current:
+        if not silent:
+            QMessageBox.information(window, "Check for updates", f"You're up to date.\nVersion {APP_VERSION}")
+        return
+
+    release = newest[1]
+    box = QMessageBox(window)
+    box.setIcon(QMessageBox.Information)
+    box.setWindowTitle("Check for updates")
+    box.setText(f"A new version is available: {release.get('tag_name')}")
+    box.setInformativeText(f"You are using version {APP_VERSION}.")
+    download_button = box.addButton("Open download page", QMessageBox.AcceptRole)
+    box.addButton("Later", QMessageBox.RejectRole)
+    box.exec()
+    page = str(release.get("html_url", ""))
+    if box.clickedButton() == download_button and page.startswith("https://github.com/"):
+        QDesktopServices.openUrl(QUrl(page))             # mở bằng trình duyệt mặc định
+
+check_updates_action = about_menu.addAction("Check for updates")    # nằm ngay dưới "About FastKaraMaker"
+check_updates_action.triggered.connect(lambda: check_for_updates())
 
 def toggle_play(): # Hàm cho phím cách, Play-Pause
     if player.playbackState() == QMediaPlayer.PlayingState:
@@ -2535,6 +2653,7 @@ record_key = "Space"
 theme_mode = "Automatic"
 pause_video_when_recording = False     # Preferences: True = video đứng yên khi đang record
 flash_record_button = True              # Preferences: True = nút record nhấp nháy khi đang record, False = đỏ đứng yên
+auto_check_updates = bool(app_settings.get("auto_check_updates", False))   # Preferences: True = tự kiểm tra bản mới khi mở app (đọc từ settings.json, mặc định tắt)
 blocks = []
 timeline.set_blocks(blocks)
 
@@ -2750,14 +2869,25 @@ def open_preferences():
     decoder_box.setCurrentIndex(decoder_box.findData(video_decoder))      # hiện đúng cái đang chạy
     decoder_row.addWidget(decoder_box)
 
+    update_row = QHBoxLayout()
+    update_row.addWidget(QLabel("Automatically check for updates on startup:"))
+    update_check = QCheckBox()
+    update_check.setChecked(auto_check_updates)
+    update_row.addWidget(update_check)
+
     buttons = QDialogButtonBox(QDialogButtonBox.Apply | QDialogButtonBox.Cancel)
 
     def apply_changes():
-        global record_key, theme_mode, pause_video_when_recording, flash_record_button
+        global record_key, theme_mode, pause_video_when_recording, flash_record_button, auto_check_updates
         record_key = key_button.key
         theme_mode = theme_box.currentText()
         pause_video_when_recording = pause_check.isChecked()
         flash_record_button = flash_check.isChecked()
+        auto_check_updates = update_check.isChecked()
+        if auto_check_updates != app_settings.get("auto_check_updates", False):    # đổi so với đã lưu thì ghi ra file
+            app_settings["auto_check_updates"] = auto_check_updates
+            app_settings["update_question_asked"] = True     # đã tự chỉnh trong Preferences thì khỏi hỏi lần đầu nữa
+            save_settings(app_settings)
         chosen_decoder = decoder_box.currentData()
         if chosen_decoder != app_settings.get("video_decoder", "cpu"):
             app_settings["video_decoder"] = chosen_decoder
@@ -2778,6 +2908,7 @@ def open_preferences():
     layout.addLayout(pause_row)
     layout.addLayout(flash_row)
     layout.addLayout(decoder_row)
+    layout.addLayout(update_row)
     layout.addWidget(buttons)
     dialog.setLayout(layout)
     dialog.exec()
@@ -3555,6 +3686,35 @@ window.key_color_preview_check.toggled.connect(lambda *a: on_setting_changed())
 
 update_key_color_preview()                                  # chạy 1 lần lúc mở app
 
+# ---------- Background Preview (chỉ đổi nền của preview, không ảnh hưởng file export) ----------
+bg_preview_state = {"color": QColor(255, 255, 255)}      # màu của Custom Color
+
+def update_bg_preview(*args):
+    kind = window.bg_preview_type_box.currentIndex()      # 0 = Transparent, 1 = Black, 2 = Custom Color
+    window.bg_preview_color_button.setEnabled(kind == 2)
+    if kind == 0:
+        color = None
+    elif kind == 1:
+        color = QColor(0, 0, 0)
+    else:
+        color = bg_preview_state["color"]
+    window.video_preview_frame.set_background_preview(color)
+
+def pick_bg_preview_color():
+    color = QColorDialog.getColor(bg_preview_state["color"], window, "Choose background color")
+    if color.isValid():
+        bg_preview_state["color"] = color
+        window.bg_preview_color_button.setStyleSheet(f"background-color: {color.name()};")
+        update_bg_preview()
+        on_setting_changed()
+
+window.bg_preview_color_button.setStyleSheet(f"background-color: {bg_preview_state['color'].name()};")
+window.bg_preview_color_button.clicked.connect(pick_bg_preview_color)
+window.bg_preview_type_box.currentIndexChanged.connect(update_bg_preview)
+window.bg_preview_type_box.currentIndexChanged.connect(lambda *a: on_setting_changed())
+
+update_bg_preview()                                         # chạy 1 lần lúc mở app
+
     # ---------- Basic (dùng chung toàn project) ----------
 basic_spins = {                      # key lưu trong file -> tên widget
     "res_w": "width_res_sbox_2",
@@ -3573,6 +3733,8 @@ def read_basic_settings():
     d["align_mode"] = window.align_mode_box.currentIndex()
     d["key_color"] = key_color_state["color"].name()
     d["key_color_preview"] = window.key_color_preview_check.isChecked()
+    d["bg_preview_type"] = window.bg_preview_type_box.currentIndex()
+    d["bg_preview_color"] = bg_preview_state["color"].name()
     return d
 
 def apply_basic_settings(d):
@@ -3587,6 +3749,12 @@ def apply_basic_settings(d):
     if "key_color_preview" in d:
         window.key_color_preview_check.setChecked(d["key_color_preview"])
     update_key_color_preview()
+    if "bg_preview_color" in d:
+        bg_preview_state["color"] = QColor(d["bg_preview_color"])
+        window.bg_preview_color_button.setStyleSheet(f"background-color: {bg_preview_state['color'].name()};")
+    if "bg_preview_type" in d:
+        window.bg_preview_type_box.setCurrentIndex(d["bg_preview_type"])
+    update_bg_preview()
 
     if "align_mode" in d:
         window.align_mode_box.blockSignals(True)       # chặn để khỏi ghi đè X vừa nạp từ file
@@ -4345,7 +4513,7 @@ def update_countdown_style(*args):
     for line in (0, 1):
         use_char = cd_w(line, "color_mode_box").currentIndex() == 1
         cd_w(line, "color_button").setEnabled(not use_char)
-        mode = cd_w(line, "type_box").currentIndex()          # 0 = Default, 1 = Custom Image, 2 = Countdown Numbers
+        mode = cd_w(line, "type_box").currentIndex()          # 0 = Default, 1 = Custom Image, 2 = Countdown Numbers, 3 = Countdown Numbers (Line)
         window.video_preview_frame.set_countdown_style(line, {
             "x": cd_w(line, "x_sbox").value(), "y": cd_w(line, "y_sbox").value(),
             "size": cd_w(line, "size_sbox").value(),
@@ -4392,14 +4560,14 @@ def pick_cd_image(line):
 
 def update_cd_type(line):
     mode = cd_w(line, "type_box").currentIndex()
-    image, numbers = mode == 1, mode == 2
+    image, numbers, single = mode == 1, mode in (2, 3), mode == 2     # numbers = có dùng font/chữ số; single = chỉ 1 hình tròn
     cd_w(line, "image_button").setEnabled(image)
     cd_w(line, "image_label").setEnabled(image)
     for name in ("font_label", "font_box", "font_size_label", "font_size_sbox",
                  "font_style_label", "bold_checkbox", "italic_checkbox"):
         cd_w(line, name).setEnabled(numbers)                  # chỉ dùng cho Countdown Numbers
-    cd_w(line, "direction_label").setEnabled(not numbers)     # Countdown Numbers chỉ có 1 hình tròn nên không có hướng
-    cd_w(line, "direction_box").setEnabled(not numbers)
+    cd_w(line, "direction_label").setEnabled(not single)      # Countdown Numbers chỉ có 1 hình tròn nên không có hướng
+    cd_w(line, "direction_box").setEnabled(not single)
 
 for line in (0, 1):
     cd_w(line, "font_box").setCurrentFont(QFont("Noto Sans"))
@@ -4668,6 +4836,41 @@ sync_settings_baseline()      # chụp mốc đầu tiên, để ở CUỐI kh�
 
 
 
+# ---------- Hỏi về tự kiểm tra bản mới (lần đầu mở app) ----------
+def ask_auto_check_updates():
+    global auto_check_updates
+    if app_settings.get("update_question_asked", False):     # đã trả lời "Yes" hoặc "Don't ask again" rồi thì không hỏi nữa
+        return
+
+    box = QMessageBox(window)
+    box.setIcon(QMessageBox.Question)
+    box.setWindowTitle("Check for updates")
+    box.setText("Do you want the program to check for updates automatically on startup?")
+    box.setInformativeText("You can change this in Edit > Preferences.")
+    yes_button = box.addButton("Yes", QMessageBox.YesRole)
+    no_button = box.addButton("No", QMessageBox.NoRole)
+    dont_ask_button = box.addButton("Don't ask again", QMessageBox.ActionRole)
+    box.setDefaultButton(yes_button)                         # bấm Enter = Yes
+    box.setEscapeButton(no_button)                           # bấm Esc hoặc nút X = No (hỏi lại lần sau)
+    box.exec()
+
+    clicked = box.clickedButton()
+    if clicked == yes_button:
+        auto_check_updates = True
+    elif clicked == dont_ask_button:
+        auto_check_updates = False
+    else:                                                    # "No": không lưu gì cả, lần sau mở app sẽ hỏi lại
+        return
+    app_settings["auto_check_updates"] = auto_check_updates
+    app_settings["update_question_asked"] = True             # nhớ là đã hỏi xong, đừng hỏi nữa
+    save_settings(app_settings)
+
+def startup_tasks():
+    ask_auto_check_updates()                                 # lần đầu thì hỏi, các lần sau tự bỏ qua
+    if auto_check_updates:
+        check_for_updates(silent=True)                       # tự kiểm tra, chỉ báo khi có bản mới
+
 # ---------- Hiện cửa sổ ----------
 window.show()
+QTimer.singleShot(0, startup_tasks)                          # đợi cửa sổ hiện ra rồi mới làm
 sys.exit(app.exec())
