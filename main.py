@@ -151,8 +151,9 @@ class VideoPreview(QFrame):
         self.record_cache = None          # ảnh lyrics đã vẽ sẵn ở chế độ record (chỉ vẽ lại khi có gì đổi)
         self.record_cache_key = None
 
-        self.rec_x = 60               # Cố định khi ở record mode
-        self.rec_y = [880, 980]
+        self.rec_x = 60               # Cố định khi ở record mode: cách mép TRÁI video 60 px
+        self.rec_bottom = [200, 100]  # Cách mép DƯỚI video (px): [Line 1, Line 2]
+        self.rec_y = [self.video_h - b for b in self.rec_bottom]    # 1080 -> [880, 980]
 
         self.rec_pieces = [[], []]
         self.rec_colors = [QColor(255, 0, 0), QColor(255, 255, 255), QColor(0, 110, 30)]
@@ -318,6 +319,7 @@ class VideoPreview(QFrame):
     def set_resolution(self, w, h):
         self.video_w = max(1, w)
         self.video_h = max(1, h)
+        self.rec_y = [self.video_h - b for b in self.rec_bottom]    # tính lại vị trí dòng record theo chiều cao mới
         self.update()
 
     def set_line_pos(self, index, x, y):
