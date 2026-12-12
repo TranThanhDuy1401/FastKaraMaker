@@ -5,7 +5,7 @@ a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[('karaoke-maker-ui.ui', '.'), ('about-logo.png', '.')],
+    datas=[('karaoke-maker-ui.ui', '.'), ('about-logo.png', '.'), ('packaging/windows/FastKaraMaker.ico', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
