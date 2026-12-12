@@ -10,7 +10,6 @@ A program that helps:
 # Downloads:
 https://github.com/TranThanhDuy1401/FastKaraMaker/releases
 
-
 # Features
 - __Easily Lyrics Timing:__
 Set the start and end time of a word by holding record key (default is Space). The longer you hold, the longer the word is. (When it is not the final word of a lyrics line, the word still extends even though you don't hold record key).
