@@ -24,6 +24,8 @@ Shows an indicator to people know whose lyrics it is. Default is a circle with c
 Shows a countdown signal for lyrics lines, usually used for first line or after a break.
 - __Manually Adjusting Timing For Lyrics Line:__
 You can change start-end time of a lyrics word by hovering on its edge and drag inside the timeline.
+- __Speed Change:__
+Useful for fast songs. Decrease the speed helps you timing the lyrics better.
 
 
 # Export
@@ -42,9 +44,6 @@ The core features of this program also helps you create subtitles file also. Usu
 
 - __Right to left reading order__:
 The text will swipe from the opposite (right to left) direction, useful for some special languages.
-
-- __Speed Change:__
-Useful for fast songs. Decrease the speed helps you timing the lyrics better.
 
 - __Import Video:__
 Import video to have it as an background. This should be used with "Export Video" feature (Not "Export Video Overlay").
