@@ -29,7 +29,7 @@ Useful for fast songs. Decrease the speed helps you timing the lyrics better.
 
 # Export
 - __Export Video Overlay:__
-It should be used when you only want the lyrics overlay, this exports only the lyrics overlay as a video with alpha (or video with a Key Color). Suitable for moving the video to another video editor programs. (ProRes 4444 is the best choice)
+It should be used when you only want the lyrics overlay, this exports only the lyrics overlay as a video with alpha or video with a Key Color. Suitable for moving the video to another video editor programs. (ProRes 4444 is the best choice)
 
 - __Export Video:__
 It should be used when there is an video imported inside the project, this exports both the video and lyrics overlay. Suitable for making the final video file. (H264 MP4 is the best choice)
