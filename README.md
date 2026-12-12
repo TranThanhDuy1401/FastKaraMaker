@@ -12,7 +12,7 @@ https://github.com/TranThanhDuy1401/FastKaraMaker/releases
 
 
 # Features
-- __Easily Timing:__
+- __Easily Lyrics Timing:__
 Set the start and end time of a word by holding record key (default is Space). The longer you hold, the longer the word is. (When it is not the final word of a lyrics line, the word still extends even though you don't hold record key).
 - __Syllable Separation:__
 Use "/" in lyrics to separate syllables of a word. Example: *beau/ti/ful*
@@ -43,6 +43,9 @@ The program can export .ass file with the right timing for lyrics (maybe 90%). T
 
 - __.SRT Export:__
 The core features of this program also helps you create subtitles file also. Usually, this should be use with "line by line" record mode (word by word is still fine, but unnecessary).
+
+- __Right to left reading order__:
+The text will swipe from the opposite (right to left) direction, useful for some special languages.
 
 # Note
 - .deb files are bigger than .rpm (Fedora) and .pkg.tar.zst (Arch). The reason is in Debian 12 and some debian-based distros, there are no necessary dependencies can be installed. The dependencies are built inside the .deb files instead.
