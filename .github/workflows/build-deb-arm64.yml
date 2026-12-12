@@ -28,6 +28,8 @@ jobs:
           cp -r packaging/debian/pkg pkgroot
           mkdir -p pkgroot/usr/lib/fastkaramaker
           cp -r dist/FastKaraMaker/. pkgroot/usr/lib/fastkaramaker/
+          mkdir -p pkgroot/usr/share/doc/fastkaramaker
+          cp THIRD_PARTY_NOTICES.md pkgroot/usr/share/doc/fastkaramaker/
           find pkgroot -maxdepth 3 | sort
 
       - name: Adjust control file and launcher

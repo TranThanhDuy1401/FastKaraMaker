@@ -19,6 +19,8 @@ jobs:
           rm -rf FastKaraMaker.AppDir/usr
           mkdir -p FastKaraMaker.AppDir/usr/lib
           cp -r dist/FastKaraMaker FastKaraMaker.AppDir/usr/lib/
+          mkdir -p FastKaraMaker.AppDir/usr/share/doc/fastkaramaker
+          cp THIRD_PARTY_NOTICES.md FastKaraMaker.AppDir/usr/share/doc/fastkaramaker/
           chmod +x FastKaraMaker.AppDir/AppRun
       - run: |
           wget https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-aarch64.AppImage

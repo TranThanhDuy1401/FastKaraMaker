@@ -4,7 +4,7 @@ Name:           fastkaramaker
 Version:        0.1.1~beta1
 Release:        1%{?dist}
 Summary:        Karaoke lyrics timing and video overlay maker
-License:        GPL-3.0-or-later
+License:        GPL-3.0-or-later AND CC-BY-SA-4.0
 URL:            https://github.com/TranThanhDuy1401/FastKaraMaker
 Source0:        %{url}/archive/refs/tags/%{upstream_tag}.tar.gz
 BuildArch:      noarch
@@ -37,6 +37,7 @@ install -Dm 644 packaging/%{appid}.png %{buildroot}%{_datadir}/icons/hicolor/512
 
 %files
 %license LICENSE
+%license THIRD_PARTY_NOTICES.md
 %{_bindir}/fastkaramaker
 %{_datadir}/fastkaramaker/
 %{_datadir}/applications/%{appid}.desktop

@@ -36,7 +36,9 @@ jobs:
           Copy-Item packaging\windows\FFMPEG-NOTICE.txt dist\FastKaraMaker\ffmpeg\
 
       - name: Add app license
-        run: Copy-Item LICENSE dist\FastKaraMaker\LICENSE.txt
+        run: |
+          Copy-Item LICENSE dist\FastKaraMaker\LICENSE.txt
+          Copy-Item THIRD_PARTY_NOTICES.md dist\FastKaraMaker\THIRD_PARTY_NOTICES.md
 
       - name: Upload portable app
         uses: actions/upload-artifact@v4
