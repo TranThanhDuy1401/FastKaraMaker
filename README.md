@@ -45,7 +45,14 @@ The core features of this program also helps you create subtitles file also. Usu
 The text will swipe from the opposite (right to left) direction, useful for some special languages.
 
 - __Import Video:__
-Import video to have it as an background. This should be used with "Export Video" feature (Not "Export Video Overlay").
+Import video to have it as an background. This must be used with "Export Video" feature. "Export Video Overlay" won't work with projects that have video in it.
+
+- __Import Image:__
+Import image to have it as an background.
+
+- __Import Logo Image:__
+Same as import image, but the layer of it is on top all of that (video and image), suitable for using as a logo.
+
 
 # Note
 - .deb files are bigger than .rpm (Fedora) and .pkg.tar.zst (Arch). The reason is in Debian 12 and some debian-based distros, there are no necessary dependencies can be installed. The dependencies are built inside the .deb files instead.
