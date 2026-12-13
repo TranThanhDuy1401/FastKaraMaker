@@ -55,4 +55,4 @@ Same as import image, but the layer of it is on top all of that (video and image
 
 
 # Note
-- .deb files are bigger than .rpm (Fedora) and .pkg.tar.zst (Arch). The reason is in Debian 12 and some debian-based distros, there are no necessary dependencies can be installed. The dependencies are built inside the .deb files instead.
+- .deb files (Debian) are bigger than .rpm (Fedora) and .pkg.tar.zst (Arch). The reason is in Debian 12 and some debian-based distros, there are no necessary dependencies can be installed. The dependencies are built inside the .deb files instead.
