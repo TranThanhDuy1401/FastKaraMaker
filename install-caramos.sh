@@ -1,36 +1,36 @@
 #!/usr/bin/env bash
-# Installs the newest FastKaraMaker .deb (x64) on CaramOS / Debian-based systems.
+# Cài bản .deb (x64) mới nhất của FastKaraMaker trên CaramOS / các hệ thống dựa trên Debian.
 
 set -euo pipefail
 
 REPO="TranThanhDuy1401/FastKaraMaker"
 
 if [ "$(uname -m)" != "x86_64" ]; then
-    echo "This installer only supports x64 (x86_64) systems." >&2
+    echo "Trình cài đặt này chỉ hỗ trợ máy x64 (x86_64)." >&2
     exit 1
 fi
 
 if ! command -v apt >/dev/null 2>&1; then
-    echo "This installer needs apt (CaramOS, Ubuntu, Linux Mint, Debian...)." >&2
+    echo "Trình cài đặt này cần apt (CaramOS, Ubuntu, Linux Mint, Debian...)." >&2
     exit 1
 fi
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-echo "Looking for the latest FastKaraMaker release..."
+echo "Đang tìm bản FastKaraMaker mới nhất..."
 URL="$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=1" \
     | grep -o 'https://[^"]*amd64[^"]*\.deb' | head -1)"
 
 if [ -z "$URL" ]; then
-    echo "Could not find an x64 .deb file in the latest release." >&2
+    echo "Không tìm thấy file .deb x64 trong bản phát hành mới nhất." >&2
     exit 1
 fi
 
-echo "Downloading $URL"
+echo "Đang tải $URL"
 curl -fL -o "$TMP_DIR/fastkaramaker.deb" "$URL"
 
-echo "Installing (sudo password may be needed)..."
+echo "Đang cài đặt (có thể cần nhập mật khẩu sudo)..."
 sudo apt install -y "$TMP_DIR/fastkaramaker.deb"
 
-echo "Done! Run: fastkaramaker"
+echo "Xong rồi! Chạy lệnh: fastkaramaker"
