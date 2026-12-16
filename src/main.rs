@@ -2,6 +2,8 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 use std::cell::Cell;
 use std::rc::Rc;
 
+mod timeline;
+
 slint::slint! {
     #[edition = "1.19"]
     import { Palette, ListView, Button, TextEdit } from "std-widgets.slint";
@@ -51,6 +53,153 @@ slint::slint! {
         }
     }
 
+    export struct TimelineBlock { text: string, start: float, end: float, lane: int }
+    export struct RulerTick { time: float, label: string }
+
+    component Timeline inherits Rectangle {
+        in property <[TimelineBlock]> blocks;
+        in property <[RulerTick]> ticks;
+        in property <image> waveform;
+        in property <float> view-start;
+        in property <float> wave-start;
+        in property <float> pps;
+        in property <float> position;
+
+        property <length> label-width: 70px;
+        property <length> ruler-height: 27px;
+        property <length> lane-height: max(0px, (self.height - self.ruler-height) / 3);
+        out property <length> wave-width: max(0px, self.width - self.label-width);
+        out property <length> wave-height: self.lane-height;
+
+        callback seek(float);
+        callback drag-ended();
+        callback scrolled(float);
+        callback zoomed(float, float);
+        callback view-changed();
+        callback open-music();
+        out property <bool> pressed <=> drag-touch.pressed;
+        changed wave-width => { self.view-changed(); }
+        changed wave-height => { self.view-changed(); }
+
+        // Nền 3 hàng và nhãn bên trái
+        for name[i] in ["Line 1", "Line 2", ""]: Rectangle {
+            y: root.ruler-height + i * root.lane-height;
+            height: root.lane-height;
+            background: i == 1 ? Palette.alternate-background : Palette.background;
+            Text {
+                x: 0;
+                width: root.label-width;
+                text: name;
+                font-size: 13px;
+                color: Palette.foreground;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        // Ô nốt nhạc: hover thì đảo màu, bấm thì mở file nhạc
+        Rectangle {
+            x: 0;
+            y: root.ruler-height + 2 * root.lane-height;
+            width: root.label-width;
+            height: root.lane-height;
+            background: music-touch.has-hover ? Palette.foreground : transparent;
+
+            music-touch := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.open-music(); }
+            }
+        }
+
+        // Icon nốt nhạc: 8thNote.svg của PianistHere, CC BY-SA 4.0 (đã đổi màu theo theme)
+        Path {
+            x: (root.label-width - self.width) / 2;
+            y: root.ruler-height + 2 * root.lane-height + (root.lane-height - self.height) / 2;
+            width: 32px;
+            height: 32px;
+            viewbox-width: 90;
+            viewbox-height: 90;
+            fill: music-touch.has-hover ? Palette.background : Palette.foreground;
+            commands: "M 23.7,87.9 C 18.1,82.8 21.2,74.7 30.4,69.9 C 33.5,68.4 35.8,67.7 39.8,67.8 C 42.3,67.9 45.1,69.3 45.1,69.3 C 45.1,51.2 45.0,17.0 45.0,0.2 C 46.0,0.2 46.7,0.1 48.1,0.1 C 48.1,1.1 48.1,1.9 48.1,2.7 C 48.1,3.6 48.1,4.1 48.2,4.7 C 49.2,11.0 50.6,13.5 57.6,21.2 C 66.5,31.1 69.1,37.0 69.1,44.9 C 69.0,52.3 62.5,68.1 61.1,67.5 C 63.1,61.9 65.9,55.9 66.6,50.9 C 67.5,44.8 65.0,36.2 61.0,31.7 C 57.8,27.9 50.2,24.6 48.1,24.6 C 48.1,24.6 48.0,61.0 48.0,74.8 C 48.0,77.1 45.9,81.2 44.7,82.6 C 39.2,89.2 28.5,92.2 23.7,87.9 z";
+        }
+
+        // Phần chạy theo thời gian
+        Rectangle {
+            x: root.label-width;
+            width: root.wave-width;
+            clip: true;
+
+            Image {
+                x: (root.wave-start - root.view-start) * root.pps * 1px;
+                y: root.ruler-height + 2 * root.lane-height;
+                width: 3 * parent.width;
+                height: root.lane-height;
+                source: root.waveform;
+                image-fit: fill;
+            }
+
+            for tick in root.ticks: Rectangle {
+                x: (tick.time - root.view-start) * root.pps * 1px;
+                y: 0;
+                width: 1px;
+                height: root.ruler-height;
+                background: Palette.border;
+                Text {
+                    x: 4px;
+                    y: 6px;
+                    text: tick.label;
+                    font-size: 11px;
+                    color: Palette.foreground;
+                }
+            }
+
+            for block in root.blocks: Rectangle {
+                x: (block.start - root.view-start) * root.pps * 1px;
+                y: root.ruler-height + block.lane * root.lane-height + 2px;
+                width: max(2px, (block.end - block.start) * root.pps * 1px);
+                height: max(0px, root.lane-height - 4px);
+                background: Palette.accent-background;
+                border-width: 1px;
+                border-color: Palette.border;
+                clip: true;
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: block.text;
+                    color: Palette.accent-foreground;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Playhead
+            Rectangle {
+                x: (root.position - root.view-start) * root.pps * 1px;
+                width: 2px;
+                background: #e5484d;
+            }
+
+            drag-touch := TouchArea {
+                pointer-event(e) => {
+                    if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                        root.seek(self.mouse-x / 1px);
+                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                        root.drag-ended();
+                    }
+                }
+                moved => { root.seek(self.mouse-x / 1px); }
+                scroll-event(e) => {
+                    if (e.modifiers.control) {
+                        root.zoomed(e.delta-y > 0px ? 1.25 : 0.8, self.mouse-x / 1px);
+                    } else {
+                        root.scrolled((e.delta-x + e.delta-y) / 1px);
+                    }
+                    accept
+                }
+            }
+        }
+    }
+
     export component MainWindow inherits Window {
         title: "FastKaraMaker";
         preferred-width: 1280px;
@@ -65,6 +214,32 @@ slint::slint! {
         // Resolution của project (sau này lấy từ Settings > Screen resolution)
         in-out property <int> video-res-width: 1920;
         in-out property <int> video-res-height: 1080;
+
+        in-out property <[TimelineBlock]> blocks;
+        in-out property <[RulerTick]> ticks;
+        in-out property <image> waveform;
+        in-out property <float> view-start;
+        in-out property <float> wave-start;
+        in-out property <float> pps: 100;
+        in-out property <float> position;
+        out property <length> wave-width <=> timeline.wave-width;
+        out property <length> wave-height <=> timeline.wave-height;
+        callback seek <=> timeline.seek;
+        callback drag-ended <=> timeline.drag-ended;
+        callback scrolled <=> timeline.scrolled;
+        callback zoomed <=> timeline.zoomed;
+        callback view-changed <=> timeline.view-changed;
+        callback lyrics-changed();
+        callback open-music <=> timeline.open-music;
+        callback music-loaded();
+        in-out property <bool> has-music;
+        in-out property <bool> playing;
+        callback toggle-play();
+
+        // Nhịp khung hình: chỉ chạy khi đang phát hoặc đang kéo playhead
+        callback frame();
+        property <duration> tick: root.playing || timeline.pressed ? animation-tick() : 0ms;
+        changed tick => { root.frame(); }
 
         // Độ rộng các cột của danh sách lyrics (giống bản Python)
         property <length> signal-col: 50px;
@@ -302,7 +477,7 @@ slint::slint! {
                     // Hệ số thu phóng để hộp video vừa khít trong khung, giữ đúng tỉ lệ
                     property <float> fit-scale: max(0, min(
                         (self.width - 2 * self.margin) / (root.video-res-width * 1px),
-                        (self.height - 2 * self.margin) / (root.video-res-height * 1px)
+                        (self.height - 2 * self.margin - 44px) / (root.video-res-height * 1px)
                     ));
 
                     // Hộp video thật: luôn nền đen, tỉ lệ theo resolution
@@ -310,8 +485,36 @@ slint::slint! {
                         width: root.video-res-width * 1px * parent.fit-scale;
                         height: root.video-res-height * 1px * parent.fit-scale;
                         x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
+                        y: (parent.height - 44px - self.height) / 2;
                         background: black;
+                    }
+
+                    // Nút phát / tạm dừng (mờ đi khi chưa có nhạc)
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        x: (parent.width - self.width) / 2;
+                        y: parent.height - self.height - 6px;
+                        border-radius: 18px;
+                        border-width: 1px;
+                        border-color: Palette.border;
+                        background: play-touch.has-hover ? Palette.alternate-background : transparent;
+                        opacity: root.has-music ? 1 : 0.4;
+
+                        play-touch := TouchArea {
+                            enabled: root.has-music;
+                            clicked => { root.toggle-play(); }
+                        }
+                        Path {
+                            width: 14px;
+                            height: 14px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            viewbox-width: 14;
+                            viewbox-height: 14;
+                            fill: Palette.foreground;
+                            commands: root.playing ? "M 2 1 H 5 V 13 H 2 Z M 9 1 H 12 V 13 H 9 Z" : "M 3 1 L 13 7 L 3 13 Z";
+                        }
                     }
                 }
 
@@ -366,15 +569,16 @@ slint::slint! {
             }
 
             // Hàng dưới: Timeline
-            Rectangle {
+            timeline := Timeline {
                 height: root.timeline-height;
                 background: Palette.background;
-                Text {
-                    text: "Timeline";
-                    color: Palette.foreground;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
+                blocks: root.blocks;
+                ticks: root.ticks;
+                waveform: root.waveform;
+                view-start: root.view-start;
+                wave-start: root.wave-start;
+                pps: root.pps;
+                position: root.position;
             }
         }
 
@@ -423,7 +627,7 @@ slint::slint! {
                         text: "OK";
                         primary: true;
                         clicked => {
-                            root.add-lyrics(editor.text);
+                            root.add-lyrics(editor.text); root.lyrics-changed();
                             editor.text = "";
                             root.add-dialog-open = false;
                         }
@@ -477,7 +681,7 @@ slint::slint! {
                         text: "OK";
                         primary: true;
                         clicked => {
-                            root.confirm-edit(root.edit-text);
+                            root.confirm-edit(root.edit-text); root.lyrics-changed();
                             root.edit-dialog-open = false;
                         }
                     }
@@ -526,7 +730,7 @@ slint::slint! {
                         text: "Yes";
                         primary: true;
                         clicked => {
-                            root.confirm-delete();
+                            root.confirm-delete(); root.lyrics-changed();
                             root.delete-dialog-open = false;
                         }
                     }
@@ -712,5 +916,6 @@ fn main() {
         }
     });
 
+    timeline::setup(&window, rows.clone(), std::env::args().nth(1));
     window.run().unwrap();
 }

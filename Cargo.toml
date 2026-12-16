@@ -5,3 +5,12 @@ edition = "2024"
 
 [dependencies]
 slint = "1.19.1"
+rfd = "0.17"
+rodio = "0.22"
+
+# cargo run (debug) vẫn tối ưu để giao diện mượt
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
