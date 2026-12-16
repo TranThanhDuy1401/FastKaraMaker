@@ -17,3 +17,9 @@ packaging/arch/*.pkg.tar.zst
 packaging/arch/*.tar.gz
 packaging/fedora/out/
 packaging/fedora/*.tar.gz
+
+
+# Added by cargo
+
+/target
+/target

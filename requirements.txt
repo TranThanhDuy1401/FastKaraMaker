@@ -1,2 +1,0 @@
-PySide6-Essentials>=6.5
-PySide6-Addons>=6.5
