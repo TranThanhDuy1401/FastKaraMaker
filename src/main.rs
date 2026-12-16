@@ -1,16 +1,54 @@
-use slint::{Model, ModelRc, VecModel};
+use slint::{Model, ModelRc, SharedString, VecModel};
+use std::cell::Cell;
 use std::rc::Rc;
 
 slint::slint! {
     #[edition = "1.19"]
-    import { Palette, ListView } from "std-widgets.slint";
+    import { Palette, ListView, Button, TextEdit } from "std-widgets.slint";
 
     // Một dòng lyrics
     export struct LyricRow {
         has-signal: bool,
         character: string,
         line: string,
+        raw: string,
         selected: bool,
+    }
+
+    // Hộp thoại dùng chung: lớp phủ tối + khung giữa màn hình, có hiệu ứng fade và zoom
+    component ModalDialog inherits Rectangle {
+        in property <bool> open;
+        in property <length> dialog-width: 520px;
+        in property <length> dialog-height: 360px;
+
+        // t chạy mượt từ 0 (đóng) đến 1 (mở), dùng chung cho cả fade lẫn zoom
+        property <float> t: root.open ? 1.0 : 0.0;
+        animate t {
+            duration: 220ms;
+            easing: ease-out;
+        }
+
+        visible: self.t > 0;
+        opacity: self.t;
+        background: #00000080;
+
+        // Chặn click xuyên xuống phía dưới
+        TouchArea { }
+
+        Rectangle {
+            width: min(root.dialog-width, root.width - 40px);
+            height: min(root.dialog-height, root.height - 40px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Palette.background;
+            border-width: 1px;
+            border-color: Palette.border;
+            border-radius: 8px;
+            transform-scale: 0.9 + 0.1 * root.t;
+
+            // Nội dung của từng hộp thoại được đặt vào đây
+            @children
+        }
     }
 
     export component MainWindow inherits Window {
@@ -35,8 +73,29 @@ slint::slint! {
         // Danh sách lyrics: dữ liệu do Rust cung cấp
         in-out property <[LyricRow]> lyrics;
 
-        // Báo cho Rust biết người dùng vừa bấm vào dòng số mấy
-        callback row-clicked(int);
+        // Báo cho Rust: bấm vào dòng số mấy, có giữ Ctrl không, có giữ Shift không
+        callback row-clicked(int, bool, bool);
+
+        // Hộp thoại Add lyrics: đang mở hay đóng
+        in-out property <bool> add-dialog-open: false;
+
+        // Báo cho Rust: người dùng bấm OK với đoạn lyrics này
+        callback add-lyrics(string);
+
+        // Bấm chuột phải vào dòng số mấy (để chọn dòng đó nếu nó chưa được chọn)
+        callback row-right-clicked(int);
+
+        // Xóa dòng: yêu cầu xóa (Rust kiểm tra rồi mở hộp thoại) và xác nhận xóa
+        callback request-delete();
+        callback confirm-delete();
+        in-out property <bool> delete-dialog-open: false;
+        in-out property <string> delete-message;
+
+        // Sửa lời: yêu cầu sửa (Rust mở hộp thoại kèm lời gốc) và xác nhận sửa
+        callback request-edit();
+        callback confirm-edit(string);
+        in-out property <bool> edit-dialog-open: false;
+        in-out property <string> edit-text;
 
         VerticalLayout {
             spacing: 0px;
@@ -90,73 +149,133 @@ slint::slint! {
                         // Đường kẻ dưới tiêu đề
                         Rectangle { height: 1px; background: Palette.border; }
 
-                        // Danh sách các dòng
-                        ListView {
-                            for item[i] in root.lyrics : Rectangle {
-                                height: 28px;
-                                background: item.selected ? Palette.selection-background : transparent;
-
-                                HorizontalLayout {
-                                    spacing: 0px;
-
-                                    // Cột Signal: chấm đỏ nếu có
-                                    Rectangle {
-                                        width: root.signal-col;
-                                        Rectangle {
-                                            visible: item.has-signal;
-                                            width: 8px;
-                                            height: 8px;
-                                            border-radius: 4px;
-                                            background: #e63c3c;
-                                            x: (parent.width - self.width) / 2;
-                                            y: (parent.height - self.height) / 2;
-                                        }
-                                    }
-                                    Rectangle { width: 1px; background: Palette.border; }
-
-                                    // Cột Character
-                                    Rectangle {
-                                        width: root.char-col;
-                                        Text {
-                                            x: 6px;
-                                            width: parent.width - 12px;
-                                            text: item.character;
-                                            color: item.selected ? Palette.selection-foreground : Palette.foreground;
-                                            overflow: elide;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                    Rectangle { width: 1px; background: Palette.border; }
-
-                                    // Cột Lyrics: lấy phần còn lại
-                                    Rectangle {
-                                        horizontal-stretch: 1;
-                                        Text {
-                                            x: 6px;
-                                            width: parent.width - 6px;
-                                            text: item.line;
-                                            color: item.selected ? Palette.selection-foreground : Palette.foreground;
-                                            overflow: elide;
-                                            vertical-alignment: center;
-                                        }
-                                    }
+                        // Danh sách các dòng (bọc trong FocusScope để nhận phím)
+                        list-scope := FocusScope {
+                            key-pressed(event) => {
+                                if (event.text == Key.F2) {
+                                    root.request-edit();
+                                    return accept;
                                 }
+                                if (event.text == Key.Delete) {
+                                    root.request-delete();
+                                    return accept;
+                                }
+                                return reject;
+                            }
 
-                                // Vùng bắt chuột phủ cả dòng: bấm vào thì chọn dòng này
-                                TouchArea {
-                                    clicked => {
-                                        root.row-clicked(i);
+                            ListView {
+                                for item[i] in root.lyrics : Rectangle {
+                                    height: 28px;
+                                    background: item.selected ? Palette.selection-background : transparent;
+
+                                    HorizontalLayout {
+                                        spacing: 0px;
+
+                                        // Cột Signal: chấm đỏ nếu có
+                                        Rectangle {
+                                            width: root.signal-col;
+                                            Rectangle {
+                                                visible: item.has-signal;
+                                                width: 8px;
+                                                height: 8px;
+                                                border-radius: 4px;
+                                                background: #e63c3c;
+                                                x: (parent.width - self.width) / 2;
+                                                y: (parent.height - self.height) / 2;
+                                            }
+                                        }
+                                        Rectangle { width: 1px; background: Palette.border; }
+
+                                        // Cột Character
+                                        Rectangle {
+                                            width: root.char-col;
+                                            Text {
+                                                x: 6px;
+                                                width: parent.width - 12px;
+                                                text: item.character;
+                                                color: item.selected ? Palette.selection-foreground : Palette.foreground;
+                                                overflow: elide;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        Rectangle { width: 1px; background: Palette.border; }
+
+                                        // Cột Lyrics: lấy phần còn lại
+                                        Rectangle {
+                                            horizontal-stretch: 1;
+                                            Text {
+                                                x: 6px;
+                                                width: parent.width - 6px;
+                                                text: item.line;
+                                                color: item.selected ? Palette.selection-foreground : Palette.foreground;
+                                                overflow: elide;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    // Menu chuột phải của dòng này: không có kích thước, đặt ở góc trên-trái
+                                    // của dòng, chỉ để gọi show() đúng chỗ con trỏ
+                                    row-menu := ContextMenuArea {
+                                        x: 0px;
+                                        y: 0px;
+                                        width: 0px;
+                                        height: 0px;
+                                        Menu {
+                                            MenuItem {
+                                                title: "Edit";
+                                                activated => {
+                                                    root.request-edit();
+                                                }
+                                            }
+                                            MenuItem {
+                                                title: "Delete";
+                                                activated => {
+                                                    root.request-delete();
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Vùng bắt chuột phủ cả dòng: bấm vào thì chọn dòng này
+                                    TouchArea {
+                                        double-clicked => {
+                                            root.request-edit();
+                                        }
+
+                                        pointer-event(event) => {
+                                            if (event.kind == PointerEventKind.down) {
+                                                list-scope.focus();
+                                                if (event.button == PointerEventButton.left) {
+                                                    root.row-clicked(i, event.modifiers.control, event.modifiers.shift);
+                                                } else if (event.button == PointerEventButton.right) {
+                                                    root.row-right-clicked(i);
+                                                    row-menu.show({ x: self.mouse-x, y: self.mouse-y });
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    // Nút Add lyrics: chỉ hiện khi danh sách đang trống
+                    Button {
+                        visible: root.lyrics.length == 0;
+                        text: "(+) Add lyrics";
+                        x: (parent.width - self.width) / 2;
+                        y: parent.height - self.height - 16px;
+                        clicked => {
+                            root.add-dialog-open = true;
                         }
                     }
                 }
 
                 // Đường chia giữa Lyrics và Video preview
                 Rectangle {
-                    width: 10px;
+                    width: 8px;
                     background: lyrics-touch.has-hover || lyrics-touch.pressed ? Palette.accent-background : Palette.border;
 
                     lyrics-touch := TouchArea {
@@ -198,7 +317,7 @@ slint::slint! {
 
                 // Đường chia giữa Video preview và Settings
                 Rectangle {
-                    width: 10px;
+                    width: 8px;
                     background: settings-touch.has-hover || settings-touch.pressed ? Palette.accent-background : Palette.border;
 
                     settings-touch := TouchArea {
@@ -229,7 +348,7 @@ slint::slint! {
 
             // Đường chia giữa hàng trên và Timeline (kéo lên xuống)
             Rectangle {
-                height: 10px;
+                height: 8px;
                 background: timeline-touch.has-hover || timeline-touch.pressed ? Palette.accent-background : Palette.border;
 
                 timeline-touch := TouchArea {
@@ -258,45 +377,337 @@ slint::slint! {
                 }
             }
         }
+
+        // ===== Hộp thoại Add lyrics =====
+        ModalDialog {
+            open: root.add-dialog-open;
+            width: root.width;
+            height: root.height;
+            dialog-width: 520px;
+            dialog-height: 360px;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                Text {
+                    text: "Add lyrics";
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Palette.foreground;
+                }
+
+                Text {
+                    text: "Enter the song lyrics here. Each line will be separated.\nUse '/' to separate the syllables of a word.";
+                    color: Palette.foreground;
+                    wrap: word-wrap;
+                }
+
+                editor := TextEdit {
+                    vertical-stretch: 1;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+
+                    Button {
+                        text: "Cancel";
+                        clicked => {
+                            editor.text = "";
+                            root.add-dialog-open = false;
+                        }
+                    }
+
+                    Button {
+                        text: "OK";
+                        primary: true;
+                        clicked => {
+                            root.add-lyrics(editor.text);
+                            editor.text = "";
+                            root.add-dialog-open = false;
+                        }
+                    }
+                }
+            }
+        }
+
+        // ===== Hộp thoại sửa lời =====
+        ModalDialog {
+            open: root.edit-dialog-open;
+            width: root.width;
+            height: root.height;
+            dialog-width: 520px;
+            dialog-height: 360px;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                Text {
+                    text: "Edit lyrics";
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Palette.foreground;
+                }
+
+                Text {
+                    text: "Edit the song lyrics here. Each line will be separated.\nUse '/' to separate the syllables of a word.";
+                    color: Palette.foreground;
+                    wrap: word-wrap;
+                }
+
+                TextEdit {
+                    vertical-stretch: 1;
+                    text <=> root.edit-text;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+
+                    Button {
+                        text: "Cancel";
+                        clicked => {
+                            root.edit-dialog-open = false;
+                        }
+                    }
+
+                    Button {
+                        text: "OK";
+                        primary: true;
+                        clicked => {
+                            root.confirm-edit(root.edit-text);
+                            root.edit-dialog-open = false;
+                        }
+                    }
+                }
+            }
+        }
+
+        // ===== Hộp thoại xác nhận xóa =====
+        ModalDialog {
+            open: root.delete-dialog-open;
+            width: root.width;
+            height: root.height;
+            dialog-width: 400px;
+            dialog-height: 170px;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                Text {
+                    text: "Confirm Delete";
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Palette.foreground;
+                }
+
+                Text {
+                    text: root.delete-message;
+                    color: Palette.foreground;
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+
+                    Button {
+                        text: "No";
+                        clicked => {
+                            root.delete-dialog-open = false;
+                        }
+                    }
+
+                    Button {
+                        text: "Yes";
+                        primary: true;
+                        clicked => {
+                            root.confirm-delete();
+                            root.delete-dialog-open = false;
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
-// Tạo một dòng lyrics mới (chưa được chọn)
-fn row(has_signal: bool, character: &str, line: &str) -> LyricRow {
+// Tạo một dòng lyrics từ lời gốc (còn dấu "/" tách âm tiết)
+fn make_row(raw: &str) -> LyricRow {
     LyricRow {
-        has_signal,
-        character: character.into(),
-        line: line.into(),
+        has_signal: false,
+        character: "".into(),
+        line: raw.replace("/", "").into(),
+        raw: raw.into(),
         selected: false,
+    }
+}
+
+// Chỉ chọn dòng `index`, bỏ chọn tất cả các dòng khác
+fn select_only(rows: &VecModel<LyricRow>, index: i32) {
+    for i in 0..rows.row_count() {
+        let mut r = rows.row_data(i).unwrap();
+        r.selected = i as i32 == index;
+        rows.set_row_data(i, r);
     }
 }
 
 fn main() {
     let window = MainWindow::new().unwrap();
 
-    // Dữ liệu mẫu (tạm): sau này sẽ thay bằng lyrics người dùng nhập
-    let rows = Rc::new(VecModel::from(vec![
-        row(true, "Duy", "Xin chào các bạn"),
-        row(false, "Duy", "Hôm nay mình hát karaoke"),
-        row(false, "Lan", "Cùng nhau ca vang lên nào"),
-        row(true, "Lan", "Một hai ba bốn năm sáu bảy"),
-        row(false, "Duy", "Giai điệu này thật quen thuộc"),
-        row(false, "Cả hai", "Và chúng ta cùng hát vang"),
-        row(false, "Duy", "Dòng này khá dài để thử xem chữ có bị cắt bớt khi cột lyrics quá hẹp hay không"),
-        row(true, "Lan", "Tiếp tục hát nào"),
-        row(false, "Duy", "Gần đến đoạn cuối rồi"),
-        row(false, "Cả hai", "Kết thúc bài hát"),
-    ]));
+    // Danh sách lyrics, ban đầu trống
+    let rows = Rc::new(VecModel::<LyricRow>::default());
     window.set_lyrics(ModelRc::from(rows.clone()));
 
-    // Khi người dùng bấm vào một dòng: chỉ dòng đó được chọn, các dòng khác bỏ chọn
+    // Khi người dùng bấm vào một dòng (có thể kèm Ctrl hoặc Shift)
     window.on_row_clicked({
         let rows = rows.clone();
-        move |clicked| {
-            for i in 0..rows.row_count() {
+        // Dòng "mốc": nơi bắt đầu khi chọn một đoạn bằng Shift (-1 = chưa có)
+        let anchor = Cell::new(-1_i32);
+
+        move |clicked, ctrl, shift| {
+            if shift {
+                // Shift: chọn cả đoạn từ dòng mốc tới dòng vừa bấm
+                if anchor.get() < 0 {
+                    anchor.set(clicked);
+                }
+                let from = anchor.get().min(clicked);
+                let to = anchor.get().max(clicked);
+                for i in 0..rows.row_count() {
+                    let mut r = rows.row_data(i).unwrap();
+                    let in_range = (i as i32) >= from && (i as i32) <= to;
+                    // Ctrl+Shift: giữ các dòng đã chọn trước đó; chỉ Shift: bỏ chọn dòng ngoài đoạn
+                    r.selected = in_range || (ctrl && r.selected);
+                    rows.set_row_data(i, r);
+                }
+            } else if ctrl {
+                // Ctrl: bật/tắt riêng dòng vừa bấm, giữ nguyên các dòng khác
+                let i = clicked as usize;
                 let mut r = rows.row_data(i).unwrap();
-                r.selected = i as i32 == clicked;
+                r.selected = !r.selected;
                 rows.set_row_data(i, r);
+                anchor.set(clicked);
+            } else {
+                // Bấm thường: chỉ chọn dòng này
+                select_only(&rows, clicked);
+                anchor.set(clicked);
+            }
+        }
+    });
+
+    // Khi người dùng bấm OK trong hộp thoại Add lyrics
+    window.on_add_lyrics({
+        let rows = rows.clone();
+        move |text| {
+            for line in text.lines() {
+                if !line.trim().is_empty() {
+                    rows.push(make_row(line));
+                }
+            }
+        }
+    });
+
+    // Bấm chuột phải vào một dòng: nếu dòng đó chưa được chọn thì chọn riêng nó
+    window.on_row_right_clicked({
+        let rows = rows.clone();
+        move |clicked| {
+            let already_selected = rows.row_data(clicked as usize).unwrap().selected;
+            if !already_selected {
+                select_only(&rows, clicked);
+            }
+        }
+    });
+
+    // Yêu cầu xóa: chỉ mở hộp thoại xác nhận khi có dòng đang được chọn
+    window.on_request_delete({
+        let rows = rows.clone();
+        let weak = window.as_weak();
+        move || {
+            let count = (0..rows.row_count())
+                .filter(|&i| rows.row_data(i).unwrap().selected)
+                .count();
+            if count > 0 {
+                let window = weak.upgrade().unwrap();
+                window.set_delete_message(format!("Delete {} selected lines?", count).into());
+                window.set_delete_dialog_open(true);
+            }
+        }
+    });
+
+    // Người dùng bấm Yes: xóa các dòng đang được chọn
+    window.on_confirm_delete({
+        let rows = rows.clone();
+        move || {
+            // Xóa từ cuối lên đầu để số thứ tự các dòng còn lại không bị lệch
+            for i in (0..rows.row_count()).rev() {
+                if rows.row_data(i).unwrap().selected {
+                    rows.remove(i);
+                }
+            }
+        }
+    });
+
+    // Yêu cầu sửa: đưa lời gốc của các dòng đang chọn vào hộp thoại
+    window.on_request_edit({
+        let rows = rows.clone();
+        let weak = window.as_weak();
+        move || {
+            let raws: Vec<String> = (0..rows.row_count())
+                .map(|i| rows.row_data(i).unwrap())
+                .filter(|r| r.selected)
+                .map(|r| r.raw.to_string())
+                .collect();
+            if !raws.is_empty() {
+                let window = weak.upgrade().unwrap();
+                window.set_edit_text(raws.join("\n").into());
+                window.set_edit_dialog_open(true);
+            }
+        }
+    });
+
+    // Người dùng bấm OK trong hộp sửa lời: thay các dòng đang chọn bằng lời mới
+    window.on_confirm_edit({
+        let rows = rows.clone();
+        move |text| {
+            // Vị trí các dòng đang được chọn
+            let selected: Vec<usize> = (0..rows.row_count())
+                .filter(|&i| rows.row_data(i).unwrap().selected)
+                .collect();
+            if selected.is_empty() {
+                return;
+            }
+            let first = selected[0];
+
+            // Các dòng mới (bỏ dòng trống)
+            let new_lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+
+            // Số dòng không đổi thì giữ nguyên Signal và Character của các dòng cũ
+            let keep_meta = new_lines.len() == selected.len();
+            let old_meta: Vec<(bool, SharedString)> = selected
+                .iter()
+                .map(|&i| {
+                    let r = rows.row_data(i).unwrap();
+                    (r.has_signal, r.character)
+                })
+                .collect();
+
+            // Xóa các dòng cũ (từ cuối lên đầu)
+            for &i in selected.iter().rev() {
+                rows.remove(i);
+            }
+
+            // Chèn các dòng mới vào đúng chỗ của dòng đầu tiên cũ
+            for (n, line) in new_lines.iter().enumerate() {
+                let mut r = make_row(line);
+                if keep_meta {
+                    r.has_signal = old_meta[n].0;
+                    r.character = old_meta[n].1.clone();
+                }
+                rows.insert(first + n, r);
             }
         }
     });
