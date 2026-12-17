@@ -1126,6 +1126,7 @@ slint::slint! {
                 wave-start: root.wave-start;
                 pps: root.pps;
                 position: root.position;
+                edited => { root.commit(""); } // kéo mép block xong thì ghi 1 bước
             }
         }
 
