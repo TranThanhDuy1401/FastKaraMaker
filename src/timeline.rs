@@ -9,7 +9,7 @@ use std::{cell::RefCell, process::Command, rc::Rc, thread};
 
 const PEAKS_PER_SECOND: f32 = 100.0;
 // Tiếng tới tai trễ hơn chừng này giây. Kim còn đi trước thì tăng, đi sau thì giảm
-const LATENCY: f32 = 0.08;
+const LATENCY: f32 = 0.10;
 const SPEEDS: [f32; 9] = [0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 // pixel mỗi giây; 0 = vừa khít cả bài
 const ZOOM_LEVELS: [f32; 12] = [0.0, 5.0, 10.0, 20.0, 30.0, 50.0, 75.0, 100.0, 150.0, 200.0, 300.0, 400.0];

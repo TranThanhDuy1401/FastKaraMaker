@@ -181,7 +181,7 @@ slint::slint! {
                 y: 0;
                 width: 1px;
                 height: root.ruler-height;
-                background: Palette.border;
+                background: tick.time > 0 ? Palette.border : transparent;
                 Text {
                     x: 4px;
                     y: 6px;
@@ -215,6 +215,18 @@ slint::slint! {
                 x: min((root.position - root.view-start) * root.pps * 1px, parent.width - self.width);
                 width: 2px;
                 background: #e5484d;
+
+                // Tam giác chĩa xuống ở đỉnh kim
+                Path {
+                    x: (parent.width - self.width) / 2;
+                    y: 0px;
+                    width: 12px;
+                    height: 10px;
+                    viewbox-width: 12;
+                    viewbox-height: 10;
+                    commands: "M 0 0 L 12 0 L 6 10 Z";
+                    fill: #e5484d;
+                }
             }
 
             drag-touch := TouchArea {
@@ -235,6 +247,13 @@ slint::slint! {
                     accept
                 }
             }
+        }
+
+        // Nét kẻ dọc ngăn cột nhãn với phần timeline
+        Rectangle {
+            x: root.label-width - 1px;
+            width: 1px;
+            background: Palette.border;
         }
     }
 
