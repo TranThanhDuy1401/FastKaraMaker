@@ -3,12 +3,16 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 mod project;
+mod settings;
 mod stretch;
 mod timeline;
 
 slint::slint! {
     #[edition = "1.19"]
-    import { Palette, ListView, Button, TextEdit } from "std-widgets.slint";
+    import { Palette, ListView, Button, TextEdit, LineEdit } from "std-widgets.slint";
+    import { SettingsPanel, Setting } from "settings.slint";
+    import { ColorPicker } from "color_picker.slint";
+    export { Setting }
 
     // Một dòng lyrics
     export struct LyricRow {
@@ -373,6 +377,38 @@ slint::slint! {
         callback zoom-changed <=> timeline.zoom-changed;
 
         // Project: lưu, tạo mới, đóng
+        // Settings
+        in property <[Setting]> settings-items;
+        in property <[string]> characters;
+        in property <int> current-character;
+        in property <int> settings-tab;
+        in property <color> preview-fill;
+        callback setting-changed(int, int);
+        callback setting-pressed(int);
+        callback image-picked(int, string);
+        callback tab-picked(int);
+        callback character-picked(int);
+        callback character-action(int);
+        callback rename-character(string);
+        callback color-picked();
+        pure callback parse-color(string, color) -> color;
+        pure callback color-hex(color) -> string;
+        in-out property <bool> color-dialog-open;
+        in-out property <bool> name-dialog-open;
+        in-out property <string> new-name;
+        in-out property <int> pick-index;
+        in-out property <float> pick-r;
+        in-out property <float> pick-g;
+        in-out property <float> pick-b;
+        changed color-dialog-open => {
+            if (root.color-dialog-open) {
+                picker.set(rgb(root.pick-r, root.pick-g, root.pick-b));
+            } else {
+                keys.focus();
+            }
+        }
+        changed name-dialog-open => { if (!root.name-dialog-open) { keys.focus(); } }
+
         in property <image> checker; // ảnh caro 2x2 ô, Rust vẽ sẵn
         in property <string> project-name;
         callback save-project();
@@ -388,7 +424,7 @@ slint::slint! {
         in property <string> error-message;
 
         // Có hộp thoại nào đang mở không (để khóa phím tắt và menu)
-        property <bool> dialog-open: root.add-dialog-open || root.edit-dialog-open || root.delete-dialog-open || root.record-dialog-open || root.confirm-dialog-open || root.error-dialog-open;
+        property <bool> dialog-open: root.add-dialog-open || root.edit-dialog-open || root.delete-dialog-open || root.record-dialog-open || root.confirm-dialog-open || root.error-dialog-open || root.color-dialog-open || root.name-dialog-open;
         changed confirm-dialog-open => { if (!root.confirm-dialog-open) { keys.focus(); } }
         changed error-dialog-open => { if (!root.error-dialog-open) { keys.focus(); } }
 
@@ -807,6 +843,7 @@ slint::slint! {
                             vertical-alignment: top;
                             image-rendering: pixelated;
                         }
+                        Rectangle { background: root.preview-fill; }
                     }
 
                     // Nút phát / tạm dừng (mờ đi khi chưa có nhạc)
@@ -895,11 +932,16 @@ slint::slint! {
                 Rectangle {
                     width: root.settings-width;
                     background: Palette.background;
-                    Text {
-                        text: "Settings";
-                        color: Palette.foreground;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                    SettingsPanel {
+                        items: root.settings-items;
+                        characters: root.characters;
+                        current-character: root.current-character;
+                        tab: root.settings-tab;
+                        changed(i, v) => { root.setting-changed(i, v); }
+                        pressed(i) => { root.setting-pressed(i); }
+                        tab-picked(t) => { root.tab-picked(t); }
+                        character-picked(i) => { root.character-picked(i); }
+                        character-action(a) => { root.character-action(a); }
                     }
                 }
             }
@@ -1207,6 +1249,61 @@ slint::slint! {
                 }
             }
         }
+        // ===== Chọn màu =====
+        ModalDialog {
+            open: root.color-dialog-open;
+            width: root.width;
+            height: root.height;
+            dialog-width: 360px;
+            dialog-height: 362px;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                picker := ColorPicker {
+                    parse(t, old) => { root.parse-color(t, old) }
+                    to-hex(c) => { root.color-hex(c) }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    Button { text: "Cancel"; clicked => { root.color-dialog-open = false; } }
+                    Button {
+                        text: "OK";
+                        primary: true;
+                        clicked => {
+                            root.pick-r = picker.picked.red;
+                            root.pick-g = picker.picked.green;
+                            root.pick-b = picker.picked.blue;
+                            root.color-picked();
+                            root.color-dialog-open = false;
+                        }
+                    }
+                }
+            }
+        }
+
+        // ===== Đổi tên character =====
+        ModalDialog {
+            open: root.name-dialog-open;
+            width: root.width;
+            height: root.height;
+            dialog-width: 360px;
+            dialog-height: 150px;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+                Text { text: "Rename character"; font-weight: 700; color: Palette.foreground; }
+                LineEdit { text <=> root.new-name; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    Button { text: "Cancel"; clicked => { root.name-dialog-open = false; } }
+                    Button { text: "OK"; primary: true; clicked => { root.rename-character(root.new-name); root.name-dialog-open = false; } }
+                }
+            }
+        }
         } // hết FocusScope "keys"
     }
 }
@@ -1409,6 +1506,7 @@ fn main() {
     });
 
     let timeline = timeline::setup(&window, rows.clone(), std::env::args().nth(1));
-    project::setup(&window, rows.clone(), timeline);
+    let settings = settings::setup(&window, rows.clone());
+    project::setup(&window, rows.clone(), timeline, settings);
     window.run().unwrap();
 }

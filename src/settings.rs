@@ -1,0 +1,372 @@
+// Bảng Settings. Giá trị được giữ ở dạng JSON, cùng tên khóa với bản Python
+use crate::{LyricRow, MainWindow, Setting};
+use serde_json::{json, Value};
+use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use std::{cell::RefCell, process::Command, rc::Rc, thread};
+
+// Mỗi mục: "nhóm.khóa|Nhãn|loại|mặc định|min|max" (loại 3 thì cột min là các lựa chọn, cách nhau dấu ;)
+const BASIC: &str = "
+|Screen resolution|0
+basic.res_w|Width|1|1920|100|10000
+basic.res_h|Height|1|1080|100|10000
+|Layout|0
+basic.rtl|Right to left|2|false
+basic.line1_x|Line 1 X|1|100|0|10000
+basic.line1_y|Line 1 Y|1|900|0|10000
+basic.line2_x|Line 2 X|1|1820|0|10000
+basic.line2_y|Line 2 Y|1|1020|0|10000
+basic.align_mode|Text alignment|3|0|Both Center;Line 1 Left - Line 2 Right
+|Time|0
+basic.step_in|Step in|1|1500|0|10000
+basic.step_out|Step out|1|1500|0|10000
+|Key Color|0
+basic.key_color_preview|Preview|2|false
+basic.key_color|Key color|4|\"#00ff00\"
+|Background preview|0
+basic.bg_preview_type|Type|3|0|Transparent;Black;Custom Color
+basic.bg_preview_color|Color|4|\"#ffffff\"";
+
+const TEXT: &str = "
+|Font|0
+char.font|Font name|6|\"Arial\"
+char.bold|Bold|2|false
+char.italic|Italic|2|false
+char.aspect|Aspect|1|100|0|300
+char.size|Size|1|32|0|10000
+|Unsung lyrics|0
+char.unsung_fill|Fill|4|\"#ffffff\"
+char.unsung_stroke|Stroke|4|\"#000000\"
+stroke_fx.unsung_w|Stroke width|1|6|0|100
+stroke_fx.unsung_enabled|Advanced stroke|2|false
+stroke_fx.unsung_angle|Stroke angle|1|-1|-1|359
+stroke_fx.unsung_x|X|1|3|-200|200
+stroke_fx.unsung_y|Y|1|4|-200|200
+|Sung lyrics|0
+char.sung_fill|Fill|4|\"#ffff00\"
+char.sung_stroke|Stroke|4|\"#000000\"
+stroke_fx.sung_w|Stroke width|1|6|0|100
+stroke_fx.sung_enabled|Advanced stroke|2|false
+stroke_fx.sung_angle|Stroke angle|1|-1|-1|359
+stroke_fx.sung_x|X|1|0|-200|200
+stroke_fx.sung_y|Y|1|0|-200|200";
+
+// Countdown của 2 line giống nhau, chỉ khác tiền tố và X/Y
+const COUNTDOWN: &str = "
+advanced.@_duration|Duration|1|3000|0|10000
+advanced.@_count|Number of signals|1|3|3|5
+advanced.@_direction|Direction|3|0|Left to Right;Right to Left
+advanced.@_type|Type|3|0|Default;Custom Image;Countdown Numbers;Countdown Numbers (Line)
+advanced.@_image|Image|5|\"\"
+advanced.@_font|Font (Numbers)|6|\"Arial\"
+advanced.@_font_size|Size (Numbers)|1|32|1|10000
+advanced.@_bold|Bold|2|false
+advanced.@_italic|Italic|2|false
+advanced.@_size|Size (circle)|1|50|1|1000
+advanced.@_color_mode|Color|3|1|Custom color;Same as character
+advanced.@_fill|Custom color|4|\"#ffffff\"
+advanced.@_stroke|Stroke color|4|\"#000000\"
+advanced.@_stroke_w|Stroke width|1|2|0|50
+advanced.@_transition|Transition|3|0|None;Fade";
+
+const OTHER: &str = "
+|Transition|0
+advanced.transition_duration|Duration|1|500|0|5000
+advanced.transition_type|Type|3|0|Default;Fade
+|Character Indicator|0
+char.ci_size|Size|1|40|1|1000
+char.ci_stroke|Stroke|1|2|0|50
+char.ci_type|Type|3|0|Default;Custom Image
+char.ci_align|Alignment|3|0|Left;Right
+char.ci_image|Image|5|\"\"";
+
+fn specs(tab: i32) -> Vec<Vec<String>> {
+    let text = match tab {
+        0 => BASIC.to_string(),
+        1 => TEXT.to_string(),
+        _ => format!(
+            "\n|Countdown Signal - Line 1|0\nadvanced.cd_x|X|1|130|0|10000\nadvanced.cd_y|Y|1|770|0|10000{}\n|Countdown Signal - Line 2|0\nadvanced.cd2_x|X offset|1|30|-5000|5000\nadvanced.cd2_y|Y offset|1|0|-5000|5000{}{OTHER}",
+            COUNTDOWN.replace('@', "cd"),
+            COUNTDOWN.replace('@', "cd2")
+        ),
+    };
+    text.lines().filter(|l| !l.is_empty()).map(|l| l.split('|').map(String::from).collect()).collect()
+}
+
+fn default_of(spec: &[String]) -> Value {
+    serde_json::from_str(&spec[3]).unwrap_or(Value::Null)
+}
+
+// Điền giá trị mặc định cho những khóa còn thiếu
+fn fill_defaults(data: &mut Value) {
+    if data["characters"].as_array().is_none_or(|c| c.is_empty()) {
+        data["characters"] = json!([{ "name": "Character 1", "settings": {} }]);
+        data["current_character"] = "Character 1".into();
+    }
+    for spec in (0..3).flat_map(specs).filter(|s| s[2] != "0") {
+        let (group, key) = spec[0].split_once('.').unwrap();
+        let targets: Vec<&mut Value> = if group == "char" {
+            data["characters"].as_array_mut().unwrap().iter_mut().map(|c| &mut c["settings"]).collect()
+        } else {
+            vec![&mut data[group]]
+        };
+        for t in targets {
+            if t[key].is_null() {
+                t[key] = default_of(&spec);
+            }
+        }
+    }
+}
+
+fn color_of(v: &Value) -> Color {
+    let n = u32::from_str_radix(v.as_str().unwrap_or("#000000").trim_start_matches('#'), 16).unwrap_or(0);
+    Color::from_argb_encoded(0xff00_0000 | n)
+}
+
+struct State {
+    data: Value,
+    tab: i32,
+    fonts: Vec<SharedString>,
+    items: Rc<VecModel<Setting>>,
+}
+
+impl State {
+    fn current(&self) -> usize {
+        let list = self.data["characters"].as_array().unwrap();
+        list.iter().position(|c| c["name"] == self.data["current_character"]).unwrap_or(0)
+    }
+
+    // Chỗ cất giá trị của một khóa "nhóm.khóa"
+    fn slot(&mut self, path: &str) -> &mut Value {
+        let (group, key) = path.split_once('.').unwrap();
+        if group == "char" {
+            let i = self.current();
+            &mut self.data["characters"][i]["settings"][key]
+        } else {
+            &mut self.data[group][key]
+        }
+    }
+
+    fn item(&mut self, spec: &[String]) -> Setting {
+        let mut item = Setting { label: spec[1].as_str().into(), kind: spec[2].parse().unwrap(), enabled: true, ..Default::default() };
+        if item.kind == 0 {
+            return item;
+        }
+        let v = self.slot(&spec[0]).clone();
+        item.value = v.as_i64().unwrap_or(v.as_bool().unwrap_or(false) as i64) as i32;
+        match item.kind {
+            1 => (item.min, item.max) = (spec[4].parse().unwrap(), spec[5].parse().unwrap()),
+            3 => item.options = ModelRc::new(VecModel::from(spec[4].split(';').map(SharedString::from).collect::<Vec<_>>())),
+            4 => item.color = color_of(&v),
+            5 => item.text = v.as_str().and_then(|p| p.rsplit('/').next()).unwrap_or_default().into(),
+            6 => {
+                // Font: hiện thành danh sách, giữ cả font mà máy này không có
+                let name: SharedString = v.as_str().unwrap_or("Arial").into();
+                let mut list = self.fonts.clone();
+                if !list.contains(&name) {
+                    list.insert(0, name.clone());
+                }
+                item.value = list.iter().position(|f| *f == name).unwrap() as i32;
+                item.options = ModelRc::new(VecModel::from(list));
+                item.kind = 3;
+            }
+            _ => {}
+        }
+        // Các ô stroke nâng cao chỉ mở khi đã tick
+        for side in ["unsung", "sung"] {
+            if ["angle", "x", "y"].iter().any(|p| spec[0] == format!("stroke_fx.{side}_{p}")) {
+                item.enabled = self.data["stroke_fx"][format!("{side}_enabled")] == true;
+            }
+        }
+        item
+    }
+
+    // Những thứ settings làm thay đổi ngay trên màn hình
+    fn apply(&self, window: &MainWindow) {
+        let b = &self.data["basic"];
+        window.set_video_res_width(b["res_w"].as_i64().unwrap_or(1920) as i32);
+        window.set_video_res_height(b["res_h"].as_i64().unwrap_or(1080) as i32);
+        let fill = if b["key_color_preview"] == true {
+            color_of(&b["key_color"])
+        } else {
+            match b["bg_preview_type"].as_i64() {
+                Some(1) => Color::from_rgb_u8(0, 0, 0),
+                Some(2) => color_of(&b["bg_preview_color"]),
+                _ => Color::default(), // trong suốt: thấy nền caro
+            }
+        };
+        window.set_preview_fill(fill);
+    }
+
+    // Dựng lại cả bảng (đổi tab, đổi character, mở project)
+    fn rebuild(&mut self, window: &MainWindow) {
+        let items: Vec<Setting> = specs(self.tab).iter().map(|s| self.item(s)).collect();
+        self.items.set_vec(items);
+        let names: Vec<SharedString> = self.data["characters"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap_or_default().into()).collect();
+        window.set_characters(ModelRc::new(VecModel::from(names)));
+        window.set_current_character(self.current() as i32);
+        window.set_settings_tab(self.tab);
+        self.apply(window);
+    }
+
+    fn set(&mut self, window: &MainWindow, index: usize, value: Value) {
+        let spec = specs(self.tab).swap_remove(index);
+        *self.slot(&spec[0]) = value;
+        for (i, spec) in specs(self.tab).iter().enumerate() {
+            let new = self.item(spec);
+            let old = self.items.row_data(i).unwrap();
+            // Chỉ cập nhật dòng vừa đổi, để ô đang gõ không bị mất focus
+            if i == index || old.enabled != new.enabled {
+                self.items.set_row_data(i, new);
+            }
+        }
+        self.apply(window);
+    }
+}
+
+#[derive(Clone)]
+pub struct Settings(Rc<RefCell<State>>);
+
+impl Settings {
+    pub fn save_into(&self, data: &mut Value) {
+        for (key, value) in self.0.borrow().data.as_object().unwrap() {
+            data[key.as_str()] = value.clone();
+        }
+    }
+
+    // Nạp từ project (Value::Null = về mặc định)
+    pub fn load(&self, window: &MainWindow, project: &Value) {
+        let s = &mut *self.0.borrow_mut();
+        s.data = json!({});
+        for key in ["basic", "advanced", "stroke_fx", "characters", "current_character"] {
+            s.data[key] = project[key].clone();
+        }
+        fill_defaults(&mut s.data);
+        s.rebuild(window);
+    }
+}
+
+pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>) -> Settings {
+    let fonts = Command::new("fc-list").args([":", "family"]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let mut fonts: Vec<SharedString> = fonts.lines().filter_map(|l| l.split(',').next()).map(SharedString::from).collect();
+    fonts.sort();
+    fonts.dedup();
+
+    let items = Rc::new(VecModel::default());
+    window.set_settings_items(ModelRc::from(items.clone()));
+    let settings = Settings(Rc::new(RefCell::new(State { data: Value::Null, tab: 0, fonts, items })));
+    settings.load(window, &Value::Null);
+
+    window.on_color_hex(|c| format!("#{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue()).into());
+    // Mã hex gõ dở hoặc sai thì giữ màu cũ
+    window.on_parse_color(|text, old| {
+        let hex = text.trim().trim_start_matches('#');
+        let valid = hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit());
+        if valid { color_of(&hex.into()) } else { old }
+    });
+
+    macro_rules! on {
+        ($setter:ident, |$w:ident, $s:ident $(, $arg:ident)*| $body:block) => {{
+            let weak = window.as_weak();
+            let state = settings.0.clone();
+            window.$setter(move |$($arg),*| {
+                let Some($w) = weak.upgrade() else { return };
+                let $s = &mut *state.borrow_mut();
+                $body
+            });
+        }};
+    }
+    on!(on_tab_picked, |w, s, tab| {
+        s.tab = tab;
+        s.rebuild(&w);
+    });
+    on!(on_setting_changed, |w, s, i, v| {
+        let spec = specs(s.tab).swap_remove(i as usize);
+        let value = match spec[2].as_str() {
+            "2" => Value::Bool(v == 1),
+            "6" => s.items.row_data(i as usize).unwrap().options.row_data(v as usize).unwrap_or_default().as_str().into(),
+            _ => v.into(),
+        };
+        s.set(&w, i as usize, value);
+    });
+    // Bấm ô màu hoặc nút chọn ảnh
+    on!(on_setting_pressed, |w, s, i| {
+        let item = s.items.row_data(i as usize).unwrap();
+        if item.kind == 4 {
+            let c = item.color;
+            w.set_pick_index(i);
+            w.set_pick_r(c.red() as f32);
+            w.set_pick_g(c.green() as f32);
+            w.set_pick_b(c.blue() as f32);
+            w.set_color_dialog_open(true);
+        } else {
+            let weak = w.as_weak();
+            thread::spawn(move || {
+                let file = rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg", "webp", "bmp", "svg"]).pick_file();
+                if let Some(path) = file {
+                    let path = path.to_string_lossy().into_owned();
+                    let _ = weak.upgrade_in_event_loop(move |w| w.invoke_image_picked(i, path.into()));
+                }
+            });
+        }
+    });
+    on!(on_image_picked, |w, s, i, path| {
+        s.set(&w, i as usize, path.as_str().into());
+    });
+    on!(on_color_picked, |w, s| {
+        let hex = format!("#{:02x}{:02x}{:02x}", w.get_pick_r() as u8, w.get_pick_g() as u8, w.get_pick_b() as u8);
+        s.set(&w, w.get_pick_index() as usize, hex.into());
+    });
+    on!(on_character_picked, |w, s, i| {
+        s.data["current_character"] = s.data["characters"][i as usize]["name"].clone();
+        s.rebuild(&w);
+    });
+    let lines = rows.clone();
+    on!(on_character_action, |w, s, action| {
+        let current = s.current();
+        let name = s.data["current_character"].clone();
+        let list = s.data["characters"].as_array_mut().unwrap();
+        match action {
+            0 => {
+                let new = (1..).map(|n| format!("Character {n}")).find(|n| list.iter().all(|c| c["name"] != n.as_str())).unwrap();
+                let settings = list[current]["settings"].clone();
+                list.push(json!({ "name": new, "settings": settings }));
+                s.data["current_character"] = new.into();
+            }
+            1 => {
+                w.set_new_name(name.as_str().unwrap_or_default().into());
+                w.set_name_dialog_open(true);
+            }
+            _ if list.len() > 1 => {
+                list.remove(current);
+                s.data["current_character"] = list[0]["name"].clone();
+                rename_rows(&lines, name.as_str().unwrap_or_default(), "");
+            }
+            _ => {}
+        }
+        s.rebuild(&w);
+    });
+    on!(on_rename_character, |w, s, new| {
+        let new = new.trim();
+        let taken = s.data["characters"].as_array().unwrap().iter().any(|c| c["name"] == new);
+        if !new.is_empty() && !taken {
+            let i = s.current();
+            let old = s.data["current_character"].as_str().unwrap_or_default().to_string();
+            s.data["characters"][i]["name"] = new.into();
+            s.data["current_character"] = new.into();
+            rename_rows(&rows, &old, new);
+            s.rebuild(&w);
+        }
+    });
+    settings
+}
+
+// Dòng lyrics đang dùng character cũ thì đổi theo
+fn rename_rows(rows: &VecModel<LyricRow>, old: &str, new: &str) {
+    for i in 0..rows.row_count() {
+        let mut row = rows.row_data(i).unwrap();
+        if row.character.as_str() == old {
+            row.character = new.into();
+            rows.set_row_data(i, row);
+        }
+    }
+}

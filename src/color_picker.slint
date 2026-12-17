@@ -1,0 +1,83 @@
+import { LineEdit, Palette } from "std-widgets.slint";
+
+// Bảng chọn màu: ô đậm nhạt + thanh tông màu + mã hex + màu có sẵn
+export component ColorPicker inherits VerticalLayout {
+    property <float> h; // 0..360
+    property <float> s; // 0..1
+    property <float> v: 1;
+    out property <color> picked: hsv(root.h, root.s, root.v);
+    pure callback parse(string, color) -> color; // Rust đổi mã hex thành màu
+    pure callback to-hex(color) -> string;
+
+    public function set(c: color) {
+        root.h = c.to-hsv().hue;
+        root.s = c.to-hsv().saturation;
+        root.v = c.to-hsv().value;
+        hex.text = root.to-hex(c);
+    }
+    function drag-square(x: length, y: length) {
+        root.s = clamp(x / square.width, 0, 1);
+        root.v = 1 - clamp(y / square.height, 0, 1);
+        hex.text = root.to-hex(root.picked);
+    }
+    function drag-hue(x: length) {
+        root.h = clamp(x / bar.width, 0, 1) * 359.9;
+        hex.text = root.to-hex(root.picked);
+    }
+
+    spacing: 10px;
+
+    square := Rectangle {
+        height: 180px;
+        background: hsv(root.h, 1, 1);
+        Rectangle { background: @linear-gradient(90deg, #ffffff 0%, #ffffff00 100%); }
+        Rectangle { background: @linear-gradient(180deg, #00000000 0%, #000000 100%); }
+        Rectangle {
+            x: root.s * parent.width - self.width / 2;
+            y: (1 - root.v) * parent.height - self.height / 2;
+            width: 14px; height: 14px; border-radius: 7px;
+            border-width: 2px;
+            border-color: root.v > 0.6 && root.s < 0.5 ? black : white;
+        }
+        sv := TouchArea {
+            mouse-cursor: MouseCursor.crosshair;
+            pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.drag-square(self.mouse-x, self.mouse-y); } }
+            moved => { root.drag-square(self.mouse-x, self.mouse-y); }
+        }
+    }
+    bar := Rectangle {
+        height: 18px;
+        background: @linear-gradient(90deg, #f00 0%, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00 100%);
+        Rectangle {
+            x: root.h / 360 * parent.width - self.width / 2;
+            width: 6px; border-width: 1px; border-color: black; background: white;
+        }
+        TouchArea {
+            pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.drag-hue(self.mouse-x); } }
+            moved => { root.drag-hue(self.mouse-x); }
+        }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        for c in [#ffffff, #000000, #ff0000, #ff8000, #ffff00, #00ff00, #00ffff, #0080ff, #0000ff, #ff00ff]: Rectangle {
+            height: 24px; background: c; border-width: 1px; border-color: Palette.border;
+            TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.set(c); } }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        height: 34px;
+        Rectangle { width: 60px; background: root.picked; border-width: 1px; border-color: Palette.border; }
+        hex := LineEdit {
+            placeholder-text: "#rrggbb";
+            edited(t) => {
+                // Gõ đủ 6 ký tự hợp lệ thì màu đổi theo
+                if (root.parse(t, root.picked) != root.picked) {
+                    root.h = root.parse(t, root.picked).to-hsv().hue;
+                    root.s = root.parse(t, root.picked).to-hsv().saturation;
+                    root.v = root.parse(t, root.picked).to-hsv().value;
+                }
+            }
+        }
+    }
+}

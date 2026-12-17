@@ -1,4 +1,5 @@
 // Menu File: New, Open, Close, Save, Save as. File .fkp cùng định dạng với bản Python
+use crate::settings::Settings;
 use crate::timeline::Timeline;
 use crate::{LyricRow, MainWindow};
 use serde_json::{json, Value};
@@ -13,7 +14,7 @@ use std::{fs, thread};
 
 // Gom toàn bộ project thành JSON
 // `opened` là nội dung file đã mở: phần nào bản Rust chưa hỗ trợ thì giữ nguyên
-fn to_json(rows: &VecModel<LyricRow>, timeline: &Timeline, opened: &Opened) -> Value {
+fn to_json(rows: &VecModel<LyricRow>, timeline: &Timeline, opened: &Opened, settings: &Settings) -> Value {
     let lyrics: Vec<String> = rows.iter().map(|r| r.raw.to_string()).collect();
     let meta: Vec<Value> = rows
         .iter()
@@ -35,6 +36,7 @@ fn to_json(rows: &VecModel<LyricRow>, timeline: &Timeline, opened: &Opened) -> V
     for (key, value) in new.as_object().unwrap() {
         data[key.as_str()] = value.clone();
     }
+    settings.save_into(&mut data);
     data
 }
 
@@ -75,7 +77,7 @@ fn set_current(window: &MainWindow, current: &Current, path: Option<PathBuf>) {
     *current.borrow_mut() = path;
 }
 
-pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeline) {
+pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeline, settings: Settings) {
     let current: Current = Rc::default();
     let opened: Rc<RefCell<Opened>> = Rc::default();
 
@@ -83,7 +85,8 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
     let save_to: Rc<dyn Fn(&MainWindow, PathBuf)> = Rc::new({
         let (rows, timeline, current) = (rows.clone(), timeline.clone(), current.clone());
         let opened = opened.clone();
-        move |window, path| match write(&path, &to_json(&rows, &timeline, &opened.borrow())) {
+        let settings = settings.clone();
+        move |window, path| match write(&path, &to_json(&rows, &timeline, &opened.borrow(), &settings)) {
             Ok(()) => set_current(window, &current, Some(path)),
             Err(e) => show_error(window, format!("Cannot save {}:\n{e}", path.display())),
         }
@@ -165,6 +168,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
         let weak = window.as_weak();
         let (rows, timeline) = (rows.clone(), timeline.clone());
         let (current, opened) = (current.clone(), opened.clone());
+        let settings = settings.clone();
         move |path| {
             let Some(window) = weak.upgrade() else { return };
             let path = PathBuf::from(path.as_str());
@@ -195,6 +199,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
                     format!("Cannot open the music file:\n{}\nClick the note icon to choose it again.", name.display()),
                 );
             }
+            settings.load(&window, &data);
             *opened.borrow_mut() = Opened { data, meta };
             set_current(&window, &current, Some(path));
         }
@@ -208,6 +213,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             window.set_recording(false);
             rows.set_vec(Vec::new());
             timeline.clear(&window);
+            settings.load(&window, &Value::Null);
             set_current(&window, &current, None);
             *opened.borrow_mut() = Opened::default();
         }

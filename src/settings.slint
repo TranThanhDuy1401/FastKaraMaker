@@ -1,0 +1,73 @@
+import { Button, CheckBox, ComboBox, SpinBox, ScrollView, Palette } from "std-widgets.slint";
+
+// Một dòng trong bảng Settings. kind: 0 tiêu đề, 1 số, 2 checkbox, 3 danh sách, 4 màu, 5 chọn ảnh
+export struct Setting { kind: int, label: string, value: int, min: int, max: int, text: string, options: [string], color: color, enabled: bool }
+
+export component SettingsPanel inherits VerticalLayout {
+    in property <[Setting]> items;
+    in property <[string]> characters;
+    in property <int> current-character;
+    in property <int> tab;
+    callback changed(int, int);
+    callback pressed(int);
+    callback tab-picked(int);
+    callback character-picked(int);
+    callback character-action(int); // 0 thêm, 1 đổi tên, 2 xóa
+
+    padding: 8px;
+    spacing: 6px;
+
+    HorizontalLayout {
+        spacing: 4px;
+        ComboBox {
+            horizontal-stretch: 1;
+            model: root.characters;
+            current-index: root.current-character;
+            selected => { root.character-picked(self.current-index); }
+        }
+        Button { text: "+"; clicked => { root.character-action(0); } }
+        Button { text: "Rename"; clicked => { root.character-action(1); } }
+        Button { text: "Delete"; enabled: root.characters.length > 1; clicked => { root.character-action(2); } }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        for name[i] in ["Basic", "Text", "Advanced"]: Button {
+            text: name;
+            primary: root.tab == i;
+            clicked => { root.tab-picked(i); }
+        }
+    }
+    ScrollView {
+        VerticalLayout {
+            alignment: start;
+            spacing: 4px;
+            padding-right: 14px;
+            for item[i] in root.items: HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: item.label;
+                    width: item.kind == 0 ? self.preferred-width : 140px;
+                    height: 30px;
+                    font-weight: item.kind == 0 ? 700 : 400;
+                    color: Palette.foreground;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if item.kind == 1: SpinBox {
+                    minimum: item.min; maximum: item.max; value: item.value; enabled: item.enabled;
+                    edited(v) => { root.changed(i, v); }
+                }
+                if item.kind == 2: CheckBox { checked: item.value == 1; toggled => { root.changed(i, self.checked ? 1 : 0); } }
+                if item.kind == 3: ComboBox {
+                    model: item.options; current-index: item.value;
+                    selected => { root.changed(i, self.current-index); }
+                }
+                if item.kind == 4: Rectangle {
+                    height: 26px; background: item.color; border-width: 1px; border-color: Palette.border;
+                    TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.pressed(i); } }
+                }
+                if item.kind == 5: Button { text: item.text == "" ? "Choose image..." : item.text; clicked => { root.pressed(i); } }
+            }
+        }
+    }
+}
