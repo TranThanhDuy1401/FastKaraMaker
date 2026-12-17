@@ -2,15 +2,17 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 use std::cell::Cell;
 use std::rc::Rc;
 
+mod project;
 mod stretch;
 mod timeline;
 
 slint::slint! {
     #[edition = "1.19"]
-    import { Palette, ListView, Button, TextEdit, Slider } from "std-widgets.slint";
+    import { Palette, ListView, Button, TextEdit } from "std-widgets.slint";
 
     // Một dòng lyrics
     export struct LyricRow {
+        id: int, // số riêng của dòng, không đổi khi dòng bị dời chỗ
         has-signal: bool,
         character: string,
         line: string,
@@ -19,6 +21,78 @@ slint::slint! {
     }
 
     // Hộp thoại dùng chung: lớp phủ tối + khung giữa màn hình, có hiệu ứng fade và zoom
+    // Thanh trượt tự vẽ để chọn được màu
+    component SkySlider inherits Rectangle {
+        in property <float> minimum;
+        in property <float> maximum: 1;
+        in-out property <float> value;
+        callback changed(float);
+
+        property <length> knob: 20px;
+        property <float> ratio: (root.value - root.minimum) / (root.maximum - root.minimum);
+        property <float> picked;
+
+        // Đổi vị trí chuột thành mốc gần nhất
+        function pick(x: length) {
+            root.picked = clamp(Math.round(root.minimum + (x - root.knob / 2) / (root.width - root.knob) * (root.maximum - root.minimum)), root.minimum, root.maximum);
+            if (root.picked != root.value) {
+                root.value = root.picked;
+                root.changed(root.value);
+            }
+        }
+
+        // Rãnh nền
+        Rectangle {
+            x: root.knob / 2;
+            y: (parent.height - self.height) / 2;
+            width: parent.width - root.knob;
+            height: 4px;
+            border-radius: 2px;
+            background: Palette.border;
+        }
+        // Phần đã kéo
+        Rectangle {
+            x: root.knob / 2;
+            y: (parent.height - self.height) / 2;
+            width: (parent.width - root.knob) * root.ratio;
+            height: 4px;
+            border-radius: 2px;
+            background: #87ceeb;
+        }
+        // Núm: vòng ngoài khác màu nền
+        Rectangle {
+            x: (parent.width - root.knob) * root.ratio;
+            y: (parent.height - self.height) / 2;
+            width: root.knob;
+            height: root.knob;
+            border-radius: root.knob / 2;
+            background: Palette.alternate-background;
+            border-width: 1px;
+            border-color: Palette.border;
+
+            // Chấm xanh ở giữa, rê chuột vào thì to ra
+            Rectangle {
+                width: slide.pressed ? 10px : slide.has-hover ? 16px : 13px;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: #87ceeb;
+                animate width { duration: 150ms; }
+            }
+        }
+        slide := TouchArea {
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                    root.pick(self.mouse-x);
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    root.pick(self.mouse-x);
+                }
+            }
+        }
+    }
+
     component ModalDialog inherits Rectangle {
         in property <bool> open;
         in property <length> dialog-width: 520px;
@@ -95,9 +169,9 @@ slint::slint! {
             color: Palette.foreground;
             vertical-alignment: center;
         }
-        Slider {
+        SkySlider {
             x: 80px; y: 0px; width: root.label-width - 86px; height: 26px;
-            minimum: 0; maximum: 8; step: 1;
+            minimum: 0; maximum: 8;
             value <=> root.speed-value;
             changed(v) => { root.speed-changed(Math.round(v)); }
         }
@@ -110,9 +184,9 @@ slint::slint! {
             color: Palette.foreground;
             vertical-alignment: center;
         }
-        Slider {
+        SkySlider {
             x: 80px; y: 26px; width: root.label-width - 86px; height: 26px;
-            minimum: 0; maximum: 11; step: 1;
+            minimum: 0; maximum: 11;
             value <=> root.zoom-value;
             changed(v) => { root.zoom-changed(Math.round(v)); }
         }
@@ -196,7 +270,7 @@ slint::slint! {
                 y: root.ruler-height + block.lane * root.lane-height + 2px;
                 width: max(2px, (block.end - block.start) * root.pps * 1px);
                 height: max(0px, root.lane-height - 4px);
-                background: Palette.accent-background;
+                background: #87ceeb;
                 border-width: 1px;
                 border-color: Palette.border;
                 clip: true;
@@ -204,7 +278,7 @@ slint::slint! {
                     width: parent.width;
                     height: parent.height;
                     text: block.text;
-                    color: Palette.accent-foreground;
+                    color: #102a3a;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -258,7 +332,7 @@ slint::slint! {
     }
 
     export component MainWindow inherits Window {
-        title: "FastKaraMaker";
+        title: root.project-name == "" ? "FastKaraMaker" : root.project-name + " - FastKaraMaker";
         preferred-width: 1280px;
         preferred-height: 720px;
         background: Palette.background;
@@ -298,6 +372,94 @@ slint::slint! {
         callback speed-changed <=> timeline.speed-changed;
         callback zoom-changed <=> timeline.zoom-changed;
 
+        // Project: lưu, tạo mới, đóng
+        in property <image> checker; // ảnh caro 2x2 ô, Rust vẽ sẵn
+        in property <string> project-name;
+        callback save-project();
+        callback save-project-as();
+        callback save-as-picked(string);
+        callback clear-project();
+        callback open-project();
+        callback open-picked(string);
+        property <bool> confirm-open; // đang hỏi cho Open (true) hay New / Close (false)
+        in-out property <bool> confirm-dialog-open: false;
+        property <string> confirm-title;
+        in-out property <bool> error-dialog-open: false;
+        in property <string> error-message;
+
+        // Có hộp thoại nào đang mở không (để khóa phím tắt và menu)
+        property <bool> dialog-open: root.add-dialog-open || root.edit-dialog-open || root.delete-dialog-open || root.record-dialog-open || root.confirm-dialog-open || root.error-dialog-open;
+        changed confirm-dialog-open => { if (!root.confirm-dialog-open) { keys.focus(); } }
+        changed error-dialog-open => { if (!root.error-dialog-open) { keys.focus(); } }
+
+        function ask-open() {
+            // Đang trống thì khỏi hỏi
+            if (root.lyrics.length == 0 && !root.has-music) {
+                root.open-project();
+            } else {
+                root.confirm-open = true;
+                root.confirm-title = "Open project";
+                root.confirm-dialog-open = true;
+            }
+        }
+        function ask-clear(title: string) {
+            root.confirm-open = false;
+            root.confirm-title = title;
+            root.confirm-dialog-open = true;
+        }
+
+        MenuBar {
+            Menu {
+                title: "File";
+                MenuItem {
+                    title: "New Project";
+                    shortcut: @keys(Control + N);
+                    enabled: !root.dialog-open;
+                    activated => { root.ask-clear("New project"); }
+                }
+                MenuItem {
+                    title: "Open Project";
+                    shortcut: @keys(Control + O);
+                    enabled: !root.dialog-open;
+                    activated => { root.ask-open(); }
+                }
+                MenuItem {
+                    title: "Close Project";
+                    shortcut: @keys(Control + W);
+                    enabled: !root.dialog-open;
+                    activated => { root.ask-clear("Close project"); }
+                }
+                MenuSeparator { }
+                MenuItem {
+                    title: "Save";
+                    shortcut: @keys(Control + S);
+                    enabled: !root.dialog-open;
+                    activated => { root.save-project(); }
+                }
+                MenuItem {
+                    title: "Save as";
+                    shortcut: @keys(Control + Shift + S);
+                    enabled: !root.dialog-open;
+                    activated => { root.save-project-as(); }
+                }
+                MenuSeparator { }
+                MenuItem { title: "Import"; enabled: false; }
+                MenuItem { title: "Export"; enabled: false; }
+            }
+            Menu {
+                title: "Edit";
+                MenuItem { title: "Undo"; enabled: false; }
+                MenuItem { title: "Redo"; enabled: false; }
+                MenuSeparator { }
+                MenuItem { title: "Preferences"; enabled: false; }
+            }
+            Menu {
+                title: "About";
+                MenuItem { title: "Check for updates"; enabled: false; }
+                MenuItem { title: "About FastKaraMaker"; enabled: false; }
+            }
+        }
+
         // Nhịp khung hình: chỉ chạy khi đang phát hoặc đang kéo playhead
         callback frame();
         property <duration> tick: root.playing || timeline.pressed ? animation-tick() : 0ms;
@@ -334,8 +496,49 @@ slint::slint! {
         in-out property <bool> edit-dialog-open: false;
         in-out property <string> edit-text;
 
-        // Đang ở chế độ record hay không (nút record làm sau)
+        // Đang ở chế độ record hay không
         in-out property <bool> recording;
+
+        // Bật / tắt record
+        callback record-started(bool); // true = Word by word
+        in-out property <bool> record-dialog-open: false;
+        in-out property <int> follow-row: -1; // dòng mà khung Lyrics cần cuộn tới
+        callback record-key(bool); // true = nhấn Space, false = nhả
+        public function toggle-record() {
+            if (root.recording) {
+                root.recording = false;
+                if (root.playing) {
+                    root.toggle-play();
+                }
+            } else if root.has-music {
+                root.record-dialog-open = true; // hỏi kiểu record trước
+            }
+        }
+        // Đã chọn kiểu record: bắt đầu
+        function start-record(by-word: bool) {
+            root.record-dialog-open = false;
+            if (!root.playing) {
+                root.toggle-play();
+            }
+            root.recording = root.playing;
+            keys.focus(); // để chắc chắn phím Space tới đúng chỗ
+            if (root.recording) {
+                root.record-started(by-word);
+            }
+        }
+        changed record-dialog-open => { if (!root.record-dialog-open) { keys.focus(); } }
+
+        // Đóng hộp thoại thì trả bàn phím về cho "keys"
+        changed add-dialog-open => { if (!root.add-dialog-open) { keys.focus(); } }
+        changed edit-dialog-open => { if (!root.edit-dialog-open) { keys.focus(); } }
+        changed delete-dialog-open => { if (!root.delete-dialog-open) { keys.focus(); } }
+
+        // Hết nhạc thì tự thoát record
+        changed playing => {
+            if (!root.playing) {
+                root.recording = false;
+            }
+        }
 
         // Cho bộ bắt phím giữ focus ngay khi mở app
         forward-focus: keys;
@@ -343,14 +546,28 @@ slint::slint! {
         // Bọc toàn bộ giao diện để bắt phím Space ở mọi nơi
         keys := FocusScope {
             capture-key-pressed(event) => {
-                if (event.text == " " && !root.recording && !root.add-dialog-open && !root.edit-dialog-open && !root.delete-dialog-open) {
-                    if (root.has-music) {
+                if (event.text == " " && !root.dialog-open) {
+                    if (root.recording) {
+                        root.record-key(true);
+                    } else if (root.has-music) {
                         root.toggle-play();
                     }
                     return accept;
                 }
-                if ((event.text == Key.Home || event.text == Key.End) && !root.recording && !root.add-dialog-open && !root.edit-dialog-open && !root.delete-dialog-open) {
+                if ((event.text == Key.Home || event.text == Key.End) && !root.recording && !root.dialog-open) {
                     root.jump(event.text == Key.End);
+                    return accept;
+                }
+                if ((event.text == "r" || event.text == "R") && !root.dialog-open) {
+                    root.toggle-record();
+                    return accept;
+                }
+                return reject;
+            }
+
+            capture-key-released(event) => {
+                if (event.text == " " && root.recording) {
+                    root.record-key(false);
                     return accept;
                 }
                 return reject;
@@ -423,9 +640,16 @@ slint::slint! {
                             }
 
                             ListView {
+                                property <int> follow: root.follow-row;
+                                changed follow => {
+                                    // Mỗi dòng cao 28px. Chỉ cuộn khi dòng đó đang bị khuất
+                                    if (self.follow >= 0 && (self.follow * 28px + self.content-y < 0px || (self.follow + 1) * 28px + self.content-y > self.visible-height)) {
+                                        self.content-y = -max(0px, min(self.follow * 28px - self.visible-height / 3, self.content-height - self.visible-height));
+                                    }
+                                }
                                 for item[i] in root.lyrics : Rectangle {
                                     height: 28px;
-                                    background: item.selected ? Palette.selection-background : transparent;
+                                    background: item.selected ? #87ceeb : transparent;
 
                                     HorizontalLayout {
                                         spacing: 0px;
@@ -452,7 +676,7 @@ slint::slint! {
                                                 x: 6px;
                                                 width: parent.width - 12px;
                                                 text: item.character;
-                                                color: item.selected ? Palette.selection-foreground : Palette.foreground;
+                                                color: item.selected ? #102a3a : Palette.foreground;
                                                 overflow: elide;
                                                 horizontal-alignment: center;
                                                 vertical-alignment: center;
@@ -467,7 +691,7 @@ slint::slint! {
                                                 x: 6px;
                                                 width: parent.width - 6px;
                                                 text: item.line;
-                                                color: item.selected ? Palette.selection-foreground : Palette.foreground;
+                                                color: item.selected ? #102a3a : Palette.foreground;
                                                 overflow: elide;
                                                 vertical-alignment: center;
                                             }
@@ -535,7 +759,7 @@ slint::slint! {
                 // Đường chia giữa Lyrics và Video preview
                 Rectangle {
                     width: 8px;
-                    background: lyrics-touch.has-hover || lyrics-touch.pressed ? Palette.accent-background : Palette.border;
+                    background: lyrics-touch.has-hover || lyrics-touch.pressed ? #87ceeb : Palette.border;
 
                     lyrics-touch := TouchArea {
                         mouse-cursor: MouseCursor.col-resize;
@@ -561,16 +785,28 @@ slint::slint! {
                     // Hệ số thu phóng để hộp video vừa khít trong khung, giữ đúng tỉ lệ
                     property <float> fit-scale: max(0, min(
                         (self.width - 2 * self.margin) / (root.video-res-width * 1px),
-                        (self.height - 2 * self.margin - 44px) / (root.video-res-height * 1px)
+                        (self.height - 2 * self.margin - 53px) / (root.video-res-height * 1px)
                     ));
 
-                    // Hộp video thật: luôn nền đen, tỉ lệ theo resolution
+                    // Hộp video thật: nền caro (transparent), tỉ lệ theo resolution
                     Rectangle {
                         width: root.video-res-width * 1px * parent.fit-scale;
                         height: root.video-res-height * 1px * parent.fit-scale;
                         x: (parent.width - self.width) / 2;
-                        y: (parent.height - 44px - self.height) / 2;
-                        background: black;
+                        y: (parent.height - 53px - self.height) / 2;
+                        clip: true;
+
+                        // Lặp lại ảnh caro cho kín hộp, ô không to nhỏ theo cửa sổ
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: root.checker;
+                            horizontal-tiling: repeat;
+                            vertical-tiling: repeat;
+                            horizontal-alignment: left;
+                            vertical-alignment: top;
+                            image-rendering: pixelated;
+                        }
                     }
 
                     // Nút phát / tạm dừng (mờ đi khi chưa có nhạc)
@@ -578,7 +814,7 @@ slint::slint! {
                         width: 36px;
                         height: 36px;
                         x: (parent.width - self.width) / 2;
-                        y: parent.height - self.height - 6px;
+                        y: parent.height - self.height - 15px;
                         border-radius: 18px;
                         border-width: 1px;
                         border-color: Palette.border;
@@ -600,12 +836,47 @@ slint::slint! {
                             commands: root.playing ? "M 2 1 H 5 V 13 H 2 Z M 9 1 H 12 V 13 H 9 Z" : "M 3 1 L 13 7 L 3 13 Z";
                         }
                     }
+
+                    // Nút Record, góc trái dưới của khung Video Preview
+                    Rectangle {
+                        width: rec-text.preferred-width + 46px;
+                        height: 36px;
+                        x: 6px;
+                        y: parent.height - self.height - 15px;
+                        border-radius: 18px;
+                        border-width: 1px;
+                        border-color: Palette.border;
+                        background: rec-touch.has-hover ? Palette.alternate-background : transparent;
+                        opacity: root.has-music ? 1 : 0.4;
+
+                        rec-touch := TouchArea {
+                            enabled: root.has-music;
+                            clicked => { root.toggle-record(); }
+                        }
+                        // Chấm đỏ, nhấp nháy khi đang record
+                        Rectangle {
+                            x: 12px;
+                            y: (parent.height - self.height) / 2;
+                            width: 14px;
+                            height: 14px;
+                            border-radius: 7px;
+                            background: #e5484d;
+                            opacity: root.recording && Math.mod(animation-tick(), 1s) > 500ms ? 0 : 1;
+                        }
+                        rec-text := Text {
+                            x: 32px;
+                            height: parent.height;
+                            vertical-alignment: center;
+                            color: Palette.foreground;
+                            text: root.recording ? "Recording" : "Record";
+                        }
+                    }
                 }
 
                 // Đường chia giữa Video preview và Settings
                 Rectangle {
                     width: 8px;
-                    background: settings-touch.has-hover || settings-touch.pressed ? Palette.accent-background : Palette.border;
+                    background: settings-touch.has-hover || settings-touch.pressed ? #87ceeb : Palette.border;
 
                     settings-touch := TouchArea {
                         mouse-cursor: MouseCursor.col-resize;
@@ -636,7 +907,7 @@ slint::slint! {
             // Đường chia giữa hàng trên và Timeline (kéo lên xuống)
             Rectangle {
                 height: 8px;
-                background: timeline-touch.has-hover || timeline-touch.pressed ? Palette.accent-background : Palette.border;
+                background: timeline-touch.has-hover || timeline-touch.pressed ? #87ceeb : Palette.border;
 
                 timeline-touch := TouchArea {
                     mouse-cursor: MouseCursor.row-resize;
@@ -821,19 +1092,150 @@ slint::slint! {
                 }
             }
         }
+        // Hộp thoại chọn kiểu record
+        ModalDialog {
+            open: root.record-dialog-open;
+            width: root.width;
+            height: root.height;
+            dialog-width: 400px;
+            dialog-height: 150px;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                Text {
+                    text: "Record mode (giữ Space để canh lời)";
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Palette.foreground;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+
+                    Button {
+                        text: "Cancel";
+                        clicked => { root.record-dialog-open = false; }
+                    }
+                    Button {
+                        text: "Line by line";
+                        primary: true;
+                        clicked => { root.start-record(false); }
+                    }
+                    Button {
+                        text: "Word by word";
+                        primary: true;
+                        clicked => { root.start-record(true); }
+                    }
+                }
+            }
+        }
+        // ===== Hỏi trước khi New / Close =====
+        ModalDialog {
+            open: root.confirm-dialog-open;
+            width: root.width;
+            height: root.height;
+            dialog-width: 400px;
+            dialog-height: 170px;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                Text {
+                    text: root.confirm-title;
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Palette.foreground;
+                }
+                Text {
+                    text: "Unsaved changes will be lost. Continue?";
+                    color: Palette.foreground;
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    Button {
+                        text: "No";
+                        clicked => { root.confirm-dialog-open = false; }
+                    }
+                    Button {
+                        text: "Yes";
+                        primary: true;
+                        clicked => {
+                            root.confirm-dialog-open = false;
+                            if (root.confirm-open) {
+                                root.open-project();
+                            } else {
+                                root.clear-project();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ===== Báo lỗi =====
+        ModalDialog {
+            open: root.error-dialog-open;
+            width: root.width;
+            height: root.height;
+            dialog-width: 420px;
+            dialog-height: 190px;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                Text {
+                    text: root.error-message;
+                    color: Palette.foreground;
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    Button {
+                        text: "OK";
+                        primary: true;
+                        clicked => { root.error-dialog-open = false; }
+                    }
+                }
+            }
+        }
         } // hết FocusScope "keys"
     }
 }
 
 // Tạo một dòng lyrics từ lời gốc (còn dấu "/" tách âm tiết)
 fn make_row(raw: &str) -> LyricRow {
+    // Mỗi dòng mới lấy một số tăng dần
+    static NEXT_ID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
     LyricRow {
+        id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         has_signal: false,
         character: "".into(),
         line: raw.replace("/", "").into(),
         raw: raw.into(),
         selected: false,
     }
+}
+
+// Nền caro giống bản Python: ô 16px, hai màu xám. Chỉ cần vẽ 2x2 ô rồi lặp lại
+fn checker_image() -> slint::Image {
+    const TILE: usize = 16;
+    let size = 2 * TILE;
+    let mut buf = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(size as u32, size as u32);
+    for (i, pixel) in buf.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = (i % size, i / size);
+        let gray = if (x / TILE + y / TILE) % 2 == 0 { 130 } else { 95 };
+        *pixel = slint::Rgb8Pixel { r: gray, g: gray, b: gray };
+    }
+    slint::Image::from_rgb8(buf)
 }
 
 // Chỉ chọn dòng `index`, bỏ chọn tất cả các dòng khác
@@ -847,6 +1249,7 @@ fn select_only(rows: &VecModel<LyricRow>, index: i32) {
 
 fn main() {
     let window = MainWindow::new().unwrap();
+    window.set_checker(checker_image());
 
     // Danh sách lyrics, ban đầu trống
     let rows = Rc::new(VecModel::<LyricRow>::default());
@@ -976,11 +1379,11 @@ fn main() {
 
             // Số dòng không đổi thì giữ nguyên Signal và Character của các dòng cũ
             let keep_meta = new_lines.len() == selected.len();
-            let old_meta: Vec<(bool, SharedString)> = selected
+            let old_meta: Vec<(bool, SharedString, i32)> = selected
                 .iter()
                 .map(|&i| {
                     let r = rows.row_data(i).unwrap();
-                    (r.has_signal, r.character)
+                    (r.has_signal, r.character, r.id)
                 })
                 .collect();
 
@@ -992,6 +1395,10 @@ fn main() {
             // Chèn các dòng mới vào đúng chỗ của dòng đầu tiên cũ
             for (n, line) in new_lines.iter().enumerate() {
                 let mut r = make_row(line);
+                // Sửa lời thì dòng vẫn giữ số cũ, nên khối đã record đi theo
+                if n < old_meta.len() {
+                    r.id = old_meta[n].2;
+                }
                 if keep_meta {
                     r.has_signal = old_meta[n].0;
                     r.character = old_meta[n].1.clone();
@@ -1001,6 +1408,7 @@ fn main() {
         }
     });
 
-    timeline::setup(&window, rows.clone(), std::env::args().nth(1));
+    let timeline = timeline::setup(&window, rows.clone(), std::env::args().nth(1));
+    project::setup(&window, rows.clone(), timeline);
     window.run().unwrap();
 }

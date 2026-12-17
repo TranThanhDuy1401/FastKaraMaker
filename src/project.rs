@@ -1,0 +1,215 @@
+// Menu File: New, Open, Close, Save, Save as. File .fkp cùng định dạng với bản Python
+use crate::timeline::Timeline;
+use crate::{LyricRow, MainWindow};
+use serde_json::{json, Value};
+use slint::{ComponentHandle, Model, VecModel};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::{fs, thread};
+
+// Gom toàn bộ project thành JSON
+// `opened` là nội dung file đã mở: phần nào bản Rust chưa hỗ trợ thì giữ nguyên
+fn to_json(rows: &VecModel<LyricRow>, timeline: &Timeline, opened: &Opened) -> Value {
+    let lyrics: Vec<String> = rows.iter().map(|r| r.raw.to_string()).collect();
+    let meta: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            let mut m = opened.meta.get(&r.id).cloned().unwrap_or_else(|| json!({}));
+            m["char"] = r.character.as_str().into();
+            m["signal"] = r.has_signal.into();
+            m
+        })
+        .collect();
+    let mut data = opened.data.clone();
+    let new = json!({
+        "version": 1,
+        "music": timeline.music_path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+        "lyrics": lyrics,
+        "line_meta": meta,
+        "blocks": timeline.blocks(rows), // mỗi khối: [chữ, bắt đầu, kết thúc, dòng số mấy]
+    });
+    for (key, value) in new.as_object().unwrap() {
+        data[key.as_str()] = value.clone();
+    }
+    data
+}
+
+#[derive(Default)]
+struct Opened {
+    data: Value,
+    meta: HashMap<i32, Value>, // line_meta gốc, theo id dòng
+}
+
+// Đọc và kiểm tra file .fkp
+fn read(path: &Path) -> Result<Value, String> {
+    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let data: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    if !data["lyrics"].is_array() || !data["blocks"].is_array() {
+        return Err("Not a FastKaraMaker project".into());
+    }
+    Ok(data)
+}
+
+fn show_error(window: &MainWindow, message: String) {
+    window.set_error_message(message.into());
+    window.set_error_dialog_open(true);
+}
+
+// Ghi ra file tạm rồi đổi tên, lỡ lỗi giữa chừng thì file cũ vẫn còn nguyên
+fn write(path: &Path, data: &Value) -> std::io::Result<()> {
+    let tmp = path.with_extension("fkp.tmp");
+    fs::write(&tmp, serde_json::to_string_pretty(data)?)?;
+    fs::rename(&tmp, path)
+}
+
+// Đường dẫn file .fkp đang làm việc (None = chưa lưu lần nào)
+type Current = Rc<RefCell<Option<PathBuf>>>;
+
+fn set_current(window: &MainWindow, current: &Current, path: Option<PathBuf>) {
+    let name = path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+    window.set_project_name(name.unwrap_or_default().into());
+    *current.borrow_mut() = path;
+}
+
+pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeline) {
+    let current: Current = Rc::default();
+    let opened: Rc<RefCell<Opened>> = Rc::default();
+
+    // Lưu vào đúng đường dẫn này, lỗi thì báo lên màn hình
+    let save_to: Rc<dyn Fn(&MainWindow, PathBuf)> = Rc::new({
+        let (rows, timeline, current) = (rows.clone(), timeline.clone(), current.clone());
+        let opened = opened.clone();
+        move |window, path| match write(&path, &to_json(&rows, &timeline, &opened.borrow())) {
+            Ok(()) => set_current(window, &current, Some(path)),
+            Err(e) => show_error(window, format!("Cannot save {}:\n{e}", path.display())),
+        }
+    });
+
+    window.on_save_as_picked({
+        let weak = window.as_weak();
+        let save_to = save_to.clone();
+        move |path| {
+            if let Some(window) = weak.upgrade() {
+                save_to(&window, PathBuf::from(path.as_str()));
+            }
+        }
+    });
+
+    // Hộp thoại chọn file chạy ở thread phụ, giống lúc mở nhạc
+    let busy = Arc::new(AtomicBool::new(false));
+    let busy_open = busy.clone(); // Open và Save as không mở cùng lúc
+    window.on_save_project_as({
+        let weak = window.as_weak();
+        move || {
+            if busy.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            let (weak, busy) = (weak.clone(), busy.clone());
+            thread::spawn(move || {
+                let file = rfd::FileDialog::new()
+                    .set_title("Save project as")
+                    .add_filter("FastKaraMaker Project", &["fkp"])
+                    .save_file();
+                if let Some(path) = file {
+                    let mut path = path.to_string_lossy().into_owned();
+                    if !path.ends_with(".fkp") {
+                        path.push_str(".fkp");
+                    }
+                    let _ = weak.upgrade_in_event_loop(move |w| w.invoke_save_as_picked(path.into()));
+                }
+                busy.store(false, Ordering::SeqCst);
+            });
+        }
+    });
+
+    window.on_save_project({
+        let weak = window.as_weak();
+        let current = current.clone();
+        move || {
+            let Some(window) = weak.upgrade() else { return };
+            let path = current.borrow().clone();
+            match path {
+                Some(path) => save_to(&window, path),
+                None => window.invoke_save_project_as(),
+            }
+        }
+    });
+
+    window.on_open_project({
+        let weak = window.as_weak();
+        let busy = busy_open;
+        move || {
+            if busy.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            let (weak, busy) = (weak.clone(), busy.clone());
+            thread::spawn(move || {
+                let file = rfd::FileDialog::new()
+                    .set_title("Open project")
+                    .add_filter("FastKaraMaker Project", &["fkp"])
+                    .pick_file();
+                if let Some(path) = file {
+                    let path = path.to_string_lossy().into_owned();
+                    let _ = weak.upgrade_in_event_loop(move |w| w.invoke_open_picked(path.into()));
+                }
+                busy.store(false, Ordering::SeqCst);
+            });
+        }
+    });
+
+    window.on_open_picked({
+        let weak = window.as_weak();
+        let (rows, timeline) = (rows.clone(), timeline.clone());
+        let (current, opened) = (current.clone(), opened.clone());
+        move |path| {
+            let Some(window) = weak.upgrade() else { return };
+            let path = PathBuf::from(path.as_str());
+            // Đọc được rồi mới dọn project cũ
+            let data = match read(&path) {
+                Ok(data) => data,
+                Err(e) => return show_error(&window, format!("Cannot open {}:\n{e}", path.display())),
+            };
+            window.invoke_clear_project();
+
+            let mut meta = HashMap::new();
+            for (i, line) in data["lyrics"].as_array().into_iter().flatten().enumerate() {
+                let mut row = crate::make_row(line.as_str().unwrap_or_default());
+                let m = &data["line_meta"][i];
+                row.character = m["char"].as_str().unwrap_or_default().into();
+                row.has_signal = m["signal"].as_bool().unwrap_or(false);
+                if m.is_object() {
+                    meta.insert(row.id, m.clone());
+                }
+                rows.push(row);
+            }
+            let blocks = serde_json::from_value(data["blocks"].clone()).unwrap_or_default();
+            let music = data["music"].as_str().filter(|m| !m.is_empty()).map(PathBuf::from);
+            if !timeline.load(&window, &rows, blocks, music.clone()) {
+                let name = music.unwrap_or_default();
+                show_error(
+                    &window,
+                    format!("Cannot open the music file:\n{}\nClick the note icon to choose it again.", name.display()),
+                );
+            }
+            *opened.borrow_mut() = Opened { data, meta };
+            set_current(&window, &current, Some(path));
+        }
+    });
+
+    // New Project và Close Project: dọn về trạng thái trống
+    window.on_clear_project({
+        let weak = window.as_weak();
+        move || {
+            let Some(window) = weak.upgrade() else { return };
+            window.set_recording(false);
+            rows.set_vec(Vec::new());
+            timeline.clear(&window);
+            set_current(&window, &current, None);
+            *opened.borrow_mut() = Opened::default();
+        }
+    });
+}

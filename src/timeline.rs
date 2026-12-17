@@ -17,12 +17,22 @@ const ZOOM_LEVELS: [f32; 12] = [0.0, 5.0, 10.0, 20.0, 30.0, 50.0, 75.0, 100.0, 1
 #[derive(Default)]
 struct State {
     view_start: f32,
+    blocks: Rc<VecModel<TimelineBlock>>, // khối chữ đang hiện trên timeline
+    block_ids: Vec<(i32, Option<usize>)>, // (id dòng, chữ thứ mấy; None = cả câu)
+    rec_row: usize,                      // dòng đang chờ record
+    holding: bool,                       // đang giữ Space
+    by_word: bool,                       // kiểu Word by word
+    unit: usize,                         // chữ thứ mấy trong dòng đang record
+    live: bool,                          // khối cuối còn đang dài ra
+    lit: Option<i32>,                    // id dòng đang được tô sáng theo nhạc
+    rows: Rc<VecModel<LyricRow>>,        // các dòng bên khung Lyrics
     zoom: usize, // đang ở mốc zoom thứ mấy
     pps: f32, // pixel mỗi giây
     position: f32,
     lyrics_end: f32,
     peaks: Vec<[f32; 2]>, // [trái, phải]
     audio: Option<Audio>,
+    missing_music: Option<PathBuf>, // nhạc ghi trong project mà không tìm thấy
     wave_start: f32, // giây ở mép trái của ảnh waveform đang cache
     wave_key: [f32; 4], // pps, rộng, cao, scale lúc vẽ ảnh
     width: f32, // bề rộng vùng sóng âm (pixel)
@@ -64,6 +74,25 @@ impl State {
         self.pps = ZOOM_LEVELS[self.zoom].max(self.width / self.duration()).min(1000.0);
         self.view_start = anchor - x / self.pps;
         self.follow = Follow::ApproachCenter;
+    }
+
+    // Dòng hiện tại = dòng của khối bắt đầu gần nhất trước playhead
+    fn current_id(&self) -> Option<i32> {
+        self.blocks
+            .iter()
+            .zip(&self.block_ids)
+            .filter(|(block, _)| block.start <= self.position)
+            .max_by(|a, b| a.0.start.total_cmp(&b.0.start))
+            .map(|(_, &(id, _))| id)
+    }
+
+    // Kéo dài khối đang record tới playhead
+    fn grow_block(&mut self) {
+        let last = self.blocks.row_count() - 1;
+        let mut block = self.blocks.row_data(last).unwrap();
+        block.end = self.position.max(block.start);
+        self.lyrics_end = self.lyrics_end.max(block.end);
+        self.blocks.set_row_data(last, block);
     }
 
     // Người dùng đặt playhead tại vị trí x
@@ -182,25 +211,28 @@ fn load_peaks(path: &Path) -> Vec<[f32; 2]> {
         .collect()
 }
 
-// TẠM THỜI: chưa có chức năng record nên chia giờ giả, mỗi dòng 3 giây
-fn demo_blocks(rows: &VecModel<LyricRow>) -> Vec<TimelineBlock> {
-    let mut blocks = Vec::new();
-    for (i, row) in rows.iter().enumerate() {
-        let words: Vec<&str> = row.raw.split(|c: char| c == '/' || c.is_whitespace())
-            .filter(|w| !w.is_empty())
-            .collect();
-        let step = 2.5 / words.len().max(1) as f32;
-        for (j, word) in words.iter().enumerate() {
-            let start = 1.0 + i as f32 * 3.0 + j as f32 * step;
-            blocks.push(TimelineBlock {
-                text: (*word).into(),
-                start,
-                end: start + step,
-                lane: (i % 2) as i32, // xen kẽ Line 1 / Line 2
-            });
-        }
+// Các phần sẽ record của 1 dòng: cả câu, hoặc từng chữ / âm tiết (tách theo "/")
+fn units_of(row: &LyricRow, by_word: bool) -> Vec<String> {
+    let words: Vec<String> = row
+        .raw
+        .split(|c: char| c == '/' || c.is_whitespace())
+        .filter(|w| !w.is_empty())
+        .map(String::from)
+        .collect();
+    if by_word && !words.is_empty() {
+        words
+    } else {
+        vec![row.line.to_string()]
     }
-    blocks
+}
+
+// Tô sáng dòng đang record bên khung Lyrics
+fn select_row(rows: &VecModel<LyricRow>, index: usize) {
+    for i in 0..rows.row_count() {
+        let mut row = rows.row_data(i).unwrap();
+        row.selected = i == index;
+        rows.set_row_data(i, row);
+    }
 }
 
 fn draw_waveform(s: &State, width: f32, height: f32, scale: f32) -> Image {
@@ -240,6 +272,22 @@ fn redraw(window: &MainWindow, s: &mut State) {
     s.view_start = s.view_start.clamp(0.0, (duration - width / s.pps).max(0.0));
     s.position = s.position.clamp(0.0, duration);
 
+    if window.get_recording() {
+        window.set_follow_row(s.rec_row as i32);
+    }
+
+    // Playhead tới câu nào thì tô sáng câu đó (đang record thì không giành)
+    let current = s.current_id();
+    if current != s.lit {
+        s.lit = current;
+        if !window.get_recording() {
+            if let Some(row) = s.rows.iter().position(|r| Some(r.id) == current) {
+                select_row(&s.rows, row);
+                window.set_follow_row(row as i32);
+            }
+        }
+    }
+
     window.set_view_start(s.view_start);
     window.set_pps(s.pps);
     window.set_position(s.position);
@@ -275,7 +323,101 @@ fn redraw(window: &MainWindow, s: &mut State) {
     window.set_waveform(draw_waveform(s, 3.0 * width, height, scale));
 }
 
-pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<String>) {
+// Phần của Timeline mà project.rs được dùng
+#[derive(Clone)]
+pub struct Timeline(Rc<RefCell<State>>);
+
+impl Timeline {
+    pub fn music_path(&self) -> Option<PathBuf> {
+        let s = self.0.borrow();
+        let path = s.audio.as_ref().map(|a| a.path.clone()).or_else(|| s.missing_music.clone())?;
+        // Lưu đường dẫn đầy đủ, mở từ thư mục khác vẫn tìm ra
+        Some(std::path::absolute(&path).unwrap_or(path))
+    }
+
+    // Các khối theo dạng của bản Python: (chữ, bắt đầu, kết thúc, dòng số mấy)
+    pub fn blocks(&self, rows: &VecModel<LyricRow>) -> Vec<(String, f32, f32, usize)> {
+        let s = self.0.borrow();
+        s.blocks
+            .iter()
+            .zip(&s.block_ids)
+            .filter_map(|(b, &(id, _))| {
+                let row = rows.iter().position(|r| r.id == id)?;
+                Some((b.text.to_string(), b.start, b.end, row))
+            })
+            .collect()
+    }
+
+    // Nạp nhạc và khối của project vừa mở (gọi sau clear). Trả về false nếu không mở được nhạc
+    pub fn load(
+        &self,
+        window: &MainWindow,
+        rows: &VecModel<LyricRow>,
+        mut blocks: Vec<(String, f32, f32, usize)>,
+        music: Option<PathBuf>,
+    ) -> bool {
+        let s = &mut *self.0.borrow_mut();
+        blocks.sort_by(|a, b| a.1.total_cmp(&b.1));
+        // Đếm số khối của mỗi dòng để biết dòng đó record kiểu nào
+        let mut count = vec![0; rows.row_count()];
+        for b in &blocks {
+            if let Some(n) = count.get_mut(b.3) {
+                *n += 1;
+            }
+        }
+        let mut next = vec![0; rows.row_count()];
+        for (text, start, end, row) in blocks {
+            let Some(line) = rows.row_data(row) else { continue };
+            // 1 khối mang cả câu = Line by line, còn lại là từng chữ
+            let unit = (count[row] > 1 || text != line.line.as_str()).then_some(next[row]);
+            next[row] += 1;
+            s.lyrics_end = s.lyrics_end.max(end);
+            s.block_ids.push((line.id, unit));
+            s.blocks.push(TimelineBlock { text: text.into(), start, end, lane: (row % 2) as i32 });
+        }
+        let mut ok = true;
+        if let Some(path) = music {
+            let peaks = load_peaks(&path);
+            if !peaks.is_empty() {
+                let rate = SPEEDS[window.get_speed_value().round() as usize];
+                s.audio = Audio::open(path.clone(), rate);
+                s.peaks = peaks;
+            }
+            if s.audio.is_none() {
+                s.missing_music = Some(path); // Save vẫn giữ đường dẫn cũ
+                ok = false;
+            }
+        }
+        s.wave_key = [0.0; 4];
+        window.set_has_music(s.audio.is_some());
+        redraw(window, s);
+        ok
+    }
+
+    // Bỏ nhạc và toàn bộ khối
+    pub fn clear(&self, window: &MainWindow) {
+        let s = &mut *self.0.borrow_mut();
+        s.audio = None;
+        s.missing_music = None;
+        s.peaks.clear();
+        s.blocks.set_vec(Vec::new());
+        s.block_ids.clear();
+        s.lyrics_end = 0.0;
+        s.position = 0.0;
+        s.view_start = 0.0;
+        s.holding = false;
+        s.live = false;
+        s.lit = None;
+        s.clock = None;
+        s.follow = Follow::ApproachCenter;
+        s.wave_key = [0.0; 4]; // vẽ lại waveform trống
+        window.set_has_music(false);
+        window.set_playing(false);
+        redraw(window, s);
+    }
+}
+
+pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<String>) -> Timeline {
     let state = Rc::new(RefCell::new(State {
         pps: 100.0,
         zoom: 7, // mốc 100
@@ -298,6 +440,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
 
     on!(on_view_changed, |s| {});
     on!(on_seek, |s, x| {
+        s.lit = None; // người dùng vừa tua: tô lại
         if !s.dragging {
             if let Some(audio) = &s.audio {
                 s.resume = !audio.player.is_paused();
@@ -345,6 +488,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
         s.clock = None;
     });
     on!(on_jump, |s, to_end| {
+        s.lit = None;
         // Cuối nhạc; chưa mở nhạc thì là cuối timeline
         let end = if s.peaks.is_empty() { s.duration() } else { s.peaks.len() as f32 / PEAKS_PER_SECOND };
         s.position = if to_end { end } else { 0.0 };
@@ -386,16 +530,103 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
         }
     });
 
-    // Viết riêng (không dùng on!) vì cần gọi set_blocks trên window lấy từ weak
+    window.set_blocks(ModelRc::from(state.borrow().blocks.clone()));
+    state.borrow_mut().rows = rows.clone();
+
+    // Lời thay đổi: cập nhật chữ trong các khối
+    let lines = rows.clone();
+    on!(on_lyrics_changed, |s| {
+        // Từ cuối lên đầu, để xóa không làm lệch thứ tự
+        for i in (0..s.block_ids.len()).rev() {
+            // Tìm xem dòng của khối này giờ đang nằm ở đâu
+            let (id, unit) = s.block_ids[i];
+            let found = lines.iter().enumerate().find(|(_, r)| r.id == id);
+            let text = found.as_ref().and_then(|(_, r)| match unit {
+                Some(k) => units_of(r, true).get(k).cloned(),
+                None => Some(r.line.to_string()),
+            });
+            match found.zip(text) {
+                Some(((row, _), text)) => {
+                    let mut block = s.blocks.row_data(i).unwrap();
+                    block.text = text.into();
+                    block.lane = (row % 2) as i32;
+                    s.blocks.set_row_data(i, block);
+                }
+                None => {
+                    s.block_ids.remove(i);
+                    s.blocks.remove(i);
+                }
+            }
+        }
+    });
+
+    // Bắt đầu record: từ dòng đang chọn, không chọn thì từ dòng đầu
+    let lines = rows.clone();
+    on!(on_record_started, |s, by_word| {
+        s.by_word = by_word;
+        s.unit = 0;
+        s.live = false;
+        s.holding = false;
+        s.rec_row = lines.iter().position(|r| r.selected).unwrap_or(0);
+        select_row(&lines, s.rec_row);
+    });
+
     let weak = window.as_weak();
     let shared = state.clone();
-    window.on_lyrics_changed(move || {
+    window.on_record_key(move |down| {
         let Some(window) = weak.upgrade() else { return };
-        let s = &mut *shared.borrow_mut();
-        let blocks = demo_blocks(&rows);
-        s.lyrics_end = blocks.iter().fold(0.0, |m, b| m.max(b.end));
-        window.set_blocks(ModelRc::new(VecModel::from(blocks)));
-        redraw(&window, s);
+        let mut finished = false;
+        {
+            let s = &mut *shared.borrow_mut();
+            if down && !s.holding && s.rec_row < rows.row_count() {
+                let line = rows.row_data(s.rec_row).unwrap();
+                let units = units_of(&line, s.by_word);
+                let k = s.unit.min(units.len() - 1);
+                // Chốt khối của chữ trước tại đây
+                if s.live {
+                    s.grow_block();
+                }
+                // Chữ đầu dòng: xóa khối cũ của cả dòng
+                if k == 0 {
+                    for i in (0..s.block_ids.len()).rev() {
+                        if s.block_ids[i].0 == line.id {
+                            s.block_ids.remove(i);
+                            s.blocks.remove(i);
+                        }
+                    }
+                }
+                s.blocks.push(TimelineBlock {
+                    text: units[k].as_str().into(),
+                    start: s.position,
+                    end: s.position,
+                    lane: (s.rec_row % 2) as i32, // xen kẽ Line 1 / Line 2
+                });
+                s.block_ids.push((line.id, s.by_word.then_some(k)));
+                s.holding = true;
+                s.live = true;
+            } else if !down && s.holding {
+                s.holding = false;
+                let count = units_of(&rows.row_data(s.rec_row).unwrap(), s.by_word).len();
+                if s.unit + 1 < count {
+                    // Chưa hết dòng: khối vẫn dài ra tới lần nhấn sau
+                    s.unit += 1;
+                } else {
+                    s.grow_block();
+                    s.live = false;
+                    s.unit = 0;
+                    s.rec_row += 1;
+                    if s.rec_row < rows.row_count() {
+                        select_row(&rows, s.rec_row);
+                    } else {
+                        finished = true;
+                    }
+                }
+            }
+        }
+        // Gọi sau khi đã trả lại state, vì nó sẽ gọi ngược vào Rust
+        if finished {
+            window.invoke_toggle_record();
+        }
     });
 
     let weak = window.as_weak();
@@ -407,6 +638,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
             s.peaks = peaks;
             s.wave_key = [0.0; 4]; // nhạc mới thì vẽ lại
             s.audio = None; // dừng bài cũ trước
+            s.missing_music = None;
             let rate = SPEEDS[window.get_speed_value().round() as usize];
             s.audio = Audio::open(path, rate);
             window.set_has_music(s.audio.is_some());
@@ -450,9 +682,15 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
 
     // Mỗi khung hình: kéo playhead chạy theo nhạc
     let weak = window.as_weak();
+    let handle = Timeline(state.clone());
     window.on_frame(move || {
         let Some(window) = weak.upgrade() else { return };
         let s = &mut *state.borrow_mut();
+        // Thoát record khi đang giữ Space thì chốt khối ở đó
+        if !window.get_recording() {
+            s.holding = false;
+            s.live = false;
+        }
         // Đang kéo playhead thì nhạc không được giành quyền điều khiển
         if s.dragging {
             if s.auto_scroll() {
@@ -484,7 +722,12 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
             }
             s.position = (s.position - LATENCY * audio.rate).max(audio.start);
         }
+        if s.live {
+            s.grow_block();
+        }
         s.follow_playhead();
         redraw(&window, s);
     });
+
+    handle
 }
