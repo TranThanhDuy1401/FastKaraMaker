@@ -2,11 +2,12 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 use std::cell::Cell;
 use std::rc::Rc;
 
+mod stretch;
 mod timeline;
 
 slint::slint! {
     #[edition = "1.19"]
-    import { Palette, ListView, Button, TextEdit } from "std-widgets.slint";
+    import { Palette, ListView, Button, TextEdit, Slider } from "std-widgets.slint";
 
     // Một dòng lyrics
     export struct LyricRow {
@@ -65,8 +66,8 @@ slint::slint! {
         in property <float> pps;
         in property <float> position;
 
-        property <length> label-width: 70px;
-        property <length> ruler-height: 27px;
+        property <length> label-width: 176px;
+        property <length> ruler-height: 52px;
         property <length> lane-height: max(0px, (self.height - self.ruler-height) / 3);
         out property <length> wave-width: max(0px, self.width - self.label-width);
         out property <length> wave-height: self.lane-height;
@@ -78,6 +79,43 @@ slint::slint! {
         callback view-changed();
         callback open-music();
         out property <bool> pressed <=> drag-touch.pressed;
+
+        // Vị trí 2 thanh trượt (số thứ tự của mốc)
+        in-out property <float> speed-value: 4;
+        in-out property <float> zoom-value: 7;
+        callback speed-changed(int);
+        callback zoom-changed(int);
+        property <[string]> speed-names: ["0.1x", "0.25x", "0.5x", "0.75x", "1x", "1.25x", "1.5x", "1.75x", "2x"];
+
+        // Hàng trên: Speed
+        Text {
+            x: 4px; y: 0px; width: 74px; height: 26px;
+            text: "Speed: " + root.speed-names[Math.round(root.speed-value)];
+            font-size: 11px;
+            color: Palette.foreground;
+            vertical-alignment: center;
+        }
+        Slider {
+            x: 80px; y: 0px; width: root.label-width - 86px; height: 26px;
+            minimum: 0; maximum: 8; step: 1;
+            value <=> root.speed-value;
+            changed(v) => { root.speed-changed(Math.round(v)); }
+        }
+
+        // Hàng dưới: Zoom
+        Text {
+            x: 4px; y: 26px; width: 74px; height: 26px;
+            text: "Zoom";
+            font-size: 11px;
+            color: Palette.foreground;
+            vertical-alignment: center;
+        }
+        Slider {
+            x: 80px; y: 26px; width: root.label-width - 86px; height: 26px;
+            minimum: 0; maximum: 11; step: 1;
+            value <=> root.zoom-value;
+            changed(v) => { root.zoom-changed(Math.round(v)); }
+        }
         changed wave-width => { self.view-changed(); }
         changed wave-height => { self.view-changed(); }
 
@@ -174,7 +212,7 @@ slint::slint! {
 
             // Playhead
             Rectangle {
-                x: (root.position - root.view-start) * root.pps * 1px;
+                x: min((root.position - root.view-start) * root.pps * 1px, parent.width - self.width);
                 width: 2px;
                 background: #e5484d;
             }
@@ -235,6 +273,11 @@ slint::slint! {
         in-out property <bool> has-music;
         in-out property <bool> playing;
         callback toggle-play();
+        callback jump(bool); // false = Home, true = End
+        in-out property <float> speed-value <=> timeline.speed-value;
+        in-out property <float> zoom-value <=> timeline.zoom-value;
+        callback speed-changed <=> timeline.speed-changed;
+        callback zoom-changed <=> timeline.zoom-changed;
 
         // Nhịp khung hình: chỉ chạy khi đang phát hoặc đang kéo playhead
         callback frame();
@@ -271,6 +314,28 @@ slint::slint! {
         callback confirm-edit(string);
         in-out property <bool> edit-dialog-open: false;
         in-out property <string> edit-text;
+
+        // Đang ở chế độ record hay không (nút record làm sau)
+        in-out property <bool> recording;
+
+        // Cho bộ bắt phím giữ focus ngay khi mở app
+        forward-focus: keys;
+
+        // Bọc toàn bộ giao diện để bắt phím Space ở mọi nơi
+        keys := FocusScope {
+            capture-key-pressed(event) => {
+                if (event.text == " " && !root.recording && !root.add-dialog-open && !root.edit-dialog-open && !root.delete-dialog-open) {
+                    if (root.has-music) {
+                        root.toggle-play();
+                    }
+                    return accept;
+                }
+                if ((event.text == Key.Home || event.text == Key.End) && !root.recording && !root.add-dialog-open && !root.edit-dialog-open && !root.delete-dialog-open) {
+                    root.jump(event.text == Key.End);
+                    return accept;
+                }
+                return reject;
+            }
 
         VerticalLayout {
             spacing: 0px;
@@ -737,6 +802,7 @@ slint::slint! {
                 }
             }
         }
+        } // hết FocusScope "keys"
     }
 }
 
