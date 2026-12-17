@@ -40,8 +40,8 @@ fn to_json(rows: &VecModel<LyricRow>, timeline: &Timeline, opened: &Opened, sett
     data
 }
 
-#[derive(Default)]
-struct Opened {
+#[derive(Default, Clone)]
+pub struct Opened {
     data: Value,
     meta: HashMap<i32, Value>, // line_meta gốc, theo id dòng
 }
@@ -77,7 +77,24 @@ fn set_current(window: &MainWindow, current: &Current, path: Option<PathBuf>) {
     *current.borrow_mut() = path;
 }
 
-pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeline, settings: Settings) {
+// Cho history.rs chụp và khôi phục file đang làm việc
+pub struct Doc {
+    current: Current,
+    opened: Rc<RefCell<Opened>>,
+}
+
+impl Doc {
+    pub fn get(&self) -> (Option<PathBuf>, Opened) {
+        (self.current.borrow().clone(), self.opened.borrow().clone())
+    }
+
+    pub fn set(&self, window: &MainWindow, (path, opened): (Option<PathBuf>, Opened)) {
+        *self.opened.borrow_mut() = opened;
+        set_current(window, &self.current, path);
+    }
+}
+
+pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeline, settings: Settings) -> Doc {
     let current: Current = Rc::default();
     let opened: Rc<RefCell<Opened>> = Rc::default();
 
@@ -157,7 +174,11 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
                     .pick_file();
                 if let Some(path) = file {
                     let path = path.to_string_lossy().into_owned();
-                    let _ = weak.upgrade_in_event_loop(move |w| w.invoke_open_picked(path.into()));
+                    let _ = weak.upgrade_in_event_loop(move |w| {
+                        if w.invoke_open_picked(path.into()) {
+                            w.invoke_reset_history();
+                        }
+                    });
                 }
                 busy.store(false, Ordering::SeqCst);
             });
@@ -170,12 +191,15 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
         let (current, opened) = (current.clone(), opened.clone());
         let settings = settings.clone();
         move |path| {
-            let Some(window) = weak.upgrade() else { return };
+            let Some(window) = weak.upgrade() else { return false };
             let path = PathBuf::from(path.as_str());
             // Đọc được rồi mới dọn project cũ
             let data = match read(&path) {
                 Ok(data) => data,
-                Err(e) => return show_error(&window, format!("Cannot open {}:\n{e}", path.display())),
+                Err(e) => {
+                    show_error(&window, format!("Cannot open {}:\n{e}", path.display()));
+                    return false;
+                }
             };
             window.invoke_clear_project();
 
@@ -202,8 +226,10 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             settings.load(&window, &data);
             *opened.borrow_mut() = Opened { data, meta };
             set_current(&window, &current, Some(path));
+            true
         }
     });
+    let doc = Doc { current: current.clone(), opened: opened.clone() };
 
     // New Project và Close Project: dọn về trạng thái trống
     window.on_clear_project({
@@ -218,4 +244,5 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             *opened.borrow_mut() = Opened::default();
         }
     });
+    doc
 }

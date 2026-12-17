@@ -38,6 +38,7 @@ struct State {
     width: f32, // bề rộng vùng sóng âm (pixel)
     follow: Follow,
     dragging: bool,
+    edge: Option<Edge>,
     mouse_x: f32,
     resume: bool, // thả chuột thì phát tiếp
     clock: Option<(std::time::Instant, f32)>, // đồng hồ để playhead chạy mượt
@@ -53,6 +54,17 @@ enum Follow {
 }
 
 const EDGE_ZONE: f32 = 60.0;
+const RULER_HEIGHT: f32 = 52.0; // giống ruler-height bên Slint
+const EDGE_GRAB: f32 = 6.0; // cách mép bao nhiêu pixel thì bắt được
+const MIN_BLOCK: f32 = 0.02; // block ngắn nhất (giây)
+
+// Mép đang được kéo
+struct Edge {
+    index: usize,
+    is_start: bool,
+    low: f32,  // giới hạn kéo (giây)
+    high: f32,
+}
 
 impl State {
     fn duration(&self) -> f32 {
@@ -65,6 +77,93 @@ impl State {
 
     fn max_start(&self) -> f32 {
         (self.duration() - self.visible()).max(0.0)
+    }
+
+    // Mép block nằm dưới chuột: (khối số mấy, có phải mép trái). lane_h = chiều cao 1 hàng
+    fn edge_at(&self, x: f32, y: f32, lane_h: f32) -> Option<(usize, bool)> {
+        let mut best = None;
+        let mut best_dist = EDGE_GRAB + 1.0;
+        for (i, block) in self.blocks.iter().enumerate() {
+            let top = RULER_HEIGHT + block.lane as f32 * lane_h;
+            if y < top || y >= top + lane_h {
+                continue;
+            }
+            for (is_start, time) in [(true, block.start), (false, block.end)] {
+                let edge_x = (time - self.view_start) * self.pps;
+                if edge_x < 0.0 {
+                    continue;
+                }
+                let mut dist = (x - edge_x).abs();
+                // 2 mép dính nhau thì ưu tiên block mà chuột đang nằm bên trong
+                if (is_start && x < edge_x) || (!is_start && x > edge_x) {
+                    dist += 0.5;
+                }
+                if dist <= best_dist {
+                    best = Some((i, is_start));
+                    best_dist = dist;
+                }
+            }
+        }
+        best
+    }
+
+    // Không cho kéo đè lên block khác cùng hàng
+    fn edge_limits(&self, index: usize, is_start: bool) -> Edge {
+        let block = self.blocks.row_data(index).unwrap();
+        let mut prev_end = 0.0_f32;
+        let mut next_start = self.duration();
+        for (i, other) in self.blocks.iter().enumerate() {
+            if i == index || other.lane != block.lane {
+                continue;
+            }
+            if other.end <= block.start {
+                prev_end = prev_end.max(other.end);
+            } else if other.start >= block.end {
+                next_start = next_start.min(other.start);
+            }
+        }
+        let (low, high) = if is_start {
+            (prev_end, block.end - MIN_BLOCK)
+        } else {
+            (block.start + MIN_BLOCK, next_start)
+        };
+        Edge { index, is_start, low, high }
+    }
+
+    // Kéo mép đang giữ tới vị trí x
+    fn move_edge(&mut self, x: f32) {
+        let Some(edge) = &self.edge else { return };
+        let Some(mut block) = self.blocks.row_data(edge.index) else { return };
+        // Không dùng clamp(): block quá ngắn làm low > high sẽ bị panic
+        let time = (self.view_start + x / self.pps).max(edge.low).min(edge.high);
+        if edge.is_start {
+            block.start = time;
+        } else {
+            block.end = time;
+            self.lyrics_end = self.lyrics_end.max(time);
+        }
+        self.blocks.set_row_data(edge.index, block);
+    }
+
+    // Tính khoảng trống giữa các chữ liền nhau của cùng 1 dòng
+    fn update_gaps(&self) {
+        let mut order: Vec<(i32, f32, usize)> = self
+            .blocks
+            .iter()
+            .zip(&self.block_ids)
+            .enumerate()
+            .map(|(i, (block, &(id, _)))| (id, block.start, i))
+            .collect();
+        order.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        for (n, &(id, _, i)) in order.iter().enumerate() {
+            let mut block = self.blocks.row_data(i).unwrap();
+            let next = order.get(n + 1).filter(|next| next.0 == id);
+            let gap = next.map_or(0.0, |next| (next.1 - block.end).max(0.0));
+            if block.gap != gap {
+                block.gap = gap;
+                self.blocks.set_row_data(i, block);
+            }
+        }
     }
 
     // Đổi mốc zoom, giữ nguyên thời điểm nằm ở vị trí x
@@ -288,6 +387,7 @@ fn redraw(window: &MainWindow, s: &mut State) {
         }
     }
 
+    s.update_gaps();
     window.set_view_start(s.view_start);
     window.set_pps(s.pps);
     window.set_position(s.position);
@@ -323,7 +423,18 @@ fn redraw(window: &MainWindow, s: &mut State) {
     window.set_waveform(draw_waveform(s, 3.0 * width, height, scale));
 }
 
-// Phần của Timeline mà project.rs được dùng
+// 1 khối được chụp lại cho Undo (không cần gap vì tính lại được)
+#[derive(Clone, PartialEq)]
+pub struct BlockState {
+    id: i32,
+    unit: Option<usize>,
+    text: String,
+    start: f32,
+    end: f32,
+    lane: i32,
+}
+
+// Phần của Timeline mà project.rs và history.rs được dùng
 #[derive(Clone)]
 pub struct Timeline(Rc<RefCell<State>>);
 
@@ -346,6 +457,52 @@ impl Timeline {
                 Some((b.text.to_string(), b.start, b.end, row))
             })
             .collect()
+    }
+
+    pub fn block_states(&self) -> Vec<BlockState> {
+        let s = self.0.borrow();
+        s.blocks
+            .iter()
+            .zip(&s.block_ids)
+            .map(|(b, &(id, unit))| BlockState { id, unit, text: b.text.to_string(), start: b.start, end: b.end, lane: b.lane })
+            .collect()
+    }
+
+    // Đưa khối và nhạc về như lúc chụp (lời phải được khôi phục trước)
+    pub fn restore(&self, window: &MainWindow, blocks: &[BlockState], music: Option<PathBuf>) {
+        let music_changed = self.music_path() != music;
+        let s = &mut *self.0.borrow_mut();
+        let list: Vec<TimelineBlock> = blocks
+            .iter()
+            .map(|b| TimelineBlock { text: b.text.as_str().into(), start: b.start, end: b.end, lane: b.lane, gap: 0.0 })
+            .collect();
+        s.blocks.set_vec(list);
+        s.block_ids = blocks.iter().map(|b| (b.id, b.unit)).collect();
+        s.lyrics_end = blocks.iter().fold(0.0, |m, b| m.max(b.end));
+        s.edge = None;
+        s.holding = false;
+        s.live = false;
+        s.lit = s.current_id(); // không giành dòng đang chọn
+        if music_changed {
+            s.audio = None;
+            s.missing_music = None;
+            s.peaks.clear();
+            s.clock = None;
+            window.set_playing(false);
+            if let Some(path) = music {
+                let peaks = load_peaks(&path);
+                if !peaks.is_empty() {
+                    s.audio = Audio::open(path.clone(), SPEEDS[window.get_speed_value().round() as usize]);
+                    s.peaks = peaks;
+                }
+                if s.audio.is_none() {
+                    s.missing_music = Some(path);
+                }
+            }
+            s.wave_key = [0.0; 4];
+            window.set_has_music(s.audio.is_some());
+        }
+        redraw(window, s);
     }
 
     // Nạp nhạc và khối của project vừa mở (gọi sau clear). Trả về false nếu không mở được nhạc
@@ -373,7 +530,7 @@ impl Timeline {
             next[row] += 1;
             s.lyrics_end = s.lyrics_end.max(end);
             s.block_ids.push((line.id, unit));
-            s.blocks.push(TimelineBlock { text: text.into(), start, end, lane: (row % 2) as i32 });
+            s.blocks.push(TimelineBlock { text: text.into(), start, end, lane: (row % 2) as i32, gap: 0.0 });
         }
         let mut ok = true;
         if let Some(path) = music {
@@ -402,6 +559,7 @@ impl Timeline {
         s.peaks.clear();
         s.blocks.set_vec(Vec::new());
         s.block_ids.clear();
+        s.edge = None;
         s.lyrics_end = 0.0;
         s.position = 0.0;
         s.view_start = 0.0;
@@ -462,7 +620,30 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
             }
         }
         s.dragging = false;
+        s.edge = None;
         s.clock = None;
+    });
+    // Kéo mép block (không cho kéo khi đang record)
+    let weak = window.as_weak();
+    let shared = state.clone();
+    window.on_edge_at(move |x, y| {
+        let Some(window) = weak.upgrade() else { return false };
+        !window.get_recording() && shared.borrow().edge_at(x, y, window.get_wave_height()).is_some()
+    });
+    let weak = window.as_weak();
+    let shared = state.clone();
+    window.on_edge_grab(move |x, y| {
+        let Some(window) = weak.upgrade() else { return false };
+        if window.get_recording() {
+            return false;
+        }
+        let s = &mut *shared.borrow_mut();
+        let hit = s.edge_at(x, y, window.get_wave_height());
+        s.edge = hit.map(|(index, is_start)| s.edge_limits(index, is_start));
+        s.edge.is_some()
+    });
+    on!(on_edge_move, |s, x| {
+        s.move_edge(x);
     });
     on!(on_scrolled, |s, delta| {
         s.view_start -= delta / s.pps;
@@ -522,7 +703,10 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
                     // Đọc lỗi thì giữ nguyên nhạc cũ
                     if !peaks.is_empty() {
                         *inbox.lock().unwrap() = Some((path, peaks));
-                        let _ = weak.upgrade_in_event_loop(|window| window.invoke_music_loaded());
+                        let _ = weak.upgrade_in_event_loop(|window| {
+                            window.invoke_music_loaded();
+                            window.invoke_commit("".into());
+                        });
                     }
                 }
                 busy.store(false, Ordering::SeqCst);
@@ -567,6 +751,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
         s.unit = 0;
         s.live = false;
         s.holding = false;
+        s.edge = None;
         s.rec_row = lines.iter().position(|r| r.selected).unwrap_or(0);
         select_row(&lines, s.rec_row);
     });
@@ -574,8 +759,9 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
     let weak = window.as_weak();
     let shared = state.clone();
     window.on_record_key(move |down| {
-        let Some(window) = weak.upgrade() else { return };
+        let Some(window) = weak.upgrade() else { return false };
         let mut finished = false;
+        let mut line_done = false;
         {
             let s = &mut *shared.borrow_mut();
             if down && !s.holding && s.rec_row < rows.row_count() {
@@ -600,6 +786,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
                     start: s.position,
                     end: s.position,
                     lane: (s.rec_row % 2) as i32, // xen kẽ Line 1 / Line 2
+                    gap: 0.0,
                 });
                 s.block_ids.push((line.id, s.by_word.then_some(k)));
                 s.holding = true;
@@ -615,6 +802,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
                     s.live = false;
                     s.unit = 0;
                     s.rec_row += 1;
+                    line_done = true;
                     if s.rec_row < rows.row_count() {
                         select_row(&rows, s.rec_row);
                     } else {
@@ -627,6 +815,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
         if finished {
             window.invoke_toggle_record();
         }
+        line_done
     });
 
     let weak = window.as_weak();

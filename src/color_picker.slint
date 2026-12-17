@@ -14,15 +14,28 @@ export component ColorPicker inherits VerticalLayout {
         root.s = c.to-hsv().saturation;
         root.v = c.to-hsv().value;
         hex.text = root.to-hex(c);
+        rgb-box.text = root.to-rgb(c);
+    }
+    // Đổi màu thành chữ "r, g, b"
+    pure function to-rgb(c: color) -> string {
+        return c.red + ", " + c.green + ", " + c.blue;
+    }
+    // Lấy màu người dùng vừa gõ / dán
+    function use-color(c: color) {
+        root.h = c.to-hsv().hue;
+        root.s = c.to-hsv().saturation;
+        root.v = c.to-hsv().value;
     }
     function drag-square(x: length, y: length) {
         root.s = clamp(x / square.width, 0, 1);
         root.v = 1 - clamp(y / square.height, 0, 1);
         hex.text = root.to-hex(root.picked);
+        rgb-box.text = root.to-rgb(root.picked);
     }
     function drag-hue(x: length) {
         root.h = clamp(x / bar.width, 0, 1) * 359.9;
         hex.text = root.to-hex(root.picked);
+        rgb-box.text = root.to-rgb(root.picked);
     }
 
     spacing: 10px;
@@ -68,14 +81,29 @@ export component ColorPicker inherits VerticalLayout {
         spacing: 8px;
         height: 34px;
         Rectangle { width: 60px; background: root.picked; border-width: 1px; border-color: Palette.border; }
+        Text { text: "HEX"; width: 32px; color: Palette.foreground; vertical-alignment: center; }
         hex := LineEdit {
             placeholder-text: "#rrggbb";
             edited(t) => {
-                // Gõ đủ 6 ký tự hợp lệ thì màu đổi theo
+                // Gõ đúng mã thì màu đổi theo, ô RGB cũng đổi theo
                 if (root.parse(t, root.picked) != root.picked) {
-                    root.h = root.parse(t, root.picked).to-hsv().hue;
-                    root.s = root.parse(t, root.picked).to-hsv().saturation;
-                    root.v = root.parse(t, root.picked).to-hsv().value;
+                    root.use-color(root.parse(t, root.picked));
+                    rgb-box.text = root.to-rgb(root.picked);
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        height: 34px;
+        Rectangle { width: 60px; }
+        Text { text: "RGB"; width: 32px; color: Palette.foreground; vertical-alignment: center; }
+        rgb-box := LineEdit {
+            placeholder-text: "255, 128, 0";
+            edited(t) => {
+                if (root.parse(t, root.picked) != root.picked) {
+                    root.use-color(root.parse(t, root.picked));
+                    hex.text = root.to-hex(root.picked);
                 }
             }
         }

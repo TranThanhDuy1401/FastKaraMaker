@@ -1,6 +1,6 @@
 import { Button, CheckBox, ComboBox, SpinBox, ScrollView, Palette } from "std-widgets.slint";
 
-// Một dòng trong bảng Settings. kind: 0 tiêu đề, 1 số, 2 checkbox, 3 danh sách, 4 màu, 5 chọn ảnh
+// Một dòng trong bảng Settings. kind: 0 tiêu đề, 1 số, 2 checkbox, 3 danh sách, 4 màu, 5 chọn ảnh, 6 font
 export struct Setting { kind: int, label: string, value: int, min: int, max: int, text: string, options: [string], color: color, enabled: bool }
 
 export component SettingsPanel inherits VerticalLayout {
@@ -12,11 +12,16 @@ export component SettingsPanel inherits VerticalLayout {
     callback pressed(int);
     callback tab-picked(int);
     callback character-picked(int);
-    callback character-action(int); // 0 thêm, 1 đổi tên, 2 xóa
+    callback character-action(int); // 0 thêm, 1 đổi tên, 2 hỏi xóa, 3 xóa thật
 
     padding: 8px;
     spacing: 6px;
 
+    Text {
+        text: "Character";
+        font-weight: 700;
+        color: Palette.foreground;
+    }
     HorizontalLayout {
         spacing: 4px;
         ComboBox {
@@ -66,6 +71,7 @@ export component SettingsPanel inherits VerticalLayout {
                     height: 26px; background: item.color; border-width: 1px; border-color: Palette.border;
                     TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.pressed(i); } }
                 }
+                if item.kind == 6: Button { text: item.text; clicked => { root.pressed(i); } }
                 if item.kind == 5: Button { text: item.text == "" ? "Choose image..." : item.text; clicked => { root.pressed(i); } }
             }
         }

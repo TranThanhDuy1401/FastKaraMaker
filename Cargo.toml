@@ -8,6 +8,7 @@ slint = "1.19.1"
 rfd = "0.17"
 rodio = "0.22"
 serde_json = "1.0.157"
+resvg = "0.45"
 
 # cargo run (debug) vẫn tối ưu để giao diện mượt
 [profile.dev]
