@@ -15,7 +15,7 @@ const MERGE: Duration = Duration::from_secs(1); // chỉnh liên tục 1 ô thì
 
 #[derive(Clone)]
 struct Snapshot {
-    rows: Vec<(i32, String, String, bool)>, // (id, lời gốc, character, signal)
+    rows: Vec<(i32, String, String, bool, bool)>, // (id, lời gốc, character, signal, indicator)
     blocks: Vec<BlockState>,
     music: Option<PathBuf>,
     settings: Value,
@@ -47,7 +47,7 @@ struct App {
 impl App {
     fn take(&self) -> Snapshot {
         Snapshot {
-            rows: self.rows.iter().map(|r| (r.id, r.raw.to_string(), r.character.to_string(), r.has_signal)).collect(),
+            rows: self.rows.iter().map(|r| (r.id, r.raw.to_string(), r.character.to_string(), r.has_signal, r.has_indicator)).collect(),
             blocks: self.timeline.block_states(),
             music: self.timeline.music_path(),
             settings: self.settings.with_data(Value::clone),
@@ -61,12 +61,13 @@ impl App {
         let rows: Vec<LyricRow> = snap
             .rows
             .iter()
-            .map(|(id, raw, character, signal)| LyricRow {
+            .map(|(id, raw, character, signal, indicator)| LyricRow {
                 id: *id,
                 raw: raw.as_str().into(),
                 line: raw.replace('/', "").into(),
                 character: character.as_str().into(),
                 has_signal: *signal,
+                has_indicator: *indicator,
                 selected: selected.contains(id),
             })
             .collect();

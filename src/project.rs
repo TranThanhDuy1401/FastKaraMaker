@@ -22,6 +22,7 @@ fn to_json(rows: &VecModel<LyricRow>, timeline: &Timeline, opened: &Opened, sett
             let mut m = opened.meta.get(&r.id).cloned().unwrap_or_else(|| json!({}));
             m["char"] = r.character.as_str().into();
             m["signal"] = r.has_signal.into();
+            m["indicator"] = r.has_indicator.into();
             m
         })
         .collect();
@@ -209,6 +210,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
                 let m = &data["line_meta"][i];
                 row.character = m["char"].as_str().unwrap_or_default().into();
                 row.has_signal = m["signal"].as_bool().unwrap_or(false);
+                row.has_indicator = m["indicator"].as_bool().unwrap_or(false);
                 if m.is_object() {
                     meta.insert(row.id, m.clone());
                 }

@@ -13,6 +13,15 @@ FastKaraMaker is licensed under GPL-3.0-or-later. It uses or includes the follow
 
 The icon itself stays under CC BY-SA 4.0. The rest of FastKaraMaker is under GPL-3.0-or-later.
 
+## Material Symbols icons
+
+- Used for: the icons in the Signal column of the lyrics list (countdown indicator and character indicator)
+- Files: `countdown_indicator.svg` (the "timer" icon) and `character_indicator.svg` (the "person" icon)
+- Author: Google
+- License: Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
+- Source: https://fonts.google.com/icons and https://github.com/google/material-design-icons
+- Changes: the files were only renamed; the app recolors them while drawing, so they follow the light and dark themes
+
 ## FFmpeg
 
 - Used for: importing video and exporting video / video overlays

@@ -29,10 +29,21 @@ slint::slint! {
         alpha: float,
     }
 
+    // Một hình nhỏ trên preview: character indicator hoặc một chấm countdown (số đo tính theo pixel của video)
+    export struct MarkView {
+        source: image,
+        x: float,
+        y: float,
+        width: float,
+        height: float,
+        alpha: float,
+    }
+
     // Một dòng lyrics
     export struct LyricRow {
         id: int, // số riêng của dòng, không đổi khi dòng bị dời chỗ
         has-signal: bool,
+        has-indicator: bool,
         character: string,
         line: string,
         raw: string,
@@ -447,6 +458,7 @@ slint::slint! {
         in property <int> settings-tab;
         in property <color> preview-fill;
         in property <[LineView]> line-views;
+        in property <[MarkView]> mark-views;
         out property <length> preview-width: video-box.width; // bề rộng khung video trên màn hình
         callback setting-changed(int, int);
         callback setting-pressed(int);
@@ -618,6 +630,7 @@ slint::slint! {
         // Bấm chuột phải vào dòng số mấy (để chọn dòng đó nếu nó chưa được chọn)
         callback row-right-clicked(int);
         callback set-character(string);
+        callback toggle-indicator();
         callback toggle-signal();
 
         // Xóa dòng: yêu cầu xóa (Rust kiểm tra rồi mở hộp thoại) và xác nhận xóa
@@ -797,16 +810,27 @@ slint::slint! {
                                     HorizontalLayout {
                                         spacing: 0px;
 
-                                        // Cột Signal: chấm đỏ nếu có
+                                        // Cột Signal: đồng hồ = countdown, hình người = character indicator
+                                        // Có cả hai thì đồng hồ nằm bên trái, hình người bên phải
                                         Rectangle {
                                             width: root.signal-col;
-                                            Rectangle {
+                                            Image {
                                                 visible: item.has-signal;
-                                                width: 8px;
-                                                height: 8px;
-                                                border-radius: 4px;
-                                                background: #e63c3c;
-                                                x: (parent.width - self.width) / 2;
+                                                source: @image-url("../assets/icons/countdown_indicator.svg");
+                                                // colorize: đổi màu icon theo màu chữ, nên sáng/tối đều đúng
+                                                colorize: item.selected ? #102a3a : Palette.foreground;
+                                                width: 16px;
+                                                height: 16px;
+                                                x: (item.has-indicator ? 14px : parent.width / 2) - self.width / 2;
+                                                y: (parent.height - self.height) / 2;
+                                            }
+                                            Image {
+                                                visible: item.has-indicator;
+                                                source: @image-url("../assets/icons/character_indicator.svg");
+                                                colorize: item.selected ? #102a3a : Palette.foreground;
+                                                width: 16px;
+                                                height: 16px;
+                                                x: (item.has-signal ? 36px : parent.width / 2) - self.width / 2;
                                                 y: (parent.height - self.height) / 2;
                                             }
                                         }
@@ -857,10 +881,19 @@ slint::slint! {
                                             }
                                             Menu {
                                                 title: "Set character";
+                                                MenuItem {
+                                                    title: "No character";
+                                                    activated => { root.set-character(""); root.commit(""); }
+                                                }
+                                                MenuSeparator { }
                                                 for name in root.characters: MenuItem {
                                                     title: name;
                                                     activated => { root.set-character(name); root.commit(""); }
                                                 }
+                                            }
+                                            MenuItem {
+                                                title: item.has-indicator ? "Remove character indicator" : "Set character indicator";
+                                                activated => { root.toggle-indicator(); root.commit(""); }
                                             }
                                             MenuItem {
                                                 title: item.has-signal ? "Remove countdown indicator" : "Set countdown indicator";
@@ -994,6 +1027,16 @@ slint::slint! {
                                 }
                             }
                         }
+                        // Character indicator và chấm countdown: vẽ sau chữ nên nằm phía trên
+                        for mark in root.mark-views: Image {
+                            x: mark.x * video-box.width / root.video-res-width;
+                            y: mark.y * video-box.width / root.video-res-width;
+                            width: mark.width * video-box.width / root.video-res-width;
+                            height: mark.height * video-box.width / root.video-res-width;
+                            source: mark.source;
+                            image-fit: contain;
+                            opacity: mark.alpha;
+                        }
                     }
 
                     // Nút phát / tạm dừng (mờ đi khi chưa có nhạc)
@@ -1047,7 +1090,7 @@ slint::slint! {
                             width: 14px;
                             height: 14px;
                             border-radius: 7px;
-                            background: #e5484d;
+                            background: #ff0000;
                             opacity: root.recording && Math.mod(animation-tick(), 1s) > 500ms ? 0 : 1;
                         }
                         rec-text := Text {
@@ -1549,6 +1592,7 @@ fn make_row(raw: &str) -> LyricRow {
     LyricRow {
         id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         has_signal: false,
+        has_indicator: false,
         character: "".into(),
         line: raw.replace("/", "").into(),
         raw: raw.into(),
@@ -1657,6 +1701,21 @@ fn main() {
         }
     });
 
+    // Bật / tắt character indicator: lấy theo dòng đầu tiên đang chọn rồi áp cho tất cả các dòng đang chọn
+    window.on_toggle_indicator({
+        let rows = rows.clone();
+        move || {
+            let selected: Vec<usize> = (0..rows.row_count()).filter(|&i| rows.row_data(i).unwrap().selected).collect();
+            let Some(&first) = selected.first() else { return };
+            let value = !rows.row_data(first).unwrap().has_indicator;
+            for i in selected {
+                let mut r = rows.row_data(i).unwrap();
+                r.has_indicator = value;
+                rows.set_row_data(i, r);
+            }
+        }
+    });
+
     // Bật / tắt countdown cho dòng đầu tiên đang chọn
     window.on_toggle_signal({
         let rows = rows.clone();
@@ -1734,11 +1793,11 @@ fn main() {
 
             // Số dòng không đổi thì giữ nguyên Signal và Character của các dòng cũ
             let keep_meta = new_lines.len() == selected.len();
-            let old_meta: Vec<(bool, SharedString, i32)> = selected
+            let old_meta: Vec<(bool, bool, SharedString, i32)> = selected
                 .iter()
                 .map(|&i| {
                     let r = rows.row_data(i).unwrap();
-                    (r.has_signal, r.character, r.id)
+                    (r.has_signal, r.has_indicator, r.character, r.id)
                 })
                 .collect();
 
@@ -1752,11 +1811,12 @@ fn main() {
                 let mut r = make_row(line);
                 // Sửa lời thì dòng vẫn giữ số cũ, nên khối đã record đi theo
                 if n < old_meta.len() {
-                    r.id = old_meta[n].2;
+                    r.id = old_meta[n].3;
                 }
                 if keep_meta {
                     r.has_signal = old_meta[n].0;
-                    r.character = old_meta[n].1.clone();
+                    r.has_indicator = old_meta[n].1;
+                    r.character = old_meta[n].2.clone();
                 }
                 rows.insert(first + n, r);
             }

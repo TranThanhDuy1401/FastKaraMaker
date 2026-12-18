@@ -1,12 +1,13 @@
 // Vẽ lyrics lên khung Video Preview
 use crate::settings::Settings;
 use crate::timeline::Timeline;
-use crate::{LineView, LyricRow, MainWindow};
+use crate::{LineView, LyricRow, MainWindow, MarkView};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::{rc::Rc, time::Duration};
 use resvg::{tiny_skia, usvg};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::path::Path;
 
 const FADE: f32 = 0.25; // thời gian fade in / fade out (giây)
 const REPLACE_AT: f32 = 0.3; // dòng kế hát được 30% thì dòng cũ mới đổi
@@ -18,6 +19,7 @@ struct Line {
     text: String,
     character: String,
     signal: bool,
+    indicator: bool, // có Character Indicator không
     segments: Vec<(String, String, f32, f32)>, // (chữ đứng trước, chữ này, bắt đầu, kết thúc)
 }
 
@@ -142,13 +144,14 @@ fn escape(text: &str) -> String {
 struct Fonts {
     options: usvg::Options<'static>,
     widths: HashMap<String, f32>,
+    inks: HashMap<String, (f32, f32, f32, f32)>, // hình bao của nét chữ: (trái, trên, rộng, cao), tính từ chỗ đặt chữ
 }
 
 impl Fonts {
     fn new() -> Fonts {
         let mut options = usvg::Options::default();
         options.fontdb_mut().load_system_fonts();
-        Fonts { options, widths: HashMap::new() }
+        Fonts { options, widths: HashMap::new(), inks: HashMap::new() }
     }
 
     fn width(&mut self, font: &str, text: &str) -> f32 {
@@ -167,6 +170,57 @@ impl Fonts {
         }
         self.widths.insert(key, w);
         w
+    }
+
+    // Hình bao của nét chữ (giống tightBoundingRect của Qt), đo rồi nhớ lại
+    // Vẽ chữ ra ảnh rồi tìm pixel đậm xa nhất mỗi phía, nên chỉ tính phần nét chữ thật sự
+    fn ink(&mut self, font: &str, text: &str, size: f32) -> (f32, f32, f32, f32) {
+        let key = format!("{font}|{text}");
+        if let Some(&found) = self.inks.get(&key) {
+            return found;
+        }
+        const ZOOM: f32 = 2.0; // vẽ to gấp đôi cho đo chính xác hơn
+        let (w, h) = ((size * 2.0 * text.chars().count().max(1) as f32 + 20.0).ceil(), (size * 4.0).ceil());
+        let (ox, oy) = (size, size * 2.5); // chỗ đặt chữ (đường nền) trong ảnh
+        let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><text xml:space="preserve" x="{ox}" y="{oy}" {font} fill="black">{}</text></svg>"#, escape(text));
+        let mut found = (0.0, 0.0, 0.0, 0.0);
+        if let Some(pixmap) = draw(&svg, &self.options, ZOOM) {
+            let width = pixmap.width() as usize;
+            let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+            for (i, pixel) in pixmap.pixels().iter().enumerate() {
+                if pixel.alpha() >= 128 {
+                    let (x, y) = (i % width, i / width);
+                    (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+                }
+            }
+            if x0 != usize::MAX {
+                found = (x0 as f32 / ZOOM - ox, y0 as f32 / ZOOM - oy, (x1 - x0 + 1) as f32 / ZOOM, (y1 - y0 + 1) as f32 / ZOOM);
+            }
+        }
+        if self.inks.len() > 500 {
+            self.inks.clear();
+        }
+        self.inks.insert(key, found);
+        found
+    }
+
+    // Chiều cao chữ hoa (capHeight của Qt). Đo không được thì lấy 0.7 cỡ chữ
+    fn cap_height(&mut self, font: &str, size: f32) -> f32 {
+        let h = self.ink(font, "H", size).3;
+        if h > 0.0 { h } else { size * 0.7 }
+    }
+}
+
+// Ảnh riêng của người dùng (Custom Image), mở rồi thì nhớ lại. Không mở được thì là None
+#[derive(Default)]
+struct Pictures(HashMap<String, Option<slint::Image>>);
+
+impl Pictures {
+    fn get(&mut self, path: &str) -> Option<slint::Image> {
+        if path.is_empty() {
+            return None;
+        }
+        self.0.entry(path.to_string()).or_insert_with(|| slint::Image::load_from_path(Path::new(path)).ok()).clone()
     }
 }
 
@@ -226,6 +280,57 @@ fn layer(data: &Value, st: &Value, side: &str, attrs: &str, text: &str) -> Strin
     svg
 }
 
+// Một hình nhỏ: chấm countdown hoặc character indicator (số đo tính theo pixel của video)
+struct Mark {
+    svg: String, // hình tròn vẽ bằng SVG (rỗng nếu dùng ảnh riêng)
+    picture: Option<slint::Image>, // ảnh riêng của người dùng
+    cx: f32, // tâm
+    cy: f32,
+    size: f32, // cạnh của hộp chứa hình
+    alpha: f32,
+}
+
+// Hình tròn có viền, có thể có số nằm giữa: (font, chữ số, cỡ chữ)
+fn dot(fonts: &mut Fonts, fill: &str, stroke: &str, radius: f32, border: f32, digits: Option<(&str, &str, f32)>, cx: f32, cy: f32, alpha: f32) -> Mark {
+    let half = radius + border;
+    // Có số thì chừa chỗ rộng hơn, để số to hơn chấm cũng không bị cắt
+    let size = match digits {
+        Some((_, _, font_size)) => (2.0 * half).max(font_size * 2.0),
+        None => 2.0 * half,
+    };
+    let c = size / 2.0;
+    let (fill, stroke) = (escape(fill), escape(stroke));
+    let mut svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}"><circle cx="{c}" cy="{c}" r="{half}" fill="{stroke}"/><circle cx="{c}" cy="{c}" r="{radius}" fill="{fill}"/>"#
+    );
+    if let Some((attrs, text, font_size)) = digits {
+        // Số nằm chính giữa chấm: lấy tâm hình bao của số làm mốc
+        let (x, y, w, h) = fonts.ink(attrs, text, font_size);
+        let (tx, ty) = (c - (x + w / 2.0), c - (y + h / 2.0));
+        svg.push_str(&format!(r#"<text xml:space="preserve" x="{tx}" y="{ty}" {attrs} fill="{stroke}">{}</text>"#, escape(text)));
+    }
+    svg.push_str("</svg>");
+    Mark { svg, picture: None, cx, cy, size, alpha }
+}
+
+fn image_mark(image: slint::Image, cx: f32, cy: f32, size: f32, alpha: f32) -> Mark {
+    Mark { svg: String::new(), picture: Some(image), cx, cy, size, alpha }
+}
+
+fn font_attrs(family: &str, size: f32, bold: bool, italic: bool) -> String {
+    let family = escape(&family.replace('\'', ""));
+    let weight = if bold { "bold" } else { "normal" };
+    let slant = if italic { "italic" } else { "normal" };
+    format!(r#"font-family="'{family}', 'Noto Sans', 'DejaVu Sans'" font-size="{size}" font-weight="{weight}" font-style="{slant}""#)
+}
+
+// Style của character (font, màu, Character Indicator...). Không tìm thấy thì lấy character đầu tiên
+fn settings_of<'a>(data: &'a Value, name: &str) -> Option<&'a Value> {
+    let list = data["characters"].as_array()?;
+    let c = list.iter().find(|c| c["name"] == name).or(list.first())?;
+    Some(&c["settings"])
+}
+
 // Một dòng đang hiện: ảnh cần vẽ + chỗ đặt (tính theo pixel của video)
 struct Slot {
     svg: [String; 2], // [chữ chưa hát, chữ đã hát]
@@ -236,24 +341,30 @@ struct Slot {
     clip_x: f32, // phần chữ đã hát được lộ ra: từ đâu
     clip_width: f32, // và rộng bao nhiêu
     alpha: f32,
+    left: f32, // mép trái và mép phải của chữ trên video (countdown Line 2 bám theo)
+    right: f32,
+    text_cy: f32, // giữa chiều cao chữ hoa
+    ci: Option<Mark>, // Character Indicator của dòng này
 }
 
-// Tính 2 ngăn (Line 1, Line 2) tại thời điểm `now`
-fn scene(data: &Value, lines: &[Line], now: f32, fonts: &mut Fonts) -> [Option<Slot>; 2] {
+// Tất cả những gì hiện trên preview tại một thời điểm
+struct Scene {
+    slots: [Option<Slot>; 2],
+    marks: Vec<Mark>, // Character Indicator và chấm countdown
+}
+
+// Tính 2 ngăn (Line 1, Line 2) và các chấm tại thời điểm `now`
+fn scene(data: &Value, lines: &[Line], now: f32, fonts: &mut Fonts, pics: &mut Pictures) -> Scene {
     let basic = &data["basic"];
     let timing = Timing::new(data, lines);
-    let list = data["characters"].as_array().map(Vec::as_slice).unwrap_or_default();
-    [0, 1].map(|slot| {
+    let mut slots = [0, 1].map(|slot| {
         let (row, alpha) = timing.slot(slot, now)?;
         let line = &lines[row];
-        let c = list.iter().find(|c| c["name"] == line.character.as_str()).or(list.first())?;
-        let st = &c["settings"];
+        let st = settings_of(data, &line.character)?;
 
-        let family = escape(&st["font"].as_str().unwrap_or("Arial").replace('\'', ""));
+        let family = st["font"].as_str().unwrap_or("Arial");
         let size = st["size"].as_i64().unwrap_or(32).max(1) as f32;
-        let weight = if st["bold"] == true { "bold" } else { "normal" };
-        let slant = if st["italic"] == true { "italic" } else { "normal" };
-        let font = format!(r#"font-family="'{family}', 'Noto Sans', 'DejaVu Sans'" font-size="{size}" font-weight="{weight}" font-style="{slant}""#);
+        let font = font_attrs(family, size, st["bold"] == true, st["italic"] == true);
         let aspect = st["aspect"].as_i64().unwrap_or(100).max(1) as f32 / 100.0;
         let text_width = fonts.width(&font, &line.text);
 
@@ -280,6 +391,24 @@ fn scene(data: &Value, lines: &[Line], now: f32, fonts: &mut Fonts) -> [Option<S
             (_, 0) => 0.0,
             _ => text_width,
         };
+        let right = left + text_width * aspect;
+        let cap = fonts.cap_height(&font, size);
+        let text_cy = y - cap / 2.0;
+
+        // Character Indicator: hình tròn (hoặc ảnh) nằm bên trái hoặc bên phải chữ
+        let mut ci = None;
+        if line.indicator {
+            let side = st["ci_size"].as_i64().unwrap_or(40).max(1) as f32;
+            let image = if st["ci_type"].as_i64() == Some(1) { pics.get(st["ci_image"].as_str().unwrap_or("")) } else { None };
+            let border = if image.is_some() { 0.0 } else { st["ci_stroke"].as_i64().unwrap_or(2) as f32 };
+            let radius = side / 2.0;
+            let gap = (side * 0.3).max(6.0);
+            let cx = if st["ci_align"].as_i64().unwrap_or(0) == 0 { left - gap - radius - border } else { right + gap + radius + border };
+            ci = Some(match image {
+                Some(image) => image_mark(image, cx, text_cy, side, alpha),
+                None => dot(fonts, st["sung_fill"].as_str().unwrap_or("#ffff00"), st["sung_stroke"].as_str().unwrap_or("#000000"), radius, border, None, cx, text_cy, alpha),
+            });
+        }
 
         // Chữ đã hát lộ ra tới đâu (RTL thì lộ từ phải sang)
         let italic = if st["italic"] == true { size * 0.25 } else { 0.0 };
@@ -293,8 +422,98 @@ fn scene(data: &Value, lines: &[Line], now: f32, fonts: &mut Fonts) -> [Option<S
         } else {
             (0.0, (origin_x + done * aspect).min(width))
         };
-        Some(Slot { svg, x: left - origin_x, y: y - origin_y, width, height, clip_x, clip_width, alpha })
-    })
+        Some(Slot { svg, x: left - origin_x, y: y - origin_y, width, height, clip_x, clip_width, alpha, left, right, text_cy, ci })
+    });
+    let mut marks = Vec::new();
+    for slot in slots.iter_mut().flatten() {
+        marks.extend(slot.ci.take());
+    }
+    marks.extend(countdowns(data, lines, &timing, &slots, now, fonts, pics));
+    Scene { slots, marks }
+}
+
+// Các chấm countdown đang hiện (giống countdown_state + paint_countdowns của main.py)
+fn countdowns(data: &Value, lines: &[Line], timing: &Timing, slots: &[Option<Slot>; 2], now: f32, fonts: &mut Fonts, pics: &mut Pictures) -> Vec<Mark> {
+    let adv = &data["advanced"];
+    let mut marks = Vec::new();
+    for (n, line) in lines.iter().enumerate() {
+        if !line.signal {
+            continue;
+        }
+        let (Some(t_in), Some((start, _))) = (timing.appear(n), timing.get(n)) else { continue };
+        let end = start - CD_END_GAP;
+        if !(t_in <= now && now < end) {
+            continue;
+        }
+        let side = n % 2; // dòng chẵn = Line 1, dòng lẻ = Line 2
+        let p = if side == 0 { "cd" } else { "cd2" };
+        let num = |key: &str, or: i64| adv[format!("{p}_{key}")].as_i64().unwrap_or(or) as f32;
+        let (total, mode, direction) = (num("count", 3) as i32, num("type", 0) as i32, num("direction", 0) as i32);
+        let (x, y, size, border) = (num("x", 0), num("y", 0), num("size", 50).max(1.0), num("stroke_w", 2));
+
+        // Còn mấy chấm, và độ rõ của countdown / của chấm cuối
+        let remain = end - now;
+        let visible = total.min(remain.ceil() as i32);
+        let (mut alpha, mut last_alpha) = (1.0, 1.0);
+        if num("transition", 0) == 1.0 {
+            alpha = ((now - t_in) / FADE).min(1.0);
+            last_alpha = ((remain - (visible - 1) as f32) / FADE).clamp(0.0, 1.0);
+        }
+        if side == 1 {
+            // Countdown Line 2 đi cùng câu ở ngăn 2: câu đó mờ thì nó mờ theo
+            let Some(slot) = &slots[1] else { continue };
+            alpha *= slot.alpha;
+        }
+        if visible <= 0 || alpha <= 0.0 {
+            continue;
+        }
+
+        let fill = if num("color_mode", 1) == 1.0 {
+            settings_of(data, &line.character).and_then(|s| s["sung_fill"].as_str()).unwrap_or("#ffffff").to_string()
+        } else {
+            adv[format!("{p}_fill")].as_str().unwrap_or("#ffffff").to_string()
+        };
+        let stroke = adv[format!("{p}_stroke")].as_str().unwrap_or("#000000").to_string();
+        let radius = size / 2.0;
+        let spacing = size * 1.5;
+
+        // Chấm số i nằm ở base + i * spacing
+        // Line 1: X, Y cố định. Line 2: bám theo chữ ở ngăn 2 (Left to Right = bên trái chữ, Right to Left = bên phải chữ)
+        let count = if mode == 2 { 1 } else { total }; // Countdown Numbers chỉ có 1 hình tròn
+        let (base, cy) = match &slots[1] {
+            _ if side == 0 => (x, y),
+            Some(slot) if direction == 0 => (slot.left - x - radius - border - (count - 1) as f32 * spacing, slot.text_cy + y),
+            Some(slot) => (slot.right + x + radius + border, slot.text_cy + y),
+            None => continue,
+        };
+
+        let font = font_attrs(adv[format!("{p}_font")].as_str().unwrap_or("Arial"), num("font_size", 32), adv[format!("{p}_bold")] == true, adv[format!("{p}_italic")] == true);
+        let font_size = num("font_size", 32);
+
+        if mode == 2 {
+            // Countdown Numbers: 1 hình tròn, số đổi thẳng, chỉ mờ đi ở số cuối
+            let a = alpha * if visible == 1 { last_alpha } else { 1.0 };
+            let number = visible.to_string();
+            marks.push(dot(fonts, &fill, &stroke, radius, border, Some((font.as_str(), number.as_str(), font_size)), base, cy, a));
+            continue;
+        }
+        let image = if mode == 1 { pics.get(adv[format!("{p}_image")].as_str().unwrap_or("")) } else { None };
+        // Left to Right: chấm bên trái biến mất trước. Right to Left: chấm bên phải biến mất trước
+        let (range, vanishing) = if direction == 0 { (total - visible..total, total - visible) } else { (0..visible, visible - 1) };
+        for i in range {
+            let a = if i == vanishing { alpha * last_alpha } else { alpha };
+            let cx = base + i as f32 * spacing;
+            if let Some(image) = &image {
+                marks.push(image_mark(image.clone(), cx, cy, size, a));
+                continue;
+            }
+            // Countdown Numbers (Line): có số nằm trong chấm
+            let number = (if direction == 0 { total - i } else { i + 1 }).to_string();
+            let digits = (mode == 3).then_some((font.as_str(), number.as_str(), font_size));
+            marks.push(dot(fonts, &fill, &stroke, radius, border, digits, cx, cy, a));
+        }
+    }
+    marks
 }
 
 // Vẽ SVG thành ảnh, phóng theo `scale`
@@ -338,7 +557,7 @@ fn collect(rows: &VecModel<LyricRow>, timeline: &Timeline) -> Vec<Line> {
             }
         }
         let text = if mine.is_empty() { row.line.to_string() } else { full };
-        lines.push(Line { text, character: character.clone(), signal: row.has_signal, segments });
+        lines.push(Line { text, character: character.clone(), signal: row.has_signal, indicator: row.has_indicator, segments });
     }
     lines
 }
@@ -351,8 +570,14 @@ fn to_image(p: tiny_skia::Pixmap) -> slint::Image {
 
 pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeline, settings: Settings) -> slint::Timer {
     let mut fonts = Fonts::new();
+    let mut pics = Pictures::default();
     // Kho ảnh đã vẽ: mỗi dòng chữ chỉ vẽ một lần
     let mut cache: HashMap<(String, u32), (slint::Image, f32, f32)> = HashMap::new();
+    // Ảnh của các chấm (nhỏ nên nhớ riêng) và danh sách chấm đang hiện
+    let mut mark_cache: HashMap<(String, u32), slint::Image> = HashMap::new();
+    let mut shown: Vec<MarkView> = Vec::new();
+    let marks_model = Rc::new(VecModel::<MarkView>::default());
+    window.set_mark_views(ModelRc::from(marks_model.clone()));
     let views = Rc::new(VecModel::from(vec![LineView::default(), LineView::default()]));
     window.set_line_views(ModelRc::from(views.clone()));
     let weak = window.as_weak();
@@ -361,7 +586,8 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
         let Some(window) = weak.upgrade() else { return };
         let lines = collect(&rows, &timeline);
         let now = window.get_position(); // vị trí playhead (giây)
-        let slots = settings.with_data(|data| scene(data, &lines, now, &mut fonts));
+        let frame = settings.with_data(|data| scene(data, &lines, now, &mut fonts, &mut pics));
+        let Scene { slots, marks } = frame;
         // 1 pixel của video bằng bao nhiêu pixel trên màn hình
         let scale = window.get_preview_width() * window.window().scale_factor() / window.get_video_res_width() as f32;
         if scale <= 0.0 {
@@ -403,6 +629,32 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             if views.row_data(i).as_ref() != Some(&view) {
                 views.set_row_data(i, view);
             }
+        }
+
+        // Character Indicator và chấm countdown
+        let mut next = Vec::new();
+        for mark in marks {
+            let source = match mark.picture {
+                Some(image) => image,
+                None => {
+                    let key = (mark.svg.clone(), scale.to_bits());
+                    if let Some(found) = mark_cache.get(&key) {
+                        found.clone()
+                    } else {
+                        let made = draw(&mark.svg, &fonts.options, scale).map(to_image).unwrap_or_default();
+                        if mark_cache.len() >= 64 {
+                            mark_cache.clear();
+                        }
+                        mark_cache.insert(key, made.clone());
+                        made
+                    }
+                }
+            };
+            next.push(MarkView { source, x: mark.cx - mark.size / 2.0, y: mark.cy - mark.size / 2.0, width: mark.size, height: mark.size, alpha: mark.alpha });
+        }
+        if next != shown {
+            marks_model.set_vec(next.clone());
+            shown = next;
         }
     });
     timer
