@@ -2,8 +2,21 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 use std::cell::Cell;
 use std::rc::Rc;
 
+const APP_VERSION: &str = "0.1.1-beta1"; // giống APP_VERSION bên main.py
+
+// Mở link bằng trình duyệt mặc định của hệ điều hành
+fn open_url(url: &str) {
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+}
+
 mod history;
 mod media;
+mod preferences;
 mod preview;
 mod project;
 mod settings;
@@ -12,7 +25,7 @@ mod timeline;
 
 slint::slint! {
     #[edition = "1.19"]
-    import { Palette, ListView, Button, TextEdit, LineEdit } from "std-widgets.slint";
+    import { Palette, ListView, Button, TextEdit, LineEdit, CheckBox, ComboBox } from "std-widgets.slint";
     import { SettingsPanel, Setting } from "settings.slint";
     import { ColorPicker } from "color_picker.slint";
     export { Setting }
@@ -567,11 +580,33 @@ slint::slint! {
         property <string> confirm-title;
         in-out property <bool> error-dialog-open: false;
         in property <string> error-message;
+        in-out property <bool> about-dialog-open: false;
+        // Preferences: giá trị đang dùng (Rust đọc từ settings.json lúc mở app)
+        in-out property <bool> prefs-dialog-open: false;
+        in-out property <string> record-button-key: " "; // phím giữ để record lyrics
+        in-out property <bool> pause-video-recording: false; // video đứng yên khi đang record
+        in-out property <bool> flash-record-button: true; // nút record nhấp nháy khi đang record
+        in-out property <string> video-decoder: "cpu"; // cách giải mã video preview: "cpu", "cuda", "vaapi"
+        in property <bool> has-nvidia; // máy có card NVIDIA không
+        in-out property <bool> auto-check-updates: false; // chỉ lưu, chức năng kiểm tra bản mới chưa làm
+        // Giá trị đang sửa trong hộp Preferences, chỉ áp dụng khi bấm Apply
+        property <string> draft-key;
+        property <bool> draft-pause;
+        property <bool> draft-flash;
+        property <int> draft-decoder; // 0 = CPU, 1 = CUDA, 2 = VAAPI
+        property <bool> draft-update;
+        property <bool> key-waiting; // đang chờ người dùng bấm phím mới
+        pure callback key-name(string) -> string; // phím -> tên hiển thị (Rust làm)
+        callback prefs-apply(string, bool, bool, string, bool); // phím, pause video, nhấp nháy, decoder, auto update: Rust lưu ra file
+        in property <string> app-version;
+        callback open-link(string);
 
         // Có hộp thoại nào đang mở không (để khóa phím tắt và menu)
-        property <bool> dialog-open: root.add-dialog-open || root.edit-dialog-open || root.delete-dialog-open || root.record-dialog-open || root.confirm-dialog-open || root.error-dialog-open || root.color-dialog-open || root.name-dialog-open || root.font-dialog-open || root.delete-character-dialog-open || root.audio-dialog-open;
+        property <bool> dialog-open: root.add-dialog-open || root.edit-dialog-open || root.delete-dialog-open || root.record-dialog-open || root.confirm-dialog-open || root.error-dialog-open || root.color-dialog-open || root.name-dialog-open || root.font-dialog-open || root.delete-character-dialog-open || root.audio-dialog-open || root.about-dialog-open || root.prefs-dialog-open;
         changed confirm-dialog-open => { if (!root.confirm-dialog-open) { keys.focus(); } }
         changed error-dialog-open => { if (!root.error-dialog-open) { keys.focus(); } }
+        changed about-dialog-open => { if (!root.about-dialog-open) { keys.focus(); } }
+        changed prefs-dialog-open => { if (!root.prefs-dialog-open) { keys.focus(); } }
 
         function ask-open() {
             // Đang trống thì khỏi hỏi
@@ -679,12 +714,28 @@ slint::slint! {
                     activated => { root.do-redo(); }
                 }
                 MenuSeparator { }
-                MenuItem { title: "Preferences"; enabled: false; }
+                MenuItem {
+                    title: "Preferences";
+                    enabled: !root.dialog-open && !root.recording;
+                    activated => {
+                        root.draft-key = root.record-button-key;
+                        root.draft-pause = root.pause-video-recording;
+                        root.draft-flash = root.flash-record-button;
+                        root.draft-decoder = root.video-decoder == "cuda" ? 1 : root.video-decoder == "vaapi" ? 2 : 0;
+                        root.draft-update = root.auto-check-updates;
+                        root.key-waiting = false;
+                        root.prefs-dialog-open = true;
+                    }
+                }
             }
             Menu {
                 title: "About";
                 MenuItem { title: "Check for updates"; enabled: false; }
-                MenuItem { title: "About FastKaraMaker"; enabled: false; }
+                MenuItem {
+                    title: "About FastKaraMaker";
+                    enabled: !root.dialog-open && !root.recording;
+                    activated => { root.about-dialog-open = true; }
+                }
             }
         }
 
@@ -778,11 +829,22 @@ slint::slint! {
         // Bọc toàn bộ giao diện để bắt phím Space ở mọi nơi
         keys := FocusScope {
             capture-key-pressed(event) => {
+                // Hộp Preferences đang chờ phím mới: bỏ qua Shift/Ctrl/Alt, Esc là hủy
+                if (root.key-waiting) {
+                    if (event.text == Key.Shift || event.text == Key.Control || event.text == Key.Alt || event.text == Key.Meta) {
+                        return accept;
+                    }
+                    if (event.text != Key.Escape) {
+                        root.draft-key = event.text;
+                    }
+                    root.key-waiting = false;
+                    return accept;
+                }
                 if (event.modifiers.control && event.modifiers.shift && (event.text == "z" || event.text == "Z") && !root.dialog-open && !root.recording) {
                     root.do-redo();
                     return accept;
                 }
-                if (event.text == " " && !root.dialog-open) {
+                if (event.text == root.record-button-key && !root.dialog-open) {
                     if (root.recording) {
                         root.record-key(true);
                     } else if (root.has-music) {
@@ -802,7 +864,7 @@ slint::slint! {
             }
 
             capture-key-released(event) => {
-                if (event.text == " " && root.recording) {
+                if (event.text == root.record-button-key && root.recording) {
                     if (root.record-key(false)) {
                         root.commit("");
                     }
@@ -1198,7 +1260,7 @@ slint::slint! {
                             height: 14px;
                             border-radius: 7px;
                             background: #ff0000;
-                            opacity: root.recording && Math.mod(animation-tick(), 1s) > 500ms ? 0 : 1;
+                            opacity: root.recording && root.flash-record-button && Math.mod(animation-tick(), 1s) > 500ms ? 0 : 1;
                         }
                         rec-text := Text {
                             x: 32px;
@@ -1451,7 +1513,7 @@ slint::slint! {
                 spacing: 12px;
 
                 Text {
-                    text: "Record mode (Hold Space to time lyrics)";
+                    text: "Record mode (Hold " + root.key-name(root.record-button-key) + " to time lyrics)";
                     font-size: 16px;
                     font-weight: 700;
                     color: Palette.foreground;
@@ -1572,6 +1634,227 @@ slint::slint! {
             }
         }
 
+        // ===== Preferences =====
+        ModalDialog {
+            open: root.prefs-dialog-open;
+            width: root.width;
+            height: root.height;
+            dialog-width: 520px;
+            dialog-height: 340px;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Record lyrics button:";
+                        color: Palette.foreground;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: root.key-waiting ? "Press a key..." : root.key-name(root.draft-key);
+                        clicked => {
+                            root.key-waiting = true;
+                            keys.focus();
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Pause the imported video while recording:";
+                        color: Palette.foreground;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    CheckBox { checked <=> root.draft-pause; }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Flashing recording button while recording:";
+                        color: Palette.foreground;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    CheckBox { checked <=> root.draft-flash; }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Video preview decoder:";
+                        color: Palette.foreground;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    ComboBox {
+                        model: [
+                            "CPU (default, most stable)",
+                            root.has-nvidia ? "NVIDIA GPU (CUDA)" : "NVIDIA GPU (CUDA) - no NVIDIA GPU found",
+                            "VAAPI (AMD/Intel GPU)"
+                        ];
+                        current-index <=> root.draft-decoder;
+                        selected => {
+                            // Không có card NVIDIA thì không cho chọn CUDA
+                            if (root.draft-decoder == 1 && !root.has-nvidia) {
+                                root.draft-decoder = 0;
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Automatically check for updates on startup:";
+                        color: Palette.foreground;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    CheckBox { checked <=> root.draft-update; }
+                }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Button {
+                        text: "Apply";
+                        primary: true;
+                        clicked => {
+                            root.record-button-key = root.draft-key;
+                            root.pause-video-recording = root.draft-pause;
+                            root.flash-record-button = root.draft-flash;
+                            root.video-decoder = root.draft-decoder == 1 ? "cuda" : root.draft-decoder == 2 ? "vaapi" : "cpu";
+                            root.auto-check-updates = root.draft-update;
+                            root.key-waiting = false;
+                            root.prefs-dialog-open = false;
+                            root.prefs-apply(root.draft-key, root.draft-pause, root.draft-flash, root.video-decoder, root.auto-check-updates);
+                        }
+                    }
+                    Button {
+                        text: "Cancel";
+                        clicked => {
+                            root.key-waiting = false;
+                            root.prefs-dialog-open = false;
+                        }
+                    }
+                }
+            }
+        }
+        // ===== About =====
+        ModalDialog {
+            open: root.about-dialog-open;
+            width: root.width;
+            height: root.height;
+            dialog-width: 460px;
+            dialog-height: 640px;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 6px;
+
+                Image {
+                    source: @image-url("../assets/about-logo.png");
+                    image-fit: contain;
+                    height: 96px;
+                }
+                Text {
+                    text: "FastKaraMaker";
+                    font-size: 24px;
+                    font-weight: 700;
+                    color: Palette.foreground;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Version " + root.app-version;
+                    color: Palette.foreground;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "A tool for making karaoke lyrics timing and subtitle files";
+                    color: Palette.foreground;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "License: GPL-3.0-or-later";
+                    color: Palette.foreground;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Author: Trần Thanh Duy";
+                    color: Palette.foreground;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Logo Designer: Nguyễn Tr*** **";
+                    color: Palette.foreground;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "(He told me not to reveal his full name)";
+                    font-size: 12px;
+                    font-italic: true;
+                    color: Palette.foreground;
+                    opacity: 0.7;
+                    horizontal-alignment: center;
+                }
+                Rectangle { height: 25px; } // chừa khoảng trống trước phần third party
+                Text {
+                    text: "Uses FFmpeg (ffmpeg.org), licensed under the GPL";
+                    color: Palette.foreground;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Music note icon by PianistHere, CC BY-SA 4.0, recolored.";
+                    color: Palette.foreground;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Button {
+                        text: "License";
+                        clicked => { root.open-link("https://creativecommons.org/licenses/by-sa/4.0/"); }
+                    }
+                    Button {
+                        text: "Source";
+                        clicked => { root.open-link("https://commons.wikimedia.org/wiki/File:8thNote.svg"); }
+                    }
+                }
+                Text {
+                    text: "Person and Timer icons from Google Material Symbols, Apache License 2.0.";
+                    color: Palette.foreground;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Button {
+                        text: "License";
+                        clicked => { root.open-link("https://www.apache.org/licenses/LICENSE-2.0"); }
+                    }
+                    Button {
+                        text: "Source";
+                        clicked => { root.open-link("https://fonts.google.com/icons"); }
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    alignment: end;
+                    Button {
+                        text: "OK";
+                        primary: true;
+                        clicked => { root.about-dialog-open = false; }
+                    }
+                }
+            }
+        }
         // ===== Báo lỗi =====
         ModalDialog {
             open: root.error-dialog-open;
@@ -1779,6 +2062,9 @@ fn select_only(rows: &VecModel<LyricRow>, index: i32) {
 
 fn main() {
     let window = MainWindow::new().unwrap();
+    window.set_app_version(APP_VERSION.into());
+    preferences::setup(&window);
+    window.on_open_link(|url| open_url(&url));
     window.set_checker(checker_image());
 
     // Danh sách lyrics, ban đầu trống

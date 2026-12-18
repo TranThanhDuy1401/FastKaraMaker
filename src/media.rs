@@ -124,13 +124,22 @@ struct Decoder {
     start: f32,  // giây của khung đầu tiên
     taken: i64,  // đã lấy bao nhiêu khung
     ended: bool, // ffmpeg hết hình
+    kind: String, // cách giải mã đang dùng: "cpu", "cuda" hoặc "vaapi"
 }
 
 impl Decoder {
-    fn open(path: &Path, info: &VideoInfo, start: f32) -> Option<Decoder> {
+    fn open(path: &Path, info: &VideoInfo, start: f32, kind: &str) -> Option<Decoder> {
         let filter = format!("fps={},{}", info.fps, scale_to(MAX_SIDE, true));
+        // Giải mã bằng GPU: khung hình vẫn được ffmpeg tải về RAM, nên phần lọc phía sau không đổi
+        let hardware: &[&str] = match kind {
+            "cuda" => &["-hwaccel", "cuda"],
+            "vaapi" => &["-hwaccel", "vaapi"],
+            _ => &[],
+        };
         let mut child = Command::new("ffmpeg")
-            .args(["-v", "error", "-ss", &format!("{start:.3}"), "-i"])
+            .args(["-v", "error"])
+            .args(hardware)
+            .args(["-ss", &format!("{start:.3}"), "-i"])
             .arg(path)
             .args(["-an", "-sn", "-vf", &filter, "-pix_fmt", "rgba", "-f", "rawvideo", "-"])
             .stdin(Stdio::null())
@@ -147,7 +156,7 @@ impl Decoder {
                 break;
             }
         });
-        Some(Decoder { child, frames, start, taken: 0, ended: false })
+        Some(Decoder { child, frames, start, taken: 0, ended: false, kind: kind.to_string() })
     }
 }
 
@@ -165,6 +174,8 @@ struct Video {
     decoder: Option<Decoder>,
     opened: Option<Instant>, // lần mở ffmpeg gần nhất
     failed: bool,
+    pref: String, // cách giải mã Preferences đã chọn lần trước
+    hw_ok: bool, // false = GPU giải mã không được, tạm dùng CPU
 }
 
 #[derive(Default)]
@@ -178,7 +189,7 @@ struct State {
 
 impl State {
     fn set_video(&mut self, window: &MainWindow, path: PathBuf, info: Option<VideoInfo>) {
-        self.video = Some(Video { path, info, decoder: None, opened: None, failed: false });
+        self.video = Some(Video { path, info, decoder: None, opened: None, failed: false, pref: String::new(), hw_ok: true });
         window.set_video_frame(Image::default());
         window.set_has_video(true);
     }
@@ -243,24 +254,37 @@ fn tick(window: &MainWindow, s: &mut State) {
     if video.failed {
         return;
     }
+    // Preferences: đang record thì video đứng yên ở khung hiện tại
+    if window.get_recording() && window.get_pause_video_recording() {
+        return;
+    }
     let now = window.get_position().max(0.0);
     let fps = info.fps;
     let want = |d: &Decoder| ((now - d.start) * fps).floor() as i64; // khung số mấy đang cần hiện
 
-    // Chưa mở, tua lùi, hoặc tua tới xa (quá 2 giây) thì mở ffmpeg mới từ chỗ playhead
+    // Đổi cách giải mã trong Preferences thì thử lại GPU từ đầu
+    let pref = window.get_video_decoder().to_string();
+    if video.pref != pref {
+        video.pref = pref.clone();
+        video.hw_ok = true;
+    }
+    let kind = if video.hw_ok { pref.as_str() } else { "cpu" };
+
+    // Chưa mở, đổi cách giải mã, tua lùi, hoặc tua tới xa (quá 2 giây) thì mở ffmpeg mới từ chỗ playhead
     let restart = match &video.decoder {
         None => true,
-        Some(d) => d.taken - 1 > want(d) || (!d.ended && want(d) - d.taken > (fps * 2.0) as i64),
+        Some(d) => d.kind != kind || d.taken - 1 > want(d) || (!d.ended && want(d) - d.taken > (fps * 2.0) as i64),
     };
     if restart && video.opened.is_none_or(|t| t.elapsed() >= RESTART_GAP) {
         video.decoder = None; // tắt ffmpeg cũ trước
         video.opened = Some(Instant::now());
-        video.decoder = Decoder::open(&video.path, info, now);
+        video.decoder = Decoder::open(&video.path, info, now, kind);
         video.failed = video.decoder.is_none();
     }
 
     let Some(d) = &mut video.decoder else { return };
     let mut newest = None;
+    let mut hardware_failed = false;
     while !d.ended && d.taken <= want(d) {
         match d.frames.try_recv() {
             Ok(frame) => {
@@ -268,8 +292,17 @@ fn tick(window: &MainWindow, s: &mut State) {
                 newest = Some(frame);
             }
             Err(TryRecvError::Empty) => break,
-            Err(TryRecvError::Disconnected) => d.ended = true, // hết video: giữ khung cuối
+            Err(TryRecvError::Disconnected) => {
+                // GPU chưa ra được khung nào thì coi như GPU không giải mã được video này
+                hardware_failed = d.taken == 0 && d.kind != "cpu";
+                d.ended = true; // hết video: giữ khung cuối
+            }
         }
+    }
+    if hardware_failed {
+        video.hw_ok = false;
+        video.decoder = None; // nhịp sau mở lại bằng CPU
+        return;
     }
     if let Some(frame) = newest {
         window.set_video_frame(Image::from_rgba8(frame));
