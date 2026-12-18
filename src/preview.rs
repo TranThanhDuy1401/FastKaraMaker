@@ -525,6 +525,124 @@ fn draw(svg: &str, options: &usvg::Options, scale: f32) -> Option<tiny_skia::Pix
     Some(pixmap)
 }
 
+// ===== Record mode (giống nhánh `if self.record_mode` trong paint_scene của main.py) =====
+const REC_X: f32 = 60.0; // cách mép TRÁI video (pixel video)
+const REC_BOTTOM: [f32; 2] = [200.0, 100.0]; // cách mép DƯỚI video: [dòng trên, dòng dưới]
+const REC_STROKE: [&str; 3] = ["#ff0000", "#ffffff", "#006e1e"]; // viền: chưa record / đang record / đã record
+
+// Các phần của 1 dòng lúc record: (chữ đứng trước, chữ này, trạng thái 0 = chưa, 1 = đang, 2 = xong)
+// Trả về cả câu ghép lại và danh sách phần. `current` là chữ đang record (None = chưa chữ nào)
+fn record_pieces(row: &LyricRow, by_word: bool, current: Option<usize>) -> (String, Vec<(String, String, u8)>) {
+    // (chữ, có phải chữ cuối của một từ không)
+    let mut units: Vec<(String, bool)> = Vec::new();
+    if by_word {
+        for word in row.raw.split_whitespace() {
+            let parts: Vec<&str> = word.split('/').filter(|p| !p.is_empty()).collect();
+            for (k, part) in parts.iter().enumerate() {
+                units.push((part.to_string(), k + 1 == parts.len()));
+            }
+        }
+    }
+    if units.is_empty() {
+        units.push((row.line.to_string(), true)); // Line by line: cả câu là 1 phần
+    }
+    let mut full = String::new();
+    let mut pieces = Vec::new();
+    for (n, (text, ends_word)) in units.iter().enumerate() {
+        let state = match current {
+            Some(c) if n < c => 2,
+            Some(c) if n == c => 1,
+            _ => 0,
+        };
+        pieces.push((full.clone(), text.clone(), state));
+        full.push_str(text);
+        if *ends_word && n + 1 < units.len() {
+            full.push(' ');
+        }
+    }
+    (full, pieces)
+}
+
+// Chữ trắng, viền dày 4 (2 mỗi bên) màu `stroke`
+fn record_text(font: &str, text: &str, stroke: &str) -> String {
+    let text = escape(text);
+    format!(
+        r##"<text xml:space="preserve" {font} fill="none" stroke="{stroke}" stroke-width="4" stroke-linejoin="round">{text}</text><text xml:space="preserve" {font} fill="#ffffff">{text}</text>"##
+    )
+}
+
+// Một dòng lúc record. `slot` 0 là dòng trên, 1 là dòng dưới
+fn record_slot(data: &Value, character: &str, row: &LyricRow, slot: usize, by_word: bool, current: Option<usize>, video_h: f32, fonts: &mut Fonts) -> Option<Slot> {
+    let (text, pieces) = record_pieces(row, by_word, current);
+    if text.is_empty() {
+        return None;
+    }
+    // Chỉ cỡ chữ lấy theo character của dòng, font và màu cố định
+    let size = settings_of(data, character)?["size"].as_i64().unwrap_or(32).max(1) as f32;
+    let font = font_attrs("Noto Sans", size, true, false);
+    let text_width = fonts.width(&font, &text);
+    let (pad_x, pad_y) = (size * 0.5 + 2.0, 2.0);
+    let (origin_x, origin_y) = (pad_x, size * 1.4 + pad_y);
+    let (width, height) = (text_width + 2.0 * pad_x, size * 2.0 + 2.0 * pad_y);
+
+    // Vùng của từng trạng thái: từ đầu chữ trước tới cuối chữ này
+    let mut clips = [String::new(), String::new(), String::new()];
+    for (n, (prefix, piece, state)) in pieces.iter().enumerate() {
+        if *state == 0 {
+            continue;
+        }
+        let left = if prefix.is_empty() { -1000.0 } else { fonts.width(&font, prefix) };
+        let right = if n + 1 == pieces.len() { 1_000_000.0 } else { fonts.width(&font, &format!("{prefix}{piece}")) };
+        clips[*state as usize].push_str(&format!(r#"<rect x="{left}" y="-1000" width="{}" height="2000"/>"#, right - left));
+    }
+    // Lớp dưới: cả câu viền đỏ. Lớp trên: chỉ phần đang record (viền trắng) và đã record (viền xanh)
+    let mut over = String::new();
+    for state in [1, 2] {
+        if !clips[state].is_empty() {
+            over.push_str(&format!(
+                r#"<clipPath id="c{state}">{}</clipPath><g clip-path="url(#c{state})">{}</g>"#,
+                clips[state],
+                record_text(&font, &text, REC_STROKE[state])
+            ));
+        }
+    }
+    let wrap = |inner: String| {
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"><g transform="translate({origin_x} {origin_y})">{inner}</g></svg>"#)
+    };
+    let svg = [wrap(record_text(&font, &text, REC_STROKE[0])), wrap(over)];
+    Some(Slot {
+        svg,
+        x: REC_X - origin_x,
+        y: video_h - REC_BOTTOM[slot] - origin_y,
+        width,
+        height,
+        clip_x: 0.0,
+        clip_width: width, // lớp trên hiện nguyên, phần nào lộ ra đã cắt bằng clipPath trong SVG
+        alpha: 1.0,
+        left: REC_X,
+        right: REC_X + text_width,
+        text_cy: 0.0,
+        ci: None,
+    })
+}
+
+// Lúc record chỉ có 2 dòng: dòng đang record và dòng kế (giống refresh_preview_text của main.py)
+fn record_scene(data: &Value, rows: &VecModel<LyricRow>, view: (usize, Option<usize>, bool), video_h: f32, fonts: &mut Fonts) -> [Option<Slot>; 2] {
+    let (first, current, by_word) = view;
+    let mut slots = [None, None];
+    let mut character = String::new();
+    for (i, row) in rows.iter().enumerate().take(first + 2) {
+        if !row.character.is_empty() {
+            character = row.character.to_string(); // character giữ cho tới khi đổi
+        }
+        if i >= first {
+            let k = i - first;
+            slots[k] = record_slot(data, &character, &row, k, by_word, if k == 0 { current } else { None }, video_h, fonts);
+        }
+    }
+    slots
+}
+
 // ===== Phần 3: gom dữ liệu từ app =====
 // Ghép mỗi dòng lyrics với các khối của nó trên timeline
 fn collect(rows: &VecModel<LyricRow>, timeline: &Timeline) -> Vec<Line> {
@@ -584,10 +702,18 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
     let timer = slint::Timer::default();
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(16), move || {
         let Some(window) = weak.upgrade() else { return };
-        let lines = collect(&rows, &timeline);
-        let now = window.get_position(); // vị trí playhead (giây)
-        let frame = settings.with_data(|data| scene(data, &lines, now, &mut fonts, &mut pics));
-        let Scene { slots, marks } = frame;
+        // Đang record: chỉ vẽ 2 dòng record, không có chấm countdown hay character indicator
+        let (slots, marks) = if window.get_recording() {
+            let view = timeline.record_view();
+            let video_h = window.get_video_res_height() as f32;
+            let slots = settings.with_data(|data| record_scene(data, &rows, view, video_h, &mut fonts));
+            (slots, Vec::new())
+        } else {
+            let lines = collect(&rows, &timeline);
+            let now = window.get_position(); // vị trí playhead (giây)
+            let Scene { slots, marks } = settings.with_data(|data| scene(data, &lines, now, &mut fonts, &mut pics));
+            (slots, marks)
+        };
         // 1 pixel của video bằng bao nhiêu pixel trên màn hình
         let scale = window.get_preview_width() * window.window().scale_factor() / window.get_video_res_width() as f32;
         if scale <= 0.0 {

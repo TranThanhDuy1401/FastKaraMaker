@@ -637,7 +637,7 @@ slint::slint! {
                         activated => { root.import-video(); }
                     }
                     MenuItem {
-                        title: "Import Image File";
+                        title: "Import Background Image File";
                         enabled: !root.dialog-open && !root.recording;
                         activated => { root.import-image(); }
                     }
@@ -652,7 +652,7 @@ slint::slint! {
                         activated => { root.remove-video(); }
                     }
                     MenuItem {
-                        title: "Remove Image File";
+                        title: "Remove Background Image File";
                         enabled: root.has-image && !root.dialog-open && !root.recording;
                         activated => { root.remove-image(); }
                     }

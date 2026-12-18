@@ -440,6 +440,13 @@ pub struct BlockState {
 pub struct Timeline(Rc<RefCell<State>>);
 
 impl Timeline {
+    // Cho preview biết đang record tới đâu: (dòng đang record, chữ đang record trong dòng, có phải Word by word)
+    pub fn record_view(&self) -> (usize, Option<usize>, bool) {
+        let s = self.0.borrow();
+        let current = (s.unit + s.holding as usize).checked_sub(1);
+        (s.rec_row, current, s.by_word)
+    }
+
     pub fn music_path(&self) -> Option<PathBuf> {
         let s = self.0.borrow();
         let path = s.audio.as_ref().map(|a| a.path.clone()).or_else(|| s.missing_music.clone())?;

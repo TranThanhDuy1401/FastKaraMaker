@@ -386,7 +386,7 @@ pub fn setup(window: &MainWindow, timeline: Timeline) -> Media {
     });
     window.on_import_image({
         let (weak, busy, inbox) = (window.as_weak(), busy.clone(), inbox.clone());
-        move || pick(&weak, &busy, &inbox, "Import image file", IMAGE_FILES, load_image)
+        move || pick(&weak, &busy, &inbox, "Import background image file", IMAGE_FILES, load_image)
     });
     window.on_import_logo({
         let (weak, busy, inbox) = (window.as_weak(), busy.clone(), inbox.clone());
@@ -412,7 +412,10 @@ pub fn setup(window: &MainWindow, timeline: Timeline) -> Media {
                         }
                         window.invoke_commit("".into());
                     }
-                    Loaded::Picture(..) => show_error(&window, "Can't open this image.".into()),
+                    Loaded::Picture(kind, ..) => {
+                        let what = if kind == Kind::Image { "background image" } else { "logo image" };
+                        show_error(&window, format!("Can't open this {what}."))
+                    }
                     Loaded::Video(path, None) => {
                         show_error(&window, format!("Can't play this video:\n{}", path.display()))
                     }
