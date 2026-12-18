@@ -1,4 +1,5 @@
 // Menu File: New, Open, Close, Save, Save as. File .fkp cùng định dạng với bản Python
+use crate::media::{Media, MediaState};
 use crate::settings::Settings;
 use crate::timeline::Timeline;
 use crate::{LyricRow, MainWindow};
@@ -14,7 +15,8 @@ use std::{fs, thread};
 
 // Gom toàn bộ project thành JSON
 // `opened` là nội dung file đã mở: phần nào bản Rust chưa hỗ trợ thì giữ nguyên
-fn to_json(rows: &VecModel<LyricRow>, timeline: &Timeline, opened: &Opened, settings: &Settings) -> Value {
+fn to_json(rows: &VecModel<LyricRow>, timeline: &Timeline, opened: &Opened, settings: &Settings, media: &MediaState) -> Value {
+    let path = |p: &Option<PathBuf>| p.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let lyrics: Vec<String> = rows.iter().map(|r| r.raw.to_string()).collect();
     let meta: Vec<Value> = rows
         .iter()
@@ -30,6 +32,9 @@ fn to_json(rows: &VecModel<LyricRow>, timeline: &Timeline, opened: &Opened, sett
     let new = json!({
         "version": 1,
         "music": timeline.music_path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+        "video": path(&media.video), // "" = project không có video
+        "image": path(&media.image), // "" = không có ảnh nền
+        "logo": path(&media.logo),
         "lyrics": lyrics,
         "line_meta": meta,
         "blocks": timeline.blocks(rows), // mỗi khối: [chữ, bắt đầu, kết thúc, dòng số mấy]
@@ -95,7 +100,7 @@ impl Doc {
     }
 }
 
-pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeline, settings: Settings) -> Doc {
+pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeline, settings: Settings, media: Media) -> Doc {
     let current: Current = Rc::default();
     let opened: Rc<RefCell<Opened>> = Rc::default();
 
@@ -104,7 +109,8 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
         let (rows, timeline, current) = (rows.clone(), timeline.clone(), current.clone());
         let opened = opened.clone();
         let settings = settings.clone();
-        move |window, path| match write(&path, &to_json(&rows, &timeline, &opened.borrow(), &settings)) {
+        let media = media.clone();
+        move |window, path| match write(&path, &to_json(&rows, &timeline, &opened.borrow(), &settings, &media.state())) {
             Ok(()) => set_current(window, &current, Some(path)),
             Err(e) => show_error(window, format!("Cannot save {}:\n{e}", path.display())),
         }
@@ -191,6 +197,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
         let (rows, timeline) = (rows.clone(), timeline.clone());
         let (current, opened) = (current.clone(), opened.clone());
         let settings = settings.clone();
+        let media = media.clone();
         move |path| {
             let Some(window) = weak.upgrade() else { return false };
             let path = PathBuf::from(path.as_str());
@@ -218,12 +225,14 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             }
             let blocks = serde_json::from_value(data["blocks"].clone()).unwrap_or_default();
             let music = data["music"].as_str().filter(|m| !m.is_empty()).map(PathBuf::from);
+            let mut errors = Vec::new();
             if !timeline.load(&window, &rows, blocks, music.clone()) {
                 let name = music.unwrap_or_default();
-                show_error(
-                    &window,
-                    format!("Cannot open the music file:\n{}\nClick the note icon to choose it again.", name.display()),
-                );
+                errors.push(format!("Cannot open the music file:\n{}\nClick the note icon to choose it again.", name.display()));
+            }
+            errors.extend(media.restore(&window, &MediaState::from_project(&data)));
+            if !errors.is_empty() {
+                show_error(&window, errors.join("\n\n"));
             }
             settings.load(&window, &data);
             *opened.borrow_mut() = Opened { data, meta };
@@ -241,6 +250,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             window.set_recording(false);
             rows.set_vec(Vec::new());
             timeline.clear(&window);
+            media.clear(&window);
             settings.load(&window, &Value::Null);
             set_current(&window, &current, None);
             *opened.borrow_mut() = Opened::default();

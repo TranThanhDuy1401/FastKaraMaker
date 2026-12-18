@@ -1,5 +1,5 @@
 // Bảng Settings. Giá trị được giữ ở dạng JSON, cùng tên khóa với bản Python
-use crate::{LyricRow, MainWindow, Setting};
+use crate::{Layer, LyricRow, MainWindow, Setting};
 use serde_json::{json, Value};
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::{cell::RefCell, process::Command, rc::Rc, thread};
@@ -79,15 +79,38 @@ char.ci_type|Type|3|0|Default;Custom Image
 char.ci_align|Alignment|3|0|Left;Right
 char.ci_image|Image|5|\"\"";
 
+// Tab Video / Image / Logo Image: 3 lớp dùng chung bảng này (@ = tên lớp). Dòng "lock.@" chỉ là nút tạm, không lưu vào project
+const LAYER: &str = "
+|Position|0
+layers.@.x|X|1|960|-10000|10000
+layers.@.y|Y|1|540|-10000|10000
+|Scale|0
+layers.@.scale_x|Scale X (%)|1|100|1|500
+layers.@.scale_y|Scale Y (%)|1|100|1|500
+lock.@|Lock ratio|2|false
+|Transparency|0
+layers.@.opacity|Transparency (%)|1|100|0|100";
+
+const LAYERS: [&str; 3] = ["video", "image", "logo"];
+
+// Đi theo đường "a.b" trong JSON, thiếu thì tạo
+fn walk<'a>(mut v: &'a mut Value, path: &str) -> &'a mut Value {
+    for key in path.split('.') {
+        v = &mut v[key];
+    }
+    v
+}
+
 fn specs(tab: i32) -> Vec<Vec<String>> {
     let text = match tab {
         0 => BASIC.to_string(),
         1 => TEXT.to_string(),
-        _ => format!(
+        2 => format!(
             "\n|Countdown Signal - Line 1|0\nadvanced.cd_x|X|1|130|0|10000\nadvanced.cd_y|Y|1|770|0|10000{}\n|Countdown Signal - Line 2|0\nadvanced.cd2_x|X offset|1|30|-5000|5000\nadvanced.cd2_y|Y offset|1|0|-5000|5000{}{OTHER}",
             COUNTDOWN.replace('@', "cd"),
             COUNTDOWN.replace('@', "cd2")
         ),
+        n => LAYER.replace('@', LAYERS[(n - 3).clamp(0, 2) as usize]),
     };
     text.lines().filter(|l| !l.is_empty()).map(|l| l.split('|').map(String::from).collect()).collect()
 }
@@ -102,16 +125,27 @@ fn fill_defaults(data: &mut Value) {
         data["characters"] = json!([{ "name": "Default", "settings": {} }]);
         data["current_character"] = "Default".into();
     }
-    for spec in (0..3).flat_map(specs).filter(|s| s[2] != "0") {
+    for spec in (0..6).flat_map(specs).filter(|s| s[2] != "0" && !s[0].starts_with("lock.")) {
         let (group, key) = spec[0].split_once('.').unwrap();
+        let mut default = default_of(&spec);
+        if group == "layers" {
+            // X / Y mặc định nằm giữa khung theo độ phân giải
+            let res = |k: &str, d: i64| data["basic"][k].as_i64().unwrap_or(d);
+            if key.ends_with(".x") {
+                default = (res("res_w", 1920) / 2).into();
+            } else if key.ends_with(".y") {
+                default = (res("res_h", 1080) / 2).into();
+            }
+        }
         let targets: Vec<&mut Value> = if group == "char" {
             data["characters"].as_array_mut().unwrap().iter_mut().map(|c| &mut c["settings"]).collect()
         } else {
             vec![&mut data[group]]
         };
         for t in targets {
-            if t[key].is_null() {
-                t[key] = default_of(&spec);
+            let t = walk(t, key);
+            if t.is_null() {
+                *t = default.clone();
             }
         }
     }
@@ -127,6 +161,8 @@ struct State {
     tab: i32,
     fonts: Vec<SharedString>,
     items: Rc<VecModel<Setting>>,
+    lock: [bool; 3],  // ô "Lock ratio" của từng lớp (không lưu vào project)
+    ratio: [f64; 3],  // scale Y / scale X lúc khóa
 }
 
 impl State {
@@ -140,10 +176,17 @@ impl State {
         let (group, key) = path.split_once('.').unwrap();
         if group == "char" {
             let i = self.current();
-            &mut self.data["characters"][i]["settings"][key]
+            walk(&mut self.data["characters"][i]["settings"], key)
         } else {
-            &mut self.data[group][key]
+            walk(&mut self.data[group], key)
         }
+    }
+
+    // Nhớ tỉ lệ scale của lớp n (dùng khi Lock ratio đang bật)
+    fn remember(&mut self, n: usize) {
+        let l = &self.data["layers"][LAYERS[n]];
+        let (x, y) = (l["scale_x"].as_f64().unwrap_or(100.0), l["scale_y"].as_f64().unwrap_or(100.0));
+        self.ratio[n] = y / x.max(1.0);
     }
 
     fn item(&mut self, spec: &[String]) -> Setting {
@@ -151,7 +194,10 @@ impl State {
         if item.kind == 0 {
             return item;
         }
-        let v = self.slot(&spec[0]).clone();
+        let v = match spec[0].strip_prefix("lock.") {
+            Some(name) => Value::Bool(self.lock[LAYERS.iter().position(|l| *l == name).unwrap()]),
+            None => self.slot(&spec[0]).clone(),
+        };
         item.value = v.as_i64().unwrap_or(v.as_bool().unwrap_or(false) as i64) as i32;
         match item.kind {
             1 => (item.min, item.max) = (spec[4].parse().unwrap(), spec[5].parse().unwrap()),
@@ -185,6 +231,16 @@ impl State {
             }
         };
         window.set_preview_fill(fill);
+        // Vị trí, kích thước, độ mờ của video / ảnh / logo trên preview
+        let layers: Vec<Layer> = LAYERS
+            .iter()
+            .map(|name| {
+                let l = &self.data["layers"][*name];
+                let get = |k: &str, d: i64| l[k].as_i64().unwrap_or(d) as i32;
+                Layer { x: get("x", 960), y: get("y", 540), scale_x: get("scale_x", 100), scale_y: get("scale_y", 100), opacity: get("opacity", 100) }
+            })
+            .collect();
+        window.set_layers(ModelRc::new(VecModel::from(layers)));
     }
 
     // Dựng lại cả bảng (đổi tab, đổi character, mở project)
@@ -200,7 +256,41 @@ impl State {
 
     fn set(&mut self, window: &MainWindow, index: usize, value: Value) {
         let spec = specs(self.tab).swap_remove(index);
+        if let Some(name) = spec[0].strip_prefix("lock.") {
+            let n = LAYERS.iter().position(|l| *l == name).unwrap();
+            self.lock[n] = value == true;
+            self.remember(n);
+            let item = self.item(&spec);
+            self.items.set_row_data(index, item);
+            return;
+        }
+        let before = self.slot(&spec[0]).clone();
         *self.slot(&spec[0]) = value;
+        // Đổi độ phân giải: lớp nào đang nằm giữa thì vẫn nằm giữa
+        for (path, axis) in [("basic.res_w", "x"), ("basic.res_h", "y")] {
+            if spec[0] == path {
+                let old = before.as_i64().unwrap_or(0);
+                let new = self.data["basic"][&path[6..]].as_i64().unwrap_or(0);
+                for name in LAYERS {
+                    let t = &mut self.data["layers"][name][axis];
+                    if t.as_i64() == Some(old / 2) {
+                        *t = (new / 2).into();
+                    }
+                }
+            }
+        }
+        // Lock ratio đang bật: đổi 1 ô scale thì ô kia đổi theo
+        if let Some((name, key)) = spec[0].strip_prefix("layers.").and_then(|r| r.split_once('.')) {
+            let n = LAYERS.iter().position(|l| *l == name).unwrap();
+            if self.lock[n] && (key == "scale_x" || key == "scale_y") {
+                let (from, to, factor) = if key == "scale_x" { ("scale_x", "scale_y", self.ratio[n]) } else { ("scale_y", "scale_x", 1.0 / self.ratio[n]) };
+                let v = self.data["layers"][name][from].as_f64().unwrap_or(100.0);
+                let keep = v.min(500.0 / factor).round().max(1.0);
+                let other = (v * factor).round().clamp(1.0, 500.0);
+                self.data["layers"][name][from] = (keep as i64).into();
+                self.data["layers"][name][to] = (other as i64).into();
+            }
+        }
         // Đổi kiểu căn lề thì đặt lại X của 2 line, giống main.py
         if spec[0] == "basic.align_mode" {
             let width = self.data["basic"]["res_w"].as_i64().unwrap_or(1920);
@@ -217,7 +307,7 @@ impl State {
             let new = self.item(spec);
             let old = self.items.row_data(i).unwrap();
             // Chỉ cập nhật dòng vừa đổi, để ô đang gõ không bị mất focus
-            if i == index || old.enabled != new.enabled {
+            if i == index || old.enabled != new.enabled || old.value != new.value {
                 self.items.set_row_data(i, new);
             }
         }
@@ -245,6 +335,7 @@ impl Settings {
         let s = &mut *self.0.borrow_mut();
         if s.data != data {
             s.data = data;
+            (0..3).for_each(|n| s.remember(n));
             s.rebuild(window);
         }
     }
@@ -253,10 +344,11 @@ impl Settings {
     pub fn load(&self, window: &MainWindow, project: &Value) {
         let s = &mut *self.0.borrow_mut();
         s.data = json!({});
-        for key in ["basic", "advanced", "stroke_fx", "characters", "current_character"] {
+        for key in ["basic", "advanced", "stroke_fx", "layers", "characters", "current_character"] {
             s.data[key] = project[key].clone();
         }
         fill_defaults(&mut s.data);
+        (0..3).for_each(|n| s.remember(n));
         s.rebuild(window);
     }
 }
@@ -269,7 +361,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>) -> Settings {
 
     let items = Rc::new(VecModel::default());
     window.set_settings_items(ModelRc::from(items.clone()));
-    let settings = Settings(Rc::new(RefCell::new(State { data: Value::Null, tab: 0, fonts, items })));
+    let settings = Settings(Rc::new(RefCell::new(State { data: Value::Null, tab: 0, fonts, items, lock: [false; 3], ratio: [1.0; 3] })));
     settings.load(window, &Value::Null);
 
     window.on_color_hex(|c| format!("#{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue()).into());

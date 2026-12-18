@@ -1,4 +1,5 @@
 // Undo / Redo: chụp lại trạng thái project sau mỗi thao tác (giống take_snapshot bên Python)
+use crate::media::{Media, MediaState};
 use crate::project::{Doc, Opened};
 use crate::settings::Settings;
 use crate::timeline::{BlockState, Timeline};
@@ -20,6 +21,7 @@ struct Snapshot {
     music: Option<PathBuf>,
     settings: Value,
     project: (Option<PathBuf>, Opened), // file .fkp đang làm việc
+    media: MediaState, // video, ảnh nền, logo
 }
 
 impl Snapshot {
@@ -33,6 +35,7 @@ impl Snapshot {
         self.rows == other.rows
             && self.blocks == other.blocks
             && self.music == other.music
+            && self.media == other.media
             && content(&self.settings) == content(&other.settings)
     }
 }
@@ -42,6 +45,7 @@ struct App {
     timeline: Timeline,
     settings: Settings,
     doc: Doc,
+    media: Media,
 }
 
 impl App {
@@ -52,6 +56,7 @@ impl App {
             music: self.timeline.music_path(),
             settings: self.settings.with_data(Value::clone),
             project: self.doc.get(),
+            media: self.media.state(),
         }
     }
 
@@ -75,6 +80,7 @@ impl App {
         self.settings.restore(window, snap.settings.clone());
         self.timeline.restore(window, &snap.blocks, snap.music.clone());
         self.doc.set(window, snap.project.clone());
+        let _ = self.media.restore(window, &snap.media);
     }
 }
 
@@ -119,8 +125,8 @@ impl History {
     }
 }
 
-pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeline, settings: Settings, doc: Doc) {
-    let app = Rc::new(App { rows, timeline, settings, doc });
+pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeline, settings: Settings, doc: Doc, media: Media) {
+    let app = Rc::new(App { rows, timeline, settings, doc, media });
     let history = Rc::new(RefCell::new(History { last: app.take(), undo: Vec::new(), redo: Vec::new(), merge: None }));
 
     window.on_commit({

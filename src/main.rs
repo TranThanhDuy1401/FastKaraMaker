@@ -3,6 +3,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 mod history;
+mod media;
 mod preview;
 mod project;
 mod settings;
@@ -161,6 +162,26 @@ slint::slint! {
     // gap: khoảng trống (giây) tới chữ kế tiếp trong cùng dòng
     export struct TimelineBlock { text: string, start: float, end: float, lane: int, gap: float }
     export struct RulerTick { time: float, label: string }
+
+    // Vị trí (tâm), scale (%) và độ mờ (%) của video / ảnh / logo, số đo tính theo pixel của video
+    export struct Layer { x: int, y: int, scale-x: int, scale-y: int, opacity: int }
+
+    // Hình vừa khung (giữ tỉ lệ) rồi mới áp scale X/Y và vị trí, giống draw_layer bên Python
+    component LayerImage inherits Image {
+        in property <length> box-width;
+        in property <length> box-height;
+        in property <length> unit; // 1 pixel của video bằng bao nhiêu pixel trên màn hình
+        in property <Layer> layer;
+        property <float> fit: self.source.width > 0 && self.source.height > 0
+            ? min(self.box-width / (self.source.width * 1px), self.box-height / (self.source.height * 1px))
+            : 0;
+        image-fit: fill;
+        width: self.source.width * 1px * self.fit * self.layer.scale-x / 100;
+        height: self.source.height * 1px * self.fit * self.layer.scale-y / 100;
+        x: self.layer.x * self.unit - self.width / 2;
+        y: self.layer.y * self.unit - self.height / 2;
+        opacity: self.layer.opacity / 100;
+    }
 
     component Timeline inherits Rectangle {
         in property <[TimelineBlock]> blocks;
@@ -517,6 +538,30 @@ slint::slint! {
         callback clear-project();
         callback open-project();
         callback open-picked(string) -> bool;
+
+        // Import: video, ảnh nền, logo (Rust đưa hình vào các property này)
+        in property <image> video-frame;
+        in property <image> still-image;
+        in property <image> logo-image;
+        in property <bool> has-video;
+        in property <bool> has-image;
+        in property <bool> has-logo;
+        in property <[Layer]> layers;
+        // Hết file thì tab của lớp đó tắt, đang đứng ở tab đó thì về Basic
+        changed has-video => { if (!root.has-video && root.settings-tab == 3) { root.tab-picked(0); } }
+        changed has-image => { if (!root.has-image && root.settings-tab == 4) { root.tab-picked(0); } }
+        changed has-logo => { if (!root.has-logo && root.settings-tab == 5) { root.tab-picked(0); } }
+        callback import-video();
+        callback import-image();
+        callback import-logo();
+        callback remove-video();
+        callback remove-image();
+        callback remove-logo();
+        callback media-ready(); // thread phụ đã đọc xong 1 file
+        // Import video xong thì hỏi dùng audio nào: 0 = giữ nhạc hiện tại, 1 = từ video, 2 = file khác, -1 = Cancel
+        in-out property <bool> audio-dialog-open: false;
+        callback audio-chosen(int);
+        changed audio-dialog-open => { if (!root.audio-dialog-open) { keys.focus(); } }
         property <bool> confirm-open; // đang hỏi cho Open (true) hay New / Close (false)
         in-out property <bool> confirm-dialog-open: false;
         property <string> confirm-title;
@@ -524,7 +569,7 @@ slint::slint! {
         in property <string> error-message;
 
         // Có hộp thoại nào đang mở không (để khóa phím tắt và menu)
-        property <bool> dialog-open: root.add-dialog-open || root.edit-dialog-open || root.delete-dialog-open || root.record-dialog-open || root.confirm-dialog-open || root.error-dialog-open || root.color-dialog-open || root.name-dialog-open || root.font-dialog-open || root.delete-character-dialog-open;
+        property <bool> dialog-open: root.add-dialog-open || root.edit-dialog-open || root.delete-dialog-open || root.record-dialog-open || root.confirm-dialog-open || root.error-dialog-open || root.color-dialog-open || root.name-dialog-open || root.font-dialog-open || root.delete-character-dialog-open || root.audio-dialog-open;
         changed confirm-dialog-open => { if (!root.confirm-dialog-open) { keys.focus(); } }
         changed error-dialog-open => { if (!root.error-dialog-open) { keys.focus(); } }
 
@@ -579,7 +624,44 @@ slint::slint! {
                     activated => { root.save-project-as(); }
                 }
                 MenuSeparator { }
-                MenuItem { title: "Import"; enabled: false; }
+                Menu {
+                    title: "Import";
+                    MenuItem {
+                        title: "Import Music File";
+                        enabled: !root.dialog-open && !root.recording;
+                        activated => { root.open-music(); }
+                    }
+                    MenuItem {
+                        title: "Import Video File";
+                        enabled: !root.dialog-open && !root.recording;
+                        activated => { root.import-video(); }
+                    }
+                    MenuItem {
+                        title: "Import Image File";
+                        enabled: !root.dialog-open && !root.recording;
+                        activated => { root.import-image(); }
+                    }
+                    MenuItem {
+                        title: "Import Logo Image File";
+                        enabled: !root.dialog-open && !root.recording;
+                        activated => { root.import-logo(); }
+                    }
+                    MenuItem {
+                        title: "Remove Video File";
+                        enabled: root.has-video && !root.dialog-open && !root.recording;
+                        activated => { root.remove-video(); }
+                    }
+                    MenuItem {
+                        title: "Remove Image File";
+                        enabled: root.has-image && !root.dialog-open && !root.recording;
+                        activated => { root.remove-image(); }
+                    }
+                    MenuItem {
+                        title: "Remove Logo Image File";
+                        enabled: root.has-logo && !root.dialog-open && !root.recording;
+                        activated => { root.remove-logo(); }
+                    }
+                }
                 MenuItem { title: "Export"; enabled: false; }
             }
             Menu {
@@ -995,6 +1077,31 @@ slint::slint! {
                             image-rendering: pixelated;
                         }
                         Rectangle { background: root.preview-fill; }
+                        // Thứ tự lớp giống bản Python: video -> ảnh nền -> logo -> chữ
+                        LayerImage {
+                            box-width: parent.width;
+                            box-height: parent.height;
+                            unit: video-box.width / root.video-res-width;
+                            layer: root.layers[0];
+                            source: root.video-frame;
+                            visible: root.has-video;
+                        }
+                        LayerImage {
+                            box-width: parent.width;
+                            box-height: parent.height;
+                            unit: video-box.width / root.video-res-width;
+                            layer: root.layers[1];
+                            source: root.still-image;
+                            visible: root.has-image;
+                        }
+                        LayerImage {
+                            box-width: parent.width;
+                            box-height: parent.height;
+                            unit: video-box.width / root.video-res-width;
+                            layer: root.layers[2];
+                            source: root.logo-image;
+                            visible: root.has-logo;
+                        }
                         // Lớp chữ: Rust vẽ sẵn ảnh, ở đây chỉ đặt chỗ, cắt và làm mờ
                         for line in root.line-views: Rectangle {
                             property <length> px: video-box.width / root.video-res-width;
@@ -1130,6 +1237,9 @@ slint::slint! {
                         characters: root.characters;
                         current-character: root.current-character;
                         tab: root.settings-tab;
+                        has-video: root.has-video;
+                        has-image: root.has-image;
+                        has-logo: root.has-logo;
                         changed(i, v) => { root.setting-changed(i, v); root.commit("setting " + root.settings-tab + " " + i); }
                         pressed(i) => { root.setting-pressed(i); }
                         tab-picked(t) => { root.tab-picked(t); }
@@ -1413,6 +1523,51 @@ slint::slint! {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // ===== Import video: dùng audio nào? =====
+        ModalDialog {
+            open: root.audio-dialog-open;
+            width: root.width;
+            height: root.height;
+            dialog-width: 380px;
+            dialog-height: 270px;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+
+                Text {
+                    text: "Import video";
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Palette.foreground;
+                }
+                Text {
+                    text: "Which audio do you want to use for this project?";
+                    color: Palette.foreground;
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                }
+                Button {
+                    text: "Use current audio track";
+                    enabled: root.has-music; // chưa có nhạc thì không có gì để giữ
+                    clicked => { root.audio-dialog-open = false; root.audio-chosen(0); }
+                }
+                Button {
+                    text: "Use audio track from video";
+                    primary: !root.has-music;
+                    clicked => { root.audio-dialog-open = false; root.audio-chosen(1); }
+                }
+                Button {
+                    text: "Use another audio track file";
+                    clicked => { root.audio-dialog-open = false; root.audio-chosen(2); }
+                }
+                Button {
+                    text: "Cancel";
+                    clicked => { root.audio-dialog-open = false; root.audio-chosen(-1); }
                 }
             }
         }
@@ -1826,7 +1981,8 @@ fn main() {
     let timeline = timeline::setup(&window, rows.clone(), std::env::args().nth(1));
     let settings = settings::setup(&window, rows.clone());
     let _preview = preview::setup(&window, rows.clone(), timeline.clone(), settings.clone());
-    let doc = project::setup(&window, rows.clone(), timeline.clone(), settings.clone());
-    history::setup(&window, rows.clone(), timeline, settings, doc);
+    let media = media::setup(&window, timeline.clone());
+    let doc = project::setup(&window, rows.clone(), timeline.clone(), settings.clone(), media.clone());
+    history::setup(&window, rows.clone(), timeline, settings, doc, media);
     window.run().unwrap();
 }

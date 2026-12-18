@@ -8,6 +8,9 @@ export component SettingsPanel inherits VerticalLayout {
     in property <[string]> characters;
     in property <int> current-character;
     in property <int> tab;
+    in property <bool> has-video;
+    in property <bool> has-image;
+    in property <bool> has-logo;
     callback changed(int, int);
     callback pressed(int);
     callback tab-picked(int);
@@ -40,6 +43,16 @@ export component SettingsPanel inherits VerticalLayout {
             text: name;
             primary: root.tab == i;
             clicked => { root.tab-picked(i); }
+        }
+    }
+    // Tab của các lớp: chỉ bấm được khi project có video / ảnh / logo
+    HorizontalLayout {
+        spacing: 4px;
+        for name[i] in ["Video", "Image", "Logo Image"]: Button {
+            text: name;
+            enabled: i == 0 ? root.has-video : i == 1 ? root.has-image : root.has-logo;
+            primary: root.tab == i + 3;
+            clicked => { root.tab-picked(i + 3); }
         }
     }
     ScrollView {

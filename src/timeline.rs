@@ -33,6 +33,7 @@ struct State {
     peaks: Vec<[f32; 2]>, // [trái, phải]
     audio: Option<Audio>,
     missing_music: Option<PathBuf>, // nhạc ghi trong project mà không tìm thấy
+    inbox: Arc<Mutex<Option<(PathBuf, Vec<[f32; 2]>)>>>, // nhạc đọc xong ở thread phụ, chờ giao diện lấy
     wave_start: f32, // giây ở mép trái của ảnh waveform đang cache
     wave_key: [f32; 4], // pps, rộng, cao, scale lúc vẽ ảnh
     width: f32, // bề rộng vùng sóng âm (pixel)
@@ -551,6 +552,23 @@ impl Timeline {
         ok
     }
 
+    // Nạp nhạc từ 1 đường dẫn có sẵn (vd. audio của video): đọc ở thread phụ, xong thì báo giao diện
+    pub fn open_music_file(&self, window: &MainWindow, path: PathBuf) {
+        let inbox = self.0.borrow().inbox.clone();
+        let weak = window.as_weak();
+        thread::spawn(move || {
+            let peaks = load_peaks(&path);
+            // Đọc lỗi thì giữ nguyên nhạc cũ
+            if !peaks.is_empty() {
+                *inbox.lock().unwrap() = Some((path, peaks));
+            }
+            let _ = weak.upgrade_in_event_loop(|window| {
+                window.invoke_music_loaded();
+                window.invoke_commit("".into());
+            });
+        });
+    }
+
     // Bỏ nhạc và toàn bộ khối
     pub fn clear(&self, window: &MainWindow) {
         let s = &mut *self.0.borrow_mut();
@@ -682,6 +700,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
     });
     // Thread phụ để dữ liệu vào "hộp thư" này, giao diện lấy ra sau
     let inbox = Arc::new(Mutex::new(None::<(PathBuf, Vec<[f32; 2]>)>));
+    state.borrow_mut().inbox = inbox.clone();
 
     let first = inbox.clone();
     let busy = Arc::new(AtomicBool::new(false)); // tránh mở 2 hộp thoại cùng lúc
