@@ -12,7 +12,7 @@ makedepends=('cargo')
 options=('!lto')
 _appid=io.github.TranThanhDuy1401.FastKaraMaker
 source=("$pkgname-$_tag.tar.gz::$url/archive/refs/tags/$_tag.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('a6fe4d8587ee4b8735d48bbb470cf89702703eaefba7d592887d884baf8db019')
 
 prepare() {
   cd "FastKaraMaker-${_tag#v}"
