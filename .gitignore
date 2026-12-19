@@ -10,7 +10,7 @@ repo/
 *.pkg.tar.zst
 *.deb
 *.rpm
-FastKaraMaker.AppDir/usr/
+packaging/appimage/FastKaraMaker.AppDir
 packaging/arch/src/
 packaging/arch/pkg/
 packaging/arch/*.pkg.tar.zst
@@ -25,3 +25,9 @@ packaging/fedora/*.tar.gz
 /target-deb
 /target-rpm
 
+packaging/debian/pkg/usr/bin/fastkaramaker
+target-deb/
+target-rpm/
+packaging/fedora/out/
+appimagetool-x86_64.appimage
+*.AppImage
