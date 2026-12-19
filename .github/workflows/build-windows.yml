@@ -115,9 +115,18 @@ jobs:
         run: |
           $v = (Get-Content VERSION -Raw).Trim()
           $num = (($v -replace '-.*$','') + '.0')   # 0.2.0-beta -> 0.2.0.0
+          $iss = Join-Path $PWD 'packaging\windows\FastKaraMaker.iss'
+
+          Write-Host "== packaging\windows =="
+          Get-ChildItem packaging\windows | Select-Object Name, Length
+          Write-Host "== stage\FastKaraMaker =="
+          Get-ChildItem stage\FastKaraMaker | Select-Object Name, Length
+          if (-not (Test-Path $iss)) { throw "Khong thay $iss - da them packaging/windows/FastKaraMaker.iss vao repo chua?" }
+
+          New-Item -ItemType Directory -Force dist | Out-Null
           & $env:ISCC "/DAppVersion=$v" "/DNumericVersion=$num" "/DAppArch=${{ matrix.arch }}" `
-            "/DStageDir=$PWD\stage\FastKaraMaker" "/DOutDir=$PWD\dist" packaging\windows\FastKaraMaker.iss
-          if ($LASTEXITCODE -ne 0) { throw "ISCC loi" }
+            "/DStageDir=$PWD\stage\FastKaraMaker" "/DOutDir=$PWD\dist" $iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC loi (ma $LASTEXITCODE)" }
           Get-ChildItem dist | Select-Object Name, Length
 
       - uses: actions/upload-artifact@v4
