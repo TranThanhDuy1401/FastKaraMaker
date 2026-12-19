@@ -22,4 +22,4 @@ packaging/fedora/*.tar.gz
 # Added by cargo
 
 /target
-/target
+/target-deb

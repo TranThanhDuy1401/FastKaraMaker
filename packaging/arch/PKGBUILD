@@ -7,12 +7,12 @@ pkgdesc="A tool for making karaoke lyrics timing and subtitle files"
 arch=('x86_64' 'aarch64')
 url="https://github.com/TranThanhDuy1401/FastKaraMaker"
 license=('GPL-3.0-or-later')
-depends=('ffmpeg' 'alsa-lib' 'fontconfig' 'libxkbcommon' 'libx11' 'wayland' 'libglvnd')
+depends=('ffmpeg' 'alsa-lib' 'fontconfig' 'libxkbcommon' 'libx11' 'wayland' 'libglvnd' 'xdg-utils')
 makedepends=('cargo')
 options=('!lto')
 _appid=io.github.TranThanhDuy1401.FastKaraMaker
 source=("$pkgname-$_tag.tar.gz::$url/archive/refs/tags/$_tag.tar.gz")
-sha256sums=('3441c24d7a7be73a15553555b899ac21256eb8f823c4a673371db964582985f1')
+sha256sums=('dbb490fdbb8cd33e3989cfb6a38edad98181091829d11f9a6cc9ced0019bf576')
 
 prepare() {
   cd "FastKaraMaker-${_tag#v}"
