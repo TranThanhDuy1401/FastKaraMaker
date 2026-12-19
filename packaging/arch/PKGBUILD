@@ -1,0 +1,36 @@
+# Maintainer: Tran Thanh Duy <tranthanhduyst246@gmail.com>
+pkgname=fastkaramaker
+_tag=v0.2.0-beta
+pkgver=0.2.0.beta
+pkgrel=1
+pkgdesc="A tool for making karaoke lyrics timing and subtitle files"
+arch=('x86_64' 'aarch64')
+url="https://github.com/TranThanhDuy1401/FastKaraMaker"
+license=('GPL-3.0-or-later')
+depends=('ffmpeg' 'alsa-lib' 'fontconfig' 'libxkbcommon' 'libx11' 'wayland' 'libglvnd')
+makedepends=('cargo')
+options=('!lto')
+_appid=io.github.TranThanhDuy1401.FastKaraMaker
+source=("$pkgname-$_tag.tar.gz::$url/archive/refs/tags/$_tag.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "FastKaraMaker-${_tag#v}"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "FastKaraMaker-${_tag#v}"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+package() {
+  cd "FastKaraMaker-${_tag#v}"
+  install -Dm755 target/release/fastkaramaker "$pkgdir/usr/bin/fastkaramaker"
+  install -Dm644 "packaging/$_appid.desktop" "$pkgdir/usr/share/applications/$_appid.desktop"
+  install -Dm644 "packaging/$_appid.metainfo.xml" "$pkgdir/usr/share/metainfo/$_appid.metainfo.xml"
+  install -Dm644 "packaging/$_appid.png" "$pkgdir/usr/share/icons/hicolor/512x512/apps/$_appid.png"
+}

@@ -2149,6 +2149,8 @@ fn select_only(rows: &VecModel<LyricRow>, index: i32) {
 }
 
 fn main() {
+    // Wayland / X11: tên này trùng tên file .desktop thì thanh tiêu đề mới lấy đúng icon
+    let _ = slint::set_xdg_app_id("io.github.TranThanhDuy1401.FastKaraMaker");
     let window = MainWindow::new().unwrap();
     window.set_app_version(APP_VERSION.into());
     preferences::setup(&window);
