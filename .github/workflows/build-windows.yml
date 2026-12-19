@@ -1,0 +1,118 @@
+name: Build Windows (setup + portable)
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+jobs:
+  windows:
+    name: windows ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64,   runner: windows-2025,   rustup_arch: x86_64, host: x86_64-pc-windows-msvc,  ffmpeg_target: win64 }
+          - { arch: arm64, runner: windows-11-arm, rustup_arch: aarch64, host: aarch64-pc-windows-msvc, ffmpeg_target: winarm64 }
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      # Nhánh ffmpeg ưu tiên (BtbN). Không tải được thì tự dùng bản master.
+      FFMPEG_BRANCH: '9.0'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: |
+          # Runner arm64 không cài sẵn Rust, runner x64 thì có sẵn
+          if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
+            curl.exe -fsSL -o rustup-init.exe "https://win.rustup.rs/${{ matrix.rustup_arch }}"
+            ./rustup-init.exe -y --profile minimal --default-host ${{ matrix.host }}
+            "$env:USERPROFILE\.cargo\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+            $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+          }
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc -Vv
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Download ffmpeg
+        run: |
+          $t = '${{ matrix.ffmpeg_target }}'
+          $b = $env:FFMPEG_BRANCH
+          $base = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest'
+          $urls = @(
+            "$base/ffmpeg-n$b-latest-$t-gpl-$b.zip",
+            "$base/ffmpeg-master-latest-$t-gpl.zip"
+          )
+          foreach ($u in $urls) {
+            Write-Host "Thu tai $u"
+            curl.exe -fL --retry 3 -o ffmpeg.zip $u
+            if ($LASTEXITCODE -eq 0) { Write-Host "OK"; break }
+            Remove-Item ffmpeg.zip -ErrorAction SilentlyContinue
+          }
+          if (-not (Test-Path ffmpeg.zip)) { throw "Khong tai duoc ffmpeg cho $t" }
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-extract
+          Get-ChildItem ffmpeg-extract -Recurse -File | Where-Object { $_.Name -in 'ffmpeg.exe','ffprobe.exe','LICENSE.txt' } | Select-Object FullName, Length
+
+      - name: Stage files
+        run: |
+          $stage = 'stage\FastKaraMaker'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+
+          Copy-Item target\release\fastkaramaker.exe "$stage\FastKaraMaker.exe"
+          Copy-Item packaging\windows\FastKaraMaker.ico $stage
+          Copy-Item LICENSE $stage
+          Copy-Item THIRD_PARTY_NOTICES.md $stage
+
+          # ffmpeg/ffprobe đặt cạnh exe: Windows tìm chương trình ở thư mục của app trước PATH
+          foreach ($n in 'ffmpeg.exe','ffprobe.exe') {
+            $f = Get-ChildItem ffmpeg-extract -Recurse -File -Filter $n | Select-Object -First 1
+            if (-not $f) { throw "Khong thay $n trong goi ffmpeg" }
+            Copy-Item $f.FullName $stage
+          }
+          $lic = Get-ChildItem ffmpeg-extract -Recurse -File -Filter LICENSE.txt | Select-Object -First 1
+          if ($lic) { Copy-Item $lic.FullName "$stage\FFmpeg-LICENSE.txt" }
+
+          @"
+          This package bundles FFmpeg (GPL build) from https://github.com/BtbN/FFmpeg-Builds
+          FFmpeg is licensed under the GPL, see FFmpeg-LICENSE.txt.
+          FFmpeg source code: https://ffmpeg.org/download.html
+          Build scripts:      https://github.com/BtbN/FFmpeg-Builds
+          "@ | Set-Content -Encoding utf8 "$stage\FFmpeg-SOURCE.txt"
+
+          # Kiểm tra ffmpeg trong gói chạy được (runner arm64 chạy thật bản arm64)
+          & "$stage\ffmpeg.exe" -hide_banner -version | Select-Object -First 1
+
+      - name: Package portable zip
+        run: |
+          $v = (Get-Content VERSION -Raw).Trim()
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path 'stage\FastKaraMaker' -DestinationPath "dist\FastKaraMaker-$v-windows-${{ matrix.arch }}-portable.zip" -CompressionLevel Optimal
+
+      - name: Install Inno Setup
+        run: |
+          curl.exe -fsSL -o is.exe "https://jrsoftware.org/download.php/is.exe"
+          Start-Process -FilePath .\is.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait
+          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}","$env:ProgramFiles","$env:LOCALAPPDATA\Programs" -Filter ISCC.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $iscc) { throw "Khong tim thay ISCC.exe" }
+          "ISCC=$($iscc.FullName)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: Build setup installer
+        run: |
+          $v = (Get-Content VERSION -Raw).Trim()
+          $num = (($v -replace '-.*$','') + '.0')   # 0.2.0-beta -> 0.2.0.0
+          & $env:ISCC "/DAppVersion=$v" "/DNumericVersion=$num" "/DAppArch=${{ matrix.arch }}" `
+            "/DStageDir=$PWD\stage\FastKaraMaker" "/DOutDir=$PWD\dist" packaging\windows\FastKaraMaker.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC loi" }
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fastkaramaker-windows-${{ matrix.arch }}
+          path: |
+            dist/*-setup.exe
+            dist/*-portable.zip
