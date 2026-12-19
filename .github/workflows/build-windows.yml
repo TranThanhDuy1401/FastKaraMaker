@@ -39,7 +39,17 @@ jobs:
           rustc -Vv
 
       - name: Build
+        env:
+          # Gắn sẵn runtime C/C++ vào exe -> máy không cần cài Visual C++ Redistributable
+          RUSTFLAGS: -C target-feature=+crt-static
         run: cargo build --release --locked
+
+      - name: Check exe does not need VC++ runtime
+        run: |
+          $bytes = [IO.File]::ReadAllBytes("$PWD\target\release\fastkaramaker.exe")
+          $text = [Text.Encoding]::ASCII.GetString($bytes)
+          if ($text -match 'VCRUNTIME140') { throw "exe van phu thuoc VCRUNTIME140.dll (crt-static khong co tac dung)" }
+          Write-Host "OK: khong phu thuoc VCRUNTIME140.dll"
 
       - name: Download ffmpeg
         run: |
