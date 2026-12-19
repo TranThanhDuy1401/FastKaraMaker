@@ -44,9 +44,11 @@ jobs:
           chown -R builder /build
           cd /build
           runuser -u builder -- makepkg -f --noconfirm --skipchecksums
-          cp /build/*.pkg.tar.zst "$GITHUB_WORKSPACE/"
+          ls -l /build
+          # Arch Linux ARM có thể dùng đuôi nén khác (.xz) nên nhận mọi .pkg.tar.*
+          cp /build/*.pkg.tar.* "$GITHUB_WORKSPACE/"
 
       - uses: actions/upload-artifact@v4
         with:
           name: fastkaramaker-arch-${{ matrix.arch }}
-          path: '*.pkg.tar.zst'
+          path: '*.pkg.tar.*'
