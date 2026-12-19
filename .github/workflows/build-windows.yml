@@ -20,6 +20,8 @@ jobs:
     env:
       # Nhánh ffmpeg ưu tiên (BtbN). Không tải được thì tự dùng bản master.
       FFMPEG_BRANCH: '9.0'
+      # Phiên bản Inno Setup 6 (xem https://jrsoftware.org/isdl.php)
+      INNO_VERSION: '6.7.4'
     steps:
       - uses: actions/checkout@v4
 
@@ -95,11 +97,19 @@ jobs:
 
       - name: Install Inno Setup
         run: |
-          curl.exe -fsSL -o is.exe "https://jrsoftware.org/download.php/is.exe"
-          Start-Process -FilePath .\is.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait
+          $v = $env:INNO_VERSION
+          curl.exe -fL --retry 3 -o is.exe "https://files.jrsoftware.org/is/6/innosetup-$v.exe"
+          if ($LASTEXITCODE -eq 0) {
+            Start-Process -FilePath "$PWD\is.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait
+          } else {
+            Write-Host "Khong tai duoc truc tiep, thu cai bang Chocolatey"
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Khong cai duoc Inno Setup" }
+          }
           $iscc = Get-ChildItem "${env:ProgramFiles(x86)}","$env:ProgramFiles","$env:LOCALAPPDATA\Programs" -Filter ISCC.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $iscc) { throw "Khong tim thay ISCC.exe" }
           "ISCC=$($iscc.FullName)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          Write-Host "Dung $($iscc.FullName)"
 
       - name: Build setup installer
         run: |
