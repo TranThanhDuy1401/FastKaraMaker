@@ -31,3 +31,16 @@ jobs:
 
       - name: Check glibc version
         run: objdump -T target/release/fastkaramaker | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
+
+      - name: Package deb
+        run: |
+          PKG=packaging/debian/pkg
+          install -Dm755 target/release/fastkaramaker $PKG/usr/bin/fastkaramaker
+          sed -i 's/^Architecture: .*/Architecture: arm64/' $PKG/DEBIAN/control
+          VERSION=$(grep '^Version:' $PKG/DEBIAN/control | cut -d' ' -f2)
+          dpkg-deb --build --root-owner-group $PKG fastkaramaker_${VERSION}_arm64.deb
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fastkaramaker-deb-arm64
+          path: fastkaramaker_*_arm64.deb
