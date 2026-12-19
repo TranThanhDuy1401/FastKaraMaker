@@ -12,7 +12,7 @@ use slint::{Color, ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffe
 use std::cell::RefCell;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdout, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -357,7 +357,7 @@ fn clock(seconds: f64) -> String {
 fn transfer(run: Run, control: &Arc<Control>, weak: &Weak<MainWindow>) -> Result<(), String> {
     let Run { command, total, fps, job, preview, .. } = run;
     let mut renderer = Renderer::new(job).ok_or("Cannot allocate the frame buffer. Is the video resolution too big?")?;
-    let mut child = Command::new(&command[0])
+    let mut child = crate::proc::command(&command[0])
         .args(&command[1..])
         .stdin(Stdio::piped())
         .stdout(if preview { Stdio::piped() } else { Stdio::null() })

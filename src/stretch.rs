@@ -2,7 +2,7 @@
 use rodio::{ChannelCount, SampleRate, Source};
 use std::io::{BufReader, Read};
 use std::path::Path;
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdout, Stdio};
 use std::time::Duration;
 
 pub struct Stretched {
@@ -19,7 +19,7 @@ impl Stretched {
             rate /= 0.5;
         }
         filter.push_str(&format!("atempo={rate}"));
-        let mut child = Command::new("ffmpeg")
+        let mut child = crate::proc::command("ffmpeg")
             .args(["-v", "error", "-ss", &start.to_string(), "-i"])
             .arg(path)
             .args(["-vn", "-af", &filter, "-ac", "2", "-ar", "48000", "-f", "f32le", "-"])

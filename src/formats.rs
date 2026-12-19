@@ -276,7 +276,7 @@ fn test_gpu(ffmpeg: &str, gpu: &Gpu) -> (bool, String) {
     if let Some(i) = args.iter().position(|a| a == "-movflags") {
         args.drain(i..(i + 2).min(args.len()));
     }
-    let mut cmd = Command::new(ffmpeg);
+    let mut cmd = crate::proc::command(ffmpeg);
     cmd.args(["-hide_banner", "-loglevel", "error", "-y"])
         .args(&gpu.hw_init)
         .args(["-f", "lavfi", "-i", "color=c=black:s=320x240:r=10:d=1", "-vf", &filters.join(","), "-frames:v", "3"])
@@ -294,7 +294,7 @@ pub struct Caps {
 }
 
 fn list_encoders(ffmpeg: &str) -> Option<HashSet<String>> {
-    let out = Command::new(ffmpeg).args(["-hide_banner", "-encoders"]).stdin(Stdio::null()).output().ok()?;
+    let out = crate::proc::command(ffmpeg).args(["-hide_banner", "-encoders"]).stdin(Stdio::null()).output().ok()?;
     let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     let mut names = HashSet::new();
     for line in text.lines() {
@@ -325,7 +325,7 @@ pub fn system_ffmpeg() -> Option<String> {
 
 // File này có đúng là một chương trình ffmpeg chạy được không
 pub fn verify_ffmpeg(path: &str) -> bool {
-    run_with_timeout_output(Command::new(path).arg("-version"), 15).is_some_and(|(ok, out)| ok && out.to_lowercase().contains("ffmpeg"))
+    run_with_timeout_output(crate::proc::command(path).arg("-version"), 15).is_some_and(|(ok, out)| ok && out.to_lowercase().contains("ffmpeg"))
 }
 
 fn run_with_timeout_output(cmd: &mut Command, secs: u64) -> Option<(bool, String)> {
@@ -557,7 +557,7 @@ pub fn build_video_command(
 
 // Frame rate của video (23.976, 29.97...), None nếu không đọc được
 pub fn probe_fps(ffmpeg: &str, path: &str) -> Option<f64> {
-    let out = Command::new(ffprobe_of(ffmpeg))
+    let out = crate::proc::command(ffprobe_of(ffmpeg))
         .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate", "-of", "csv=p=0", path])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -571,7 +571,7 @@ pub fn probe_fps(ffmpeg: &str, path: &str) -> Option<f64> {
 
 // Độ dài của video (giây), None nếu không đọc được
 pub fn probe_duration(ffmpeg: &str, path: &str) -> Option<f64> {
-    let out = Command::new(ffprobe_of(ffmpeg))
+    let out = crate::proc::command(ffprobe_of(ffmpeg))
         .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path])
         .stdin(Stdio::null())
         .stderr(Stdio::null())

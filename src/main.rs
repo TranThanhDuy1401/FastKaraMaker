@@ -1,3 +1,5 @@
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
+
 use slint::{Model, ModelRc, SharedString, VecModel};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -7,7 +9,7 @@ const APP_VERSION: &str = env!("CARGO_PKG_VERSION"); // lấy từ Cargo.toml, �
 // Mở link bằng trình duyệt mặc định của hệ điều hành
 fn open_url(url: &str) {
     #[cfg(target_os = "windows")]
-    let _ = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    let _ = crate::proc::command("cmd").args(["/C", "start", "", url]).spawn();
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(url).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -20,6 +22,7 @@ mod history;
 mod media;
 mod preferences;
 mod preview;
+mod proc;
 mod project;
 mod render;
 #[cfg(test)]
@@ -439,6 +442,7 @@ slint::slint! {
     }
 
     export component MainWindow inherits Window {
+        icon: @image-url("../packaging/io.github.TranThanhDuy1401.FastKaraMaker.png");
         title: root.project-name == "" ? "FastKaraMaker" : root.project-name + " - FastKaraMaker";
         preferred-width: 1280px;
         preferred-height: 720px;

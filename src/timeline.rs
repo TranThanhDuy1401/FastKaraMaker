@@ -5,7 +5,7 @@ use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffe
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::path::{Path, PathBuf};
-use std::{cell::RefCell, process::Command, rc::Rc, thread};
+use std::{cell::RefCell, rc::Rc, thread};
 
 const PEAKS_PER_SECOND: f32 = 100.0;
 // Tiếng tới tai trễ hơn chừng này giây. Kim còn đi trước thì tăng, đi sau thì giảm
@@ -283,7 +283,7 @@ impl Audio {
 
 // Dùng ffmpeg giải mã ra PCM stereo 8 kHz, mỗi 80 mẫu lấy 1 đỉnh
 fn load_peaks(path: &Path) -> Vec<[f32; 2]> {
-    let out = Command::new("ffmpeg")
+    let out = crate::proc::command("ffmpeg")
         .args(["-v", "error", "-i"])
         .arg(path)
         .args(["-vn", "-ac", "2", "-ar", "8000", "-f", "f32le", "-"])

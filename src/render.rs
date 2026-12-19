@@ -8,7 +8,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 
 // Mọi thứ cần để vẽ (đều gửi sang thread phụ được)
@@ -53,7 +53,7 @@ pub fn load_pixmap(ffmpeg: &str, path: &Path) -> Option<Pixmap> {
         resvg::render(&tree, Transform::identity(), &mut pixmap.as_mut());
         return Some(pixmap);
     }
-    let out = Command::new(ffmpeg)
+    let out = crate::proc::command(ffmpeg)
         .args(["-v", "error", "-i"])
         .arg(path)
         .args(["-frames:v", "1", "-an", "-pix_fmt", "rgba", "-f", "image2pipe", "-c:v", "png", "-"])

@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, TryRecvError};
@@ -57,7 +57,7 @@ fn scale_to(max: u32, even: bool) -> String {
 
 // Đọc 1 hình (ảnh, hoặc khung đầu của video) thành ảnh đã nhân alpha
 fn picture(path: &Path, filter: &str) -> Option<Buffer> {
-    let out = Command::new("ffmpeg")
+    let out = crate::proc::command("ffmpeg")
         .args(["-v", "error", "-i"])
         .arg(path)
         .args(["-frames:v", "1", "-an", "-vf", filter, "-f", "image2pipe", "-c:v", "png", "-"])
@@ -91,7 +91,7 @@ fn probe(path: &Path) -> Option<VideoInfo> {
     // Lấy luôn khung đầu để biết kích thước thật (đã tính cả video quay dọc)
     let first = picture(path, &scale_to(MAX_SIDE, true))?;
     let (mut fps, mut has_audio) = (30.0, true);
-    let out = Command::new("ffprobe")
+    let out = crate::proc::command("ffprobe")
         .args(["-v", "error", "-show_entries", "stream=codec_type,avg_frame_rate", "-of", "csv=p=0"])
         .arg(path)
         .stdin(Stdio::null())
@@ -136,7 +136,7 @@ impl Decoder {
             "vaapi" => &["-hwaccel", "vaapi"],
             _ => &[],
         };
-        let mut child = Command::new("ffmpeg")
+        let mut child = crate::proc::command("ffmpeg")
             .args(["-v", "error"])
             .args(hardware)
             .args(["-ss", &format!("{start:.3}"), "-i"])

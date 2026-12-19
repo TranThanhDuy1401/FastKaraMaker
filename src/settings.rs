@@ -2,7 +2,7 @@
 use crate::{Layer, LyricRow, MainWindow, Setting};
 use serde_json::{json, Value};
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
-use std::{cell::RefCell, process::Command, rc::Rc, thread};
+use std::{cell::RefCell, rc::Rc, thread};
 
 // Mỗi mục: "nhóm.khóa|Nhãn|loại|mặc định|min|max" (loại 3 thì cột min là các lựa chọn, cách nhau dấu ;)
 const BASIC: &str = "
@@ -354,8 +354,10 @@ impl Settings {
 }
 
 pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>) -> Settings {
-    let fonts = Command::new("fc-list").args([":", "family"]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
-    let mut fonts: Vec<SharedString> = fonts.lines().filter_map(|l| l.split(',').next()).map(SharedString::from).collect();
+    // Lấy tên font từ chính thư viện font của resvg: chạy được trên cả Windows lẫn Linux
+    let mut db = resvg::usvg::fontdb::Database::new();
+    db.load_system_fonts();
+    let mut fonts: Vec<SharedString> = db.faces().filter_map(|face| face.families.first()).map(|(name, _)| SharedString::from(name.as_str())).collect();
     fonts.sort();
     fonts.dedup();
 
