@@ -2,7 +2,7 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 use std::cell::Cell;
 use std::rc::Rc;
 
-const APP_VERSION: &str = "0.1.1-beta1"; // giống APP_VERSION bên main.py
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION"); // lấy từ Cargo.toml, đổi version ở một chỗ duy nhất
 
 // Mở link bằng trình duyệt mặc định của hệ điều hành
 fn open_url(url: &str) {
@@ -28,6 +28,7 @@ mod settings;
 mod stretch;
 mod subtitles;
 mod timeline;
+mod update;
 
 slint::slint! {
     #[edition = "1.19"]
@@ -588,6 +589,11 @@ slint::slint! {
         in-out property <bool> error-dialog-open: false;
         in property <string> error-message;
         in-out property <bool> about-dialog-open: false;
+        // Check for updates: hộp thoại báo kết quả
+        in-out property <bool> update-dialog-open: false;
+        in-out property <string> update-message; // nội dung đang hiện trong hộp thoại
+        in-out property <string> update-url; // link trang tải ("" = không có bản mới, ẩn nút Download)
+        callback check-updates(); // Rust đi hỏi GitHub ở thread phụ
         // Preferences: giá trị đang dùng (Rust đọc từ settings.json lúc mở app)
         in-out property <bool> prefs-dialog-open: false;
         in-out property <string> record-button-key: " "; // phím giữ để record lyrics
@@ -609,10 +615,11 @@ slint::slint! {
         callback open-link(string);
 
         // Có hộp thoại nào đang mở không (để khóa phím tắt và menu)
-        property <bool> dialog-open: root.add-dialog-open || root.edit-dialog-open || root.delete-dialog-open || root.record-dialog-open || root.confirm-dialog-open || root.error-dialog-open || root.color-dialog-open || root.name-dialog-open || root.font-dialog-open || root.delete-character-dialog-open || root.audio-dialog-open || root.about-dialog-open || root.prefs-dialog-open || ExportState.options-open || ExportState.running;
+        property <bool> dialog-open: root.add-dialog-open || root.edit-dialog-open || root.delete-dialog-open || root.record-dialog-open || root.confirm-dialog-open || root.error-dialog-open || root.color-dialog-open || root.name-dialog-open || root.font-dialog-open || root.delete-character-dialog-open || root.audio-dialog-open || root.about-dialog-open || root.update-dialog-open || root.prefs-dialog-open || ExportState.options-open || ExportState.running;
         changed confirm-dialog-open => { if (!root.confirm-dialog-open) { keys.focus(); } }
         changed error-dialog-open => { if (!root.error-dialog-open) { keys.focus(); } }
         changed about-dialog-open => { if (!root.about-dialog-open) { keys.focus(); } }
+        changed update-dialog-open => { if (!root.update-dialog-open) { keys.focus(); } }
         changed prefs-dialog-open => { if (!root.prefs-dialog-open) { keys.focus(); } }
         property <bool> export-open: ExportState.options-open || ExportState.running;
         changed export-open => { if (!root.export-open) { keys.focus(); } }
@@ -762,7 +769,16 @@ slint::slint! {
             }
             Menu {
                 title: "About";
-                MenuItem { title: "Check for updates"; enabled: false; }
+                MenuItem {
+                    title: "Check for updates";
+                    enabled: !root.dialog-open && !root.recording;
+                    activated => {
+                        root.update-message = "Checking for updates...";
+                        root.update-url = "";
+                        root.update-dialog-open = true;
+                        root.check-updates();
+                    }
+                }
                 MenuItem {
                     title: "About FastKaraMaker";
                     enabled: !root.dialog-open && !root.recording;
@@ -1887,6 +1903,42 @@ slint::slint! {
                 }
             }
         }
+        // ===== Check for updates =====
+        ModalDialog {
+            open: root.update-dialog-open;
+            width: root.width;
+            height: root.height;
+            dialog-width: 420px;
+            dialog-height: 190px;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                Text {
+                    text: root.update-message;
+                    color: Palette.foreground;
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 6px;
+                    if root.update-url != "": Button {
+                        text: "Download";
+                        clicked => {
+                            root.open-link(root.update-url);
+                            root.update-dialog-open = false;
+                        }
+                    }
+                    Button {
+                        text: "OK";
+                        primary: true;
+                        clicked => { root.update-dialog-open = false; }
+                    }
+                }
+            }
+        }
         // ===== Báo lỗi =====
         ModalDialog {
             open: root.error-dialog-open;
@@ -2101,6 +2153,25 @@ fn main() {
     window.set_app_version(APP_VERSION.into());
     preferences::setup(&window);
     window.on_open_link(|url| open_url(&url));
+
+    // About > Check for updates: hỏi GitHub ở thread phụ để cửa sổ không bị đứng
+    window.on_check_updates({
+        let weak = window.as_weak();
+        move || {
+            let weak = weak.clone();
+            std::thread::spawn(move || {
+                let result = update::check(APP_VERSION);
+                let _ = weak.upgrade_in_event_loop(move |w| match result {
+                    Ok(Some(release)) => {
+                        w.set_update_message(format!("A new version is available: {}\nYou are using {}.", release.version, APP_VERSION).into());
+                        w.set_update_url(release.url.into());
+                    }
+                    Ok(None) => w.set_update_message(format!("You are using the latest version ({}).", APP_VERSION).into()),
+                    Err(e) => w.set_update_message(format!("Cannot check for updates:\n{e}").into()),
+                });
+            });
+        }
+    });
     window.set_checker(checker_image());
 
     // Danh sách lyrics, ban đầu trống
