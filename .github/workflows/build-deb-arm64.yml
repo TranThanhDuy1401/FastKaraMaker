@@ -1,0 +1,33 @@
+name: Build deb arm64
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  deb-arm64:
+    runs-on: ubuntu-24.04-arm
+    container: ubuntu:22.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git build-essential pkg-config curl ca-certificates binutils \
+            libasound2-dev libfontconfig1-dev libfreetype6-dev \
+            libxkbcommon-dev libx11-dev libwayland-dev libgl1-mesa-dev
+
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Check glibc version
+        run: objdump -T target/release/fastkaramaker | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
