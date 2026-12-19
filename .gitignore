@@ -23,3 +23,5 @@ packaging/fedora/*.tar.gz
 
 /target
 /target-deb
+/target-rpm
+
