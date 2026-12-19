@@ -454,6 +454,11 @@ impl Timeline {
         Some(std::path::absolute(&path).unwrap_or(path))
     }
 
+    // Độ dài bài nhạc (giây), 0 nếu chưa có nhạc. Export dùng để biết xuất bao lâu
+    pub fn music_seconds(&self) -> f32 {
+        self.0.borrow().peaks.len() as f32 / PEAKS_PER_SECOND
+    }
+
     // Các khối theo dạng của bản Python: (chữ, bắt đầu, kết thúc, dòng số mấy)
     pub fn blocks(&self, rows: &VecModel<LyricRow>) -> Vec<(String, f32, f32, usize)> {
         let s = self.0.borrow();

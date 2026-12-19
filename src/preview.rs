@@ -15,12 +15,12 @@ const BREAK_GAP: f32 = 4.0; // lặng từ 4 giây trở lên là dạo nhạc
 const CD_END_GAP: f32 = 0.5;
 
 // Một dòng lyrics kèm các khối đã record
-struct Line {
-    text: String,
-    character: String,
-    signal: bool,
-    indicator: bool, // có Character Indicator không
-    segments: Vec<(String, String, f32, f32)>, // (chữ đứng trước, chữ này, bắt đầu, kết thúc)
+pub(crate) struct Line {
+    pub(crate) text: String,
+    pub(crate) character: String,
+    pub(crate) signal: bool,
+    pub(crate) indicator: bool, // có Character Indicator không
+    pub(crate) segments: Vec<(String, String, f32, f32)>, // (chữ đứng trước, chữ này, bắt đầu, kết thúc)
 }
 
 // ===== Phần 1: lúc nào hiện dòng nào (giống slot_state của main.py) =====
@@ -141,14 +141,14 @@ fn escape(text: &str) -> String {
 }
 
 // Đo bề rộng chữ, đo rồi thì nhớ lại
-struct Fonts {
-    options: usvg::Options<'static>,
+pub(crate) struct Fonts {
+    pub(crate) options: usvg::Options<'static>,
     widths: HashMap<String, f32>,
     inks: HashMap<String, (f32, f32, f32, f32)>, // hình bao của nét chữ: (trái, trên, rộng, cao), tính từ chỗ đặt chữ
 }
 
 impl Fonts {
-    fn new() -> Fonts {
+    pub(crate) fn new() -> Fonts {
         let mut options = usvg::Options::default();
         options.fontdb_mut().load_system_fonts();
         Fonts { options, widths: HashMap::new(), inks: HashMap::new() }
@@ -281,13 +281,13 @@ fn layer(data: &Value, st: &Value, side: &str, attrs: &str, text: &str) -> Strin
 }
 
 // Một hình nhỏ: chấm countdown hoặc character indicator (số đo tính theo pixel của video)
-struct Mark {
-    svg: String, // hình tròn vẽ bằng SVG (rỗng nếu dùng ảnh riêng)
-    picture: Option<slint::Image>, // ảnh riêng của người dùng
-    cx: f32, // tâm
-    cy: f32,
-    size: f32, // cạnh của hộp chứa hình
-    alpha: f32,
+pub(crate) struct Mark {
+    pub(crate) svg: String, // hình tròn vẽ bằng SVG (rỗng nếu dùng ảnh riêng)
+    pub(crate) picture: Option<String>, // đường dẫn ảnh riêng của người dùng
+    pub(crate) cx: f32, // tâm
+    pub(crate) cy: f32,
+    pub(crate) size: f32, // cạnh của hộp chứa hình
+    pub(crate) alpha: f32,
 }
 
 // Hình tròn có viền, có thể có số nằm giữa: (font, chữ số, cỡ chữ)
@@ -313,8 +313,8 @@ fn dot(fonts: &mut Fonts, fill: &str, stroke: &str, radius: f32, border: f32, di
     Mark { svg, picture: None, cx, cy, size, alpha }
 }
 
-fn image_mark(image: slint::Image, cx: f32, cy: f32, size: f32, alpha: f32) -> Mark {
-    Mark { svg: String::new(), picture: Some(image), cx, cy, size, alpha }
+fn image_mark(path: String, cx: f32, cy: f32, size: f32, alpha: f32) -> Mark {
+    Mark { svg: String::new(), picture: Some(path), cx, cy, size, alpha }
 }
 
 fn font_attrs(family: &str, size: f32, bold: bool, italic: bool) -> String {
@@ -332,15 +332,15 @@ fn settings_of<'a>(data: &'a Value, name: &str) -> Option<&'a Value> {
 }
 
 // Một dòng đang hiện: ảnh cần vẽ + chỗ đặt (tính theo pixel của video)
-struct Slot {
-    svg: [String; 2], // [chữ chưa hát, chữ đã hát]
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
-    clip_x: f32, // phần chữ đã hát được lộ ra: từ đâu
-    clip_width: f32, // và rộng bao nhiêu
-    alpha: f32,
+pub(crate) struct Slot {
+    pub(crate) svg: [String; 2], // [chữ chưa hát, chữ đã hát]
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+    pub(crate) clip_x: f32, // phần chữ đã hát được lộ ra: từ đâu
+    pub(crate) clip_width: f32, // và rộng bao nhiêu
+    pub(crate) alpha: f32,
     left: f32, // mép trái và mép phải của chữ trên video (countdown Line 2 bám theo)
     right: f32,
     text_cy: f32, // giữa chiều cao chữ hoa
@@ -348,13 +348,14 @@ struct Slot {
 }
 
 // Tất cả những gì hiện trên preview tại một thời điểm
-struct Scene {
-    slots: [Option<Slot>; 2],
-    marks: Vec<Mark>, // Character Indicator và chấm countdown
+pub(crate) struct Scene {
+    pub(crate) slots: [Option<Slot>; 2],
+    pub(crate) marks: Vec<Mark>, // Character Indicator và chấm countdown
 }
 
 // Tính 2 ngăn (Line 1, Line 2) và các chấm tại thời điểm `now`
-fn scene(data: &Value, lines: &[Line], now: f32, fonts: &mut Fonts, pics: &mut Pictures) -> Scene {
+// `has_picture`: ảnh riêng ở đường dẫn này có dùng được không (preview và export tự đọc ảnh theo cách của mình)
+pub(crate) fn scene(data: &Value, lines: &[Line], now: f32, fonts: &mut Fonts, has_picture: &mut dyn FnMut(&str) -> bool) -> Scene {
     let basic = &data["basic"];
     let timing = Timing::new(data, lines);
     let mut slots = [0, 1].map(|slot| {
@@ -399,7 +400,7 @@ fn scene(data: &Value, lines: &[Line], now: f32, fonts: &mut Fonts, pics: &mut P
         let mut ci = None;
         if line.indicator {
             let side = st["ci_size"].as_i64().unwrap_or(40).max(1) as f32;
-            let image = if st["ci_type"].as_i64() == Some(1) { pics.get(st["ci_image"].as_str().unwrap_or("")) } else { None };
+            let image = if st["ci_type"].as_i64() == Some(1) { st["ci_image"].as_str().filter(|p| has_picture(p)).map(String::from) } else { None };
             let border = if image.is_some() { 0.0 } else { st["ci_stroke"].as_i64().unwrap_or(2) as f32 };
             let radius = side / 2.0;
             let gap = (side * 0.3).max(6.0);
@@ -428,12 +429,12 @@ fn scene(data: &Value, lines: &[Line], now: f32, fonts: &mut Fonts, pics: &mut P
     for slot in slots.iter_mut().flatten() {
         marks.extend(slot.ci.take());
     }
-    marks.extend(countdowns(data, lines, &timing, &slots, now, fonts, pics));
+    marks.extend(countdowns(data, lines, &timing, &slots, now, fonts, has_picture));
     Scene { slots, marks }
 }
 
 // Các chấm countdown đang hiện (giống countdown_state + paint_countdowns của main.py)
-fn countdowns(data: &Value, lines: &[Line], timing: &Timing, slots: &[Option<Slot>; 2], now: f32, fonts: &mut Fonts, pics: &mut Pictures) -> Vec<Mark> {
+fn countdowns(data: &Value, lines: &[Line], timing: &Timing, slots: &[Option<Slot>; 2], now: f32, fonts: &mut Fonts, has_picture: &mut dyn FnMut(&str) -> bool) -> Vec<Mark> {
     let adv = &data["advanced"];
     let mut marks = Vec::new();
     for (n, line) in lines.iter().enumerate() {
@@ -497,7 +498,7 @@ fn countdowns(data: &Value, lines: &[Line], timing: &Timing, slots: &[Option<Slo
             marks.push(dot(fonts, &fill, &stroke, radius, border, Some((font.as_str(), number.as_str(), font_size)), base, cy, a));
             continue;
         }
-        let image = if mode == 1 { pics.get(adv[format!("{p}_image")].as_str().unwrap_or("")) } else { None };
+        let image: Option<String> = if mode == 1 { adv[format!("{p}_image")].as_str().filter(|p| has_picture(p)).map(String::from) } else { None };
         // Left to Right: chấm bên trái biến mất trước. Right to Left: chấm bên phải biến mất trước
         let (range, vanishing) = if direction == 0 { (total - visible..total, total - visible) } else { (0..visible, visible - 1) };
         for i in range {
@@ -517,7 +518,7 @@ fn countdowns(data: &Value, lines: &[Line], timing: &Timing, slots: &[Option<Slo
 }
 
 // Vẽ SVG thành ảnh, phóng theo `scale`
-fn draw(svg: &str, options: &usvg::Options, scale: f32) -> Option<tiny_skia::Pixmap> {
+pub(crate) fn draw(svg: &str, options: &usvg::Options, scale: f32) -> Option<tiny_skia::Pixmap> {
     let tree = usvg::Tree::from_str(svg, options).ok()?;
     let size = tree.size();
     let mut pixmap = tiny_skia::Pixmap::new((size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32)?;
@@ -645,7 +646,7 @@ fn record_scene(data: &Value, rows: &VecModel<LyricRow>, view: (usize, Option<us
 
 // ===== Phần 3: gom dữ liệu từ app =====
 // Ghép mỗi dòng lyrics với các khối của nó trên timeline
-fn collect(rows: &VecModel<LyricRow>, timeline: &Timeline) -> Vec<Line> {
+pub(crate) fn collect(rows: &VecModel<LyricRow>, timeline: &Timeline) -> Vec<Line> {
     let mut blocks = timeline.blocks(rows); // (chữ, bắt đầu, kết thúc, dòng số mấy)
     blocks.sort_by(|a, b| a.1.total_cmp(&b.1));
     let mut character = String::new();
@@ -711,7 +712,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
         } else {
             let lines = collect(&rows, &timeline);
             let now = window.get_position(); // vị trí playhead (giây)
-            let Scene { slots, marks } = settings.with_data(|data| scene(data, &lines, now, &mut fonts, &mut pics));
+            let Scene { slots, marks } = settings.with_data(|data| scene(data, &lines, now, &mut fonts, &mut |path| pics.get(path).is_some()));
             (slots, marks)
         };
         // 1 pixel của video bằng bao nhiêu pixel trên màn hình
@@ -760,8 +761,8 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
         // Character Indicator và chấm countdown
         let mut next = Vec::new();
         for mark in marks {
-            let source = match mark.picture {
-                Some(image) => image,
+            let source = match &mark.picture {
+                Some(path) => pics.get(path).unwrap_or_default(),
                 None => {
                     let key = (mark.svg.clone(), scale.to_bits());
                     if let Some(found) = mark_cache.get(&key) {

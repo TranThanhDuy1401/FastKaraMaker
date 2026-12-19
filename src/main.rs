@@ -14,13 +14,19 @@ fn open_url(url: &str) {
     let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
 
+mod export;
+mod formats;
 mod history;
 mod media;
 mod preferences;
 mod preview;
 mod project;
+mod render;
+#[cfg(test)]
+mod selftest;
 mod settings;
 mod stretch;
+mod subtitles;
 mod timeline;
 
 slint::slint! {
@@ -28,7 +34,8 @@ slint::slint! {
     import { Palette, ListView, Button, TextEdit, LineEdit, CheckBox, ComboBox } from "std-widgets.slint";
     import { SettingsPanel, Setting } from "settings.slint";
     import { ColorPicker } from "color_picker.slint";
-    export { Setting }
+    import { ExportState, ExportDialogs } from "export.slint";
+    export { Setting, ExportState }
 
     // Một dòng chữ trên preview (số đo tính theo pixel của video)
     export struct LineView {
@@ -602,11 +609,13 @@ slint::slint! {
         callback open-link(string);
 
         // Có hộp thoại nào đang mở không (để khóa phím tắt và menu)
-        property <bool> dialog-open: root.add-dialog-open || root.edit-dialog-open || root.delete-dialog-open || root.record-dialog-open || root.confirm-dialog-open || root.error-dialog-open || root.color-dialog-open || root.name-dialog-open || root.font-dialog-open || root.delete-character-dialog-open || root.audio-dialog-open || root.about-dialog-open || root.prefs-dialog-open;
+        property <bool> dialog-open: root.add-dialog-open || root.edit-dialog-open || root.delete-dialog-open || root.record-dialog-open || root.confirm-dialog-open || root.error-dialog-open || root.color-dialog-open || root.name-dialog-open || root.font-dialog-open || root.delete-character-dialog-open || root.audio-dialog-open || root.about-dialog-open || root.prefs-dialog-open || ExportState.options-open || ExportState.running;
         changed confirm-dialog-open => { if (!root.confirm-dialog-open) { keys.focus(); } }
         changed error-dialog-open => { if (!root.error-dialog-open) { keys.focus(); } }
         changed about-dialog-open => { if (!root.about-dialog-open) { keys.focus(); } }
         changed prefs-dialog-open => { if (!root.prefs-dialog-open) { keys.focus(); } }
+        property <bool> export-open: ExportState.options-open || ExportState.running;
+        changed export-open => { if (!root.export-open) { keys.focus(); } }
 
         function ask-open() {
             // Đang trống thì khỏi hỏi
@@ -697,7 +706,30 @@ slint::slint! {
                         activated => { root.remove-logo(); }
                     }
                 }
-                MenuItem { title: "Export"; enabled: false; }
+                Menu {
+                    title: "Export";
+                    MenuItem {
+                        title: "Export Video Overlay";
+                        enabled: !root.has-video && !root.dialog-open && !root.recording;
+                        activated => { ExportState.request(false); }
+                    }
+                    MenuItem {
+                        title: "Export Video";
+                        enabled: root.has-video && !root.dialog-open && !root.recording;
+                        activated => { ExportState.request(true); }
+                    }
+                    MenuSeparator { }
+                    MenuItem {
+                        title: "Export .ass";
+                        enabled: !root.dialog-open && !root.recording;
+                        activated => { ExportState.request-subtitle("ass"); }
+                    }
+                    MenuItem {
+                        title: "Export .srt";
+                        enabled: !root.dialog-open && !root.recording;
+                        activated => { ExportState.request-subtitle("srt"); }
+                    }
+                }
             }
             Menu {
                 title: "Edit";
@@ -1801,7 +1833,7 @@ slint::slint! {
                     opacity: 0.7;
                     horizontal-alignment: center;
                 }
-                Rectangle { height: 25px; } // chừa khoảng trống trước phần third party
+                Rectangle { height: 16px; } // chừa khoảng trống trước phần third party
                 Text {
                     text: "Uses FFmpeg (ffmpeg.org), licensed under the GPL";
                     color: Palette.foreground;
@@ -2018,6 +2050,10 @@ slint::slint! {
                     Button { text: "OK"; primary: true; clicked => { root.rename-character(root.new-name); root.commit(""); root.name-dialog-open = false; } }
                 }
             }
+        }
+        ExportDialogs {
+            width: root.width;
+            height: root.height;
         }
         } // hết FocusScope "keys"
     }
@@ -2269,6 +2305,7 @@ fn main() {
     let _preview = preview::setup(&window, rows.clone(), timeline.clone(), settings.clone());
     let media = media::setup(&window, timeline.clone());
     let doc = project::setup(&window, rows.clone(), timeline.clone(), settings.clone(), media.clone());
+    export::setup(&window, rows.clone(), timeline.clone(), settings.clone(), media.clone());
     history::setup(&window, rows.clone(), timeline, settings, doc, media);
     window.run().unwrap();
 }

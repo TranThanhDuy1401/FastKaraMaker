@@ -1,0 +1,344 @@
+// Hộp thoại Export Video Overlay / Export Video và hộp thoại tiến độ
+import { Palette, Button, CheckBox, ComboBox, LineEdit, ProgressIndicator } from "std-widgets.slint";
+
+// Cầu nối giữa giao diện và export.rs
+export global ExportState {
+    // Lệnh từ menu: false = Export Video Overlay, true = Export Video
+    callback request(bool);
+    callback request-subtitle(string); // "srt" hoặc "ass"
+    callback subtitle-picked(string, string); // định dạng, đường dẫn
+
+    // ----- Hộp thoại chọn kiểu xuất -----
+    in-out property <bool> options-open: false;
+    in property <bool> video-mode: false; // true = Export Video (không có Key Color, không có "with Audio")
+    in property <string> info-text;
+    in property <string> resolution-text;
+    in property <[string]> fps-labels;
+    in-out property <int> fps-index: 4;
+    in-out property <string> fps-custom: "30";
+    in property <[string]> format-labels;
+    in-out property <int> format-index;
+    in property <[string]> encoder-labels;
+    in-out property <int> encoder-index;
+    in property <string> hint;
+    in property <string> warning;
+    in property <string> gpu-note; // lời nhắn về GPU (driver NVIDIA không hợp, hoặc GPU dùng được)
+    in property <bool> gpu-note-bad;
+    in property <[string]> key-labels;
+    in-out property <int> key-index;
+    in-out property <string> key-custom: "#ff8000";
+    in property <color> key-color: #00ff00;
+    in property <bool> key-enabled: true;
+    in-out property <bool> include-audio: true;
+    in property <bool> audio-enabled: true;
+    in property <string> audio-text: "Include audio";
+    in property <bool> can-export: false;
+    in property <bool> can-export-audio: false;
+    callback format-changed(int);
+    callback encoder-changed(int);
+    callback options-changed(); // fps, Key Color, ... đổi thì Rust tính lại cảnh báo
+    callback start(bool); // bấm Export (true = Export with Audio)
+    callback file-picked(string); // người dùng đã chọn nơi lưu
+    callback caps-ready(); // thread phụ đã dò xong ffmpeg, mở hộp thoại được rồi
+    callback open-download(); // mở trang tải ffmpeg bản khác
+    callback caps-loaded(); // đổi ffmpeg khác và đã dò xong
+    in property <[string]> ffmpeg-labels;
+    in-out property <int> ffmpeg-index;
+    in property <bool> ffmpeg-removable;
+    in-out property <bool> loading: false; // đang dò ffmpeg vừa chọn
+    callback ffmpeg-selected(int);
+    callback ffmpeg-add();
+    callback ffmpeg-remove();
+    callback ffmpeg-added(string, bool); // đường dẫn, có đúng là ffmpeg không
+
+    // ----- Hộp thoại tiến độ -----
+    in-out property <bool> running: false;
+    in property <string> status-text;
+    in property <float> progress;
+    in property <bool> paused;
+    in property <bool> finishing;
+    in property <bool> has-preview;
+    in property <image> preview;
+    callback toggle-pause();
+    callback cancel();
+}
+
+// Lớp phủ tối + khung giữa màn hình (giống ModalDialog của cửa sổ chính)
+component ExportModal inherits Rectangle {
+    in property <bool> open;
+    in property <length> dialog-width: 520px;
+    in property <length> dialog-height: 360px;
+
+    property <float> t: root.open ? 1.0 : 0.0;
+    animate t {
+        duration: 220ms;
+        easing: ease-out;
+    }
+
+    visible: self.t > 0;
+    opacity: self.t;
+    background: #00000080;
+
+    TouchArea { }
+
+    Rectangle {
+        width: min(root.dialog-width, root.width - 40px);
+        height: min(root.dialog-height, root.height - 40px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Palette.background;
+        border-width: 1px;
+        border-color: Palette.border;
+        border-radius: 8px;
+        transform-scale: 0.9 + 0.1 * root.t;
+
+        @children
+    }
+}
+
+component Row inherits HorizontalLayout {
+    in property <string> label;
+    spacing: 8px;
+    Text {
+        text: root.label;
+        color: Palette.foreground;
+        vertical-alignment: center;
+        width: 110px;
+    }
+    @children
+}
+
+export component ExportDialogs inherits Rectangle {
+    // ===== Chọn kiểu xuất =====
+    ExportModal {
+        open: ExportState.options-open;
+        width: root.width;
+        height: root.height;
+        dialog-width: 560px;
+        dialog-height: (ExportState.video-mode ? 600px : 640px) + (ExportState.gpu-note-bad ? 90px : 0px);
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 8px;
+
+            Text {
+                text: ExportState.video-mode ? "Export Video" : "Export Video Overlay";
+                font-size: 16px;
+                font-weight: 700;
+                color: Palette.foreground;
+            }
+            Text {
+                visible: ExportState.info-text != "";
+                text: ExportState.info-text;
+                color: Palette.foreground;
+                wrap: word-wrap;
+            }
+            Row {
+                label: "Video resolution:";
+                Text {
+                    text: ExportState.resolution-text;
+                    color: Palette.foreground;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+            }
+            Row {
+                label: "ffmpeg:";
+                ComboBox {
+                    model: ExportState.ffmpeg-labels;
+                    current-index <=> ExportState.ffmpeg-index;
+                    selected => { ExportState.ffmpeg-selected(ExportState.ffmpeg-index); }
+                    horizontal-stretch: 1;
+                }
+                Button {
+                    text: "Add...";
+                    clicked => { ExportState.ffmpeg-add(); }
+                }
+                if ExportState.ffmpeg-removable: Button {
+                    text: "Remove";
+                    clicked => { ExportState.ffmpeg-remove(); }
+                }
+            }
+            Row {
+                label: "FPS:";
+                ComboBox {
+                    model: ExportState.fps-labels;
+                    current-index <=> ExportState.fps-index;
+                    selected => { ExportState.options-changed(); }
+                    horizontal-stretch: 1;
+                }
+                LineEdit {
+                    visible: ExportState.fps-index == ExportState.fps-labels.length - 1;
+                    width: 80px;
+                    text <=> ExportState.fps-custom;
+                    edited => { ExportState.options-changed(); }
+                }
+            }
+            Row {
+                label: "Format:";
+                ComboBox {
+                    model: ExportState.format-labels;
+                    current-index <=> ExportState.format-index;
+                    selected => { ExportState.format-changed(ExportState.format-index); }
+                }
+            }
+            Row {
+                label: "Encoder:";
+                ComboBox {
+                    model: ExportState.encoder-labels;
+                    current-index <=> ExportState.encoder-index;
+                    enabled: ExportState.encoder-labels.length > 1;
+                    selected => { ExportState.encoder-changed(ExportState.encoder-index); }
+                }
+            }
+            Text {
+                text: ExportState.hint;
+                color: Palette.foreground;
+                opacity: 0.65;
+                wrap: word-wrap;
+            }
+            Text {
+                visible: ExportState.gpu-note != "";
+                text: ExportState.gpu-note;
+                color: ExportState.gpu-note-bad ? #e08a8a : #7cc58f;
+                wrap: word-wrap;
+            }
+            if ExportState.gpu-note-bad: HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Download other FFmpeg versions";
+                    color: Palette.foreground;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Button {
+                    text: "Download";
+                    clicked => { ExportState.open-download(); }
+                }
+            }
+            if ExportState.gpu-note-bad: Text {
+                text: "GPL, static versions are recommended.";
+                color: Palette.foreground;
+                opacity: 0.65;
+                wrap: word-wrap;
+            }
+            if !ExportState.video-mode: Row {
+                label: "Key Color:";
+                ComboBox {
+                    model: ExportState.key-labels;
+                    current-index <=> ExportState.key-index;
+                    enabled: ExportState.key-enabled;
+                    selected => { ExportState.options-changed(); }
+                    horizontal-stretch: 1;
+                }
+                LineEdit {
+                    visible: ExportState.key-index == ExportState.key-labels.length - 1;
+                    width: 90px;
+                    enabled: ExportState.key-enabled;
+                    text <=> ExportState.key-custom;
+                    edited => { ExportState.options-changed(); }
+                }
+                Rectangle {
+                    width: 28px;
+                    height: 22px;
+                    background: ExportState.key-color;
+                    border-width: 1px;
+                    border-color: Palette.border;
+                    opacity: ExportState.key-enabled ? 1 : 0.4;
+                }
+            }
+            if ExportState.video-mode: CheckBox {
+                text: ExportState.audio-text;
+                enabled: ExportState.audio-enabled;
+                checked <=> ExportState.include-audio;
+            }
+            Text {
+                visible: ExportState.warning != "";
+                text: ExportState.warning;
+                color: #d98200;
+                wrap: word-wrap;
+            }
+            Text {
+                text: ExportState.video-mode
+                    ? "Tip: H.264 is the fastest and the most compatible. H.265 and VP9 make smaller files but are slower. Real speed depends on your computer."
+                    : "Tip: lightly compressed formats (DNxHR, Ut Video, QuickTime Animation) usually export faster but make much bigger files. Heavily compressed formats (H.265, VP9) are slower but smaller. ProRes is big and not especially fast. Real speed depends on your computer.";
+                color: Palette.foreground;
+                opacity: 0.65;
+                wrap: word-wrap;
+            }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: "Export Video";
+                    primary: true;
+                    enabled: ExportState.can-export;
+                    clicked => { ExportState.start(false); }
+                }
+                if !ExportState.video-mode: Button {
+                    text: "Export with Audio";
+                    enabled: ExportState.can-export-audio;
+                    clicked => { ExportState.start(true); }
+                }
+                Button {
+                    text: "Cancel";
+                    clicked => { ExportState.options-open = false; }
+                }
+            }
+        }
+    }
+
+    // ===== Tiến độ =====
+    ExportModal {
+        open: ExportState.running;
+        width: root.width;
+        height: root.height;
+        dialog-width: 460px;
+        dialog-height: ExportState.has-preview ? 380px : 170px;
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+
+            Text {
+                text: ExportState.video-mode ? "Exporting video" : "Exporting video overlay";
+                font-size: 16px;
+                font-weight: 700;
+                color: Palette.foreground;
+            }
+            if ExportState.has-preview: Rectangle {
+                vertical-stretch: 1;
+                background: #000000;
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: ExportState.preview;
+                    image-fit: contain;
+                }
+            }
+            Text {
+                text: ExportState.status-text;
+                color: Palette.foreground;
+                wrap: word-wrap;
+            }
+            ProgressIndicator {
+                progress: ExportState.progress;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: ExportState.paused ? "Resume" : "Pause";
+                    enabled: !ExportState.finishing;
+                    clicked => { ExportState.toggle-pause(); }
+                }
+                Button {
+                    text: "Cancel";
+                    clicked => { ExportState.cancel(); }
+                }
+            }
+        }
+    }
+}

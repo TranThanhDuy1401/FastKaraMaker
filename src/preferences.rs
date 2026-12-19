@@ -14,7 +14,7 @@ fn path() -> PathBuf {
 }
 
 // Chưa có file hoặc file hỏng thì dùng cài đặt mặc định
-fn read() -> Value {
+pub(crate) fn read() -> Value {
     fs::read_to_string(path())
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
@@ -22,7 +22,7 @@ fn read() -> Value {
         .unwrap_or_else(|| json!({}))
 }
 
-fn write(data: &Value) -> std::io::Result<()> {
+pub(crate) fn write(data: &Value) -> std::io::Result<()> {
     let path = path();
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
