@@ -1,14 +1,20 @@
-name: Build deb arm64
+name: Build deb
 
 on:
   workflow_dispatch:
-  push:
-    tags: ['v*']
+  workflow_call:
 
 jobs:
-  deb-arm64:
-    runs-on: ubuntu-24.04-arm
+  deb:
+    name: deb ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
     container: ubuntu:22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
     env:
       DEBIAN_FRONTEND: noninteractive
     steps:
@@ -27,7 +33,7 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Build
-        run: cargo build --release
+        run: cargo build --release --locked
 
       - name: Check glibc version
         run: objdump -T target/release/fastkaramaker | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
@@ -36,11 +42,11 @@ jobs:
         run: |
           PKG=packaging/debian/pkg
           install -Dm755 target/release/fastkaramaker $PKG/usr/bin/fastkaramaker
-          sed -i 's/^Architecture: .*/Architecture: arm64/' $PKG/DEBIAN/control
+          sed -i 's/^Architecture: .*/Architecture: ${{ matrix.arch }}/' $PKG/DEBIAN/control
           VERSION=$(grep '^Version:' $PKG/DEBIAN/control | cut -d' ' -f2)
-          dpkg-deb --build --root-owner-group $PKG fastkaramaker_${VERSION}_arm64.deb
+          dpkg-deb --build --root-owner-group $PKG fastkaramaker_${VERSION}_${{ matrix.arch }}.deb
 
       - uses: actions/upload-artifact@v4
         with:
-          name: fastkaramaker-deb-arm64
-          path: fastkaramaker_*_arm64.deb
+          name: fastkaramaker-deb-${{ matrix.arch }}
+          path: fastkaramaker_*_${{ matrix.arch }}.deb

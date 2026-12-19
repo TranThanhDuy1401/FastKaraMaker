@@ -1,0 +1,45 @@
+name: Build rpm
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+jobs:
+  rpm:
+    name: rpm ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    container: fedora:44
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    steps:
+      - name: Install build dependencies
+        run: |
+          dnf install -y git tar gzip gcc gcc-c++ make pkgconf-pkg-config curl \
+            alsa-lib-devel fontconfig-devel freetype-devel \
+            libxkbcommon-devel libX11-devel wayland-devel mesa-libGL-devel \
+            rpm-build
+
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: CARGO_TARGET_DIR=target-rpm cargo build --release --locked
+
+      - name: Package rpm
+        run: |
+          rpmbuild -bb --build-in-place \
+            --define "_topdir $PWD/packaging/fedora/out" \
+            packaging/fedora/fastkaramaker.spec
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fastkaramaker-rpm-${{ matrix.arch }}
+          path: packaging/fedora/out/RPMS/*/*.rpm

@@ -1,0 +1,68 @@
+name: Build AppImage
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+jobs:
+  appimage:
+    name: AppImage ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    # Build trên Ubuntu 22.04 để glibc thấp -> chạy được trên nhiều distro
+    container: ubuntu:22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      ARCH: ${{ matrix.arch }}   # appimagetool đọc biến này
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git build-essential pkg-config curl ca-certificates binutils file \
+            libasound2-dev libfontconfig1-dev libfreetype6-dev \
+            libxkbcommon-dev libx11-dev libwayland-dev libgl1-mesa-dev
+
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Check glibc version
+        run: objdump -T target/release/fastkaramaker | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
+
+      - name: Create AppDir
+        run: |
+          ID=io.github.TranThanhDuy1401.FastKaraMaker
+          APPDIR=packaging/appimage/FastKaraMaker.AppDir
+          rm -rf "$APPDIR"
+          install -Dm755 target/release/fastkaramaker "$APPDIR/usr/bin/fastkaramaker"
+          install -Dm644 packaging/$ID.desktop "$APPDIR/$ID.desktop"
+          install -Dm644 packaging/$ID.png "$APPDIR/$ID.png"
+          ln -s $ID.png "$APPDIR/.DirIcon"
+          ln -s usr/bin/fastkaramaker "$APPDIR/AppRun"
+
+      - name: Build AppImage
+        run: |
+          curl -fsSL -o appimagetool \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage"
+          chmod +x appimagetool
+          VERSION=$(cat VERSION)
+          # Container không có FUSE nên phải dùng extract-and-run
+          ./appimagetool --appimage-extract-and-run --no-appstream \
+            packaging/appimage/FastKaraMaker.AppDir \
+            "FastKaraMaker-${VERSION}-${ARCH}.AppImage"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fastkaramaker-appimage-${{ matrix.arch }}
+          path: FastKaraMaker-*.AppImage

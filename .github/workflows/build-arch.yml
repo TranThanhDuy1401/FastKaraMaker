@@ -1,0 +1,49 @@
+name: Build Arch package
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+jobs:
+  arch:
+    name: arch ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04, image: 'archlinux:base-devel' }
+          # Arch Linux ARM không có image chính thức, đang dùng image cộng đồng
+          - { arch: aarch64, runner: ubuntu-24.04-arm, image: 'menci/archlinuxarm:base-devel' }
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed git rust
+
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies listed in PKGBUILD
+        run: |
+          deps=$(source packaging/arch/PKGBUILD; printf '%s\n' "${depends[@]}" "${makedepends[@]}" | grep -vx cargo)
+          pacman -S --noconfirm --needed $deps
+
+      - name: Build package
+        run: |
+          # PKGBUILD tải source từ tag trên GitHub và có sha256 cố định.
+          # Trong CI tự đóng tarball từ commit hiện tại, nên bỏ qua kiểm tra checksum.
+          TAG=$(sed -n 's/^_tag=//p' packaging/arch/PKGBUILD)
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          mkdir /build
+          git archive --format=tar.gz --prefix="FastKaraMaker-${TAG#v}/" \
+            -o "/build/fastkaramaker-${TAG}.tar.gz" HEAD
+          cp packaging/arch/PKGBUILD /build/
+          useradd -m builder
+          chown -R builder /build
+          cd /build
+          runuser -u builder -- makepkg -f --noconfirm --skipchecksums
+          cp /build/*.pkg.tar.zst "$GITHUB_WORKSPACE/"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fastkaramaker-arch-${{ matrix.arch }}
+          path: '*.pkg.tar.zst'

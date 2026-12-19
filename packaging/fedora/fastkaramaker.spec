@@ -7,7 +7,7 @@ Release:        1%{?dist}
 Summary:        A tool for making karaoke lyrics timing and subtitle files
 License:        GPL-3.0-or-later
 URL:            https://github.com/TranThanhDuy1401/FastKaraMaker
-ExclusiveArch:  x86_64
+ExclusiveArch:  x86_64 aarch64
 Requires:       /usr/bin/ffmpeg
 Requires:       /usr/bin/fc-list
 Requires:       /usr/bin/xdg-open

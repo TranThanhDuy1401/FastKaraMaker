@@ -1,0 +1,53 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag must match VERSION
+        run: |
+          if [ "$GITHUB_REF_NAME" != "v$(cat VERSION)" ]; then
+            echo "Tag $GITHUB_REF_NAME khong khop VERSION ($(cat VERSION)). Chay bump_version.py chua?"
+            exit 1
+          fi
+
+  deb:
+    needs: check
+    uses: ./.github/workflows/build-deb.yml
+
+  rpm:
+    needs: check
+    uses: ./.github/workflows/build-rpm.yml
+
+  arch:
+    needs: check
+    uses: ./.github/workflows/build-arch.yml
+
+  appimage:
+    needs: check
+    uses: ./.github/workflows/build-appimage.yml
+
+  publish:
+    needs: [deb, rpm, arch, appimage]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: List files
+        run: ls -lh dist
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
