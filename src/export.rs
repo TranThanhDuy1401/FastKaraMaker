@@ -258,7 +258,7 @@ impl Dialog {
         st.set_warning(warnings.join("\n").into());
 
         let note = if self.caps.nvenc_problem {
-            Some((true, "GPU encoding is unavailable: Your NVIDIA driver is not compatible with this version of FFmpeg. CPU export still works."))
+            Some((true, "GPU encoding is unavailable: This version of FFmpeg cannot use your NVIDIA graphics card (the driver or the card is not supported by it). Try another FFmpeg version, or CPU export still works."))
         } else if !self.caps.gpu.is_empty() {
             Some((false, "GPU encoding is supported. This FFmpeg version is compatible with your graphics card's driver."))
         } else {

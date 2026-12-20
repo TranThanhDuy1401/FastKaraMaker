@@ -1,4 +1,9 @@
-# FastKaraMaker
+<p align="center">
+  <img src="assets/about-logo.png" width="160" alt="FastKaraMaker logo">
+</p>
+
+<h1 align="center">FastKaraMaker</h1>
+
 A program that helps:
 - Creating karaoke videos quickly
 - Creating lyric overlays quickly to import into other video editing programs
@@ -55,5 +60,12 @@ Same as import image, but the layer of it is on top all of that (video and image
 
 
 # Note
-- Fedora Users:
+- __Fedora Users:__
+Fedora's default `ffmpeg-free` does not include many codecs (H.264, AAC...), so importing videos or exporting may fail. To fix it, enable the [RPM Fusion](https://rpmfusion.org/Configuration) repositories, then replace `ffmpeg-free` with the full `ffmpeg`:
+
+```
+sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$(rpm -E %fedora).noarch.rpm
 sudo dnf swap ffmpeg-free ffmpeg --allowerasing
+```
+
+Restart FastKaraMaker after that.

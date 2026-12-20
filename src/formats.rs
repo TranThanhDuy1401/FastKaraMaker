@@ -290,7 +290,7 @@ pub struct Caps {
     pub ffmpeg: bool,
     pub encoders: HashSet<String>,
     pub gpu: HashMap<&'static str, Vec<Gpu>>,
-    pub nvenc_problem: bool, // có NVENC nhưng driver NVIDIA không hợp với ffmpeg này
+    pub nvenc_problem: bool, // có NVENC nhưng ffmpeg này không dùng được với card NVIDIA của máy (driver lệch phiên bản, GPU không được hỗ trợ...)
 }
 
 fn list_encoders(ffmpeg: &str) -> Option<HashSet<String>> {
@@ -368,8 +368,11 @@ pub fn detect(ffmpeg: &str) -> Arc<Caps> {
         let (works, error) = handle.join().unwrap_or((false, String::new()));
         if works {
             found.entry(id).or_default().push(g);
-        } else if g.encoder.ends_with("_nvenc") && error.to_lowercase().contains("nvenc api version") {
-            nvenc_problem = true;
+        } else {
+            // Có NVENC trong ffmpeg nhưng thử không chạy được (driver lệch phiên bản, GPU không được hỗ trợ...)
+            if g.encoder.ends_with("_nvenc") {
+                nvenc_problem = true;
+            }
         }
     }
     let caps = Arc::new(Caps { ffmpeg: true, encoders, gpu: found, nvenc_problem });
