@@ -5,6 +5,7 @@ use std::ffi::OsStr;
 use std::process::Command;
 
 pub fn command(program: impl AsRef<OsStr>) -> Command {
+    #[allow(unused_mut)] // chỉ Windows mới cần mut (đặt cờ ẩn cửa sổ console)
     let mut cmd = Command::new(program);
     #[cfg(target_os = "windows")]
     {

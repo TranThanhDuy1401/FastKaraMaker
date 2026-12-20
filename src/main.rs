@@ -36,7 +36,7 @@ mod update;
 slint::slint! {
     #[edition = "1.19"]
     import { Palette, ListView, Button, TextEdit, LineEdit, CheckBox, ComboBox } from "std-widgets.slint";
-    import { SettingsPanel, Setting } from "settings.slint";
+    import { SettingsPanel, Setting, SkySlider } from "settings.slint";
     import { ColorPicker } from "color_picker.slint";
     import { ExportState, ExportDialogs } from "export.slint";
     export { Setting, ExportState }
@@ -76,78 +76,6 @@ slint::slint! {
     }
 
     // Hộp thoại dùng chung: lớp phủ tối + khung giữa màn hình, có hiệu ứng fade và zoom
-    // Thanh trượt tự vẽ để chọn được màu
-    component SkySlider inherits Rectangle {
-        in property <float> minimum;
-        in property <float> maximum: 1;
-        in-out property <float> value;
-        callback changed(float);
-
-        property <length> knob: 20px;
-        property <float> ratio: (root.value - root.minimum) / (root.maximum - root.minimum);
-        property <float> picked;
-
-        // Đổi vị trí chuột thành mốc gần nhất
-        function pick(x: length) {
-            root.picked = clamp(Math.round(root.minimum + (x - root.knob / 2) / (root.width - root.knob) * (root.maximum - root.minimum)), root.minimum, root.maximum);
-            if (root.picked != root.value) {
-                root.value = root.picked;
-                root.changed(root.value);
-            }
-        }
-
-        // Rãnh nền
-        Rectangle {
-            x: root.knob / 2;
-            y: (parent.height - self.height) / 2;
-            width: parent.width - root.knob;
-            height: 4px;
-            border-radius: 2px;
-            background: Palette.border;
-        }
-        // Phần đã kéo
-        Rectangle {
-            x: root.knob / 2;
-            y: (parent.height - self.height) / 2;
-            width: (parent.width - root.knob) * root.ratio;
-            height: 4px;
-            border-radius: 2px;
-            background: #87ceeb;
-        }
-        // Núm: vòng ngoài khác màu nền
-        Rectangle {
-            x: (parent.width - root.knob) * root.ratio;
-            y: (parent.height - self.height) / 2;
-            width: root.knob;
-            height: root.knob;
-            border-radius: root.knob / 2;
-            background: Palette.alternate-background;
-            border-width: 1px;
-            border-color: Palette.border;
-
-            // Chấm xanh ở giữa, rê chuột vào thì to ra
-            Rectangle {
-                width: slide.pressed ? 10px : slide.has-hover ? 16px : 13px;
-                height: self.width;
-                border-radius: self.width / 2;
-                background: #87ceeb;
-                animate width { duration: 150ms; }
-            }
-        }
-        slide := TouchArea {
-            pointer-event(e) => {
-                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                    root.pick(self.mouse-x);
-                }
-            }
-            moved => {
-                if (self.pressed) {
-                    root.pick(self.mouse-x);
-                }
-            }
-        }
-    }
-
     component ModalDialog inherits Rectangle {
         in property <bool> open;
         in property <length> dialog-width: 520px;
@@ -755,6 +683,9 @@ slint::slint! {
         in-out property <bool> update-dialog-open: false;
         in-out property <string> update-message; // nội dung đang hiện trong hộp thoại
         in-out property <string> update-url; // link trang tải ("" = không có bản mới, ẩn nút Download)
+        // Câu hỏi lần đầu mở app: có tự kiểm tra bản mới không
+        in-out property <bool> update-question-open: false;
+        callback update-question-answered(int); // 0 = Yes, 1 = No, 2 = Ask me later, 3 = Don't ask again (Rust lưu ra file)
         callback check-updates(); // Rust đi hỏi GitHub ở thread phụ
         // Preferences: giá trị đang dùng (Rust đọc từ settings.json lúc mở app)
         in-out property <bool> prefs-dialog-open: false;
@@ -782,11 +713,12 @@ slint::slint! {
         callback open-link(string);
 
         // Có hộp thoại nào đang mở không (để khóa phím tắt và menu)
-        property <bool> dialog-open: root.add-dialog-open || root.edit-dialog-open || root.delete-dialog-open || root.record-dialog-open || root.confirm-dialog-open || root.error-dialog-open || root.color-dialog-open || root.name-dialog-open || root.font-dialog-open || root.delete-character-dialog-open || root.audio-dialog-open || root.about-dialog-open || root.update-dialog-open || root.prefs-dialog-open || ExportState.options-open || ExportState.running;
+        property <bool> dialog-open: root.add-dialog-open || root.edit-dialog-open || root.delete-dialog-open || root.record-dialog-open || root.confirm-dialog-open || root.error-dialog-open || root.color-dialog-open || root.name-dialog-open || root.font-dialog-open || root.delete-character-dialog-open || root.audio-dialog-open || root.about-dialog-open || root.update-dialog-open || root.update-question-open || root.prefs-dialog-open || ExportState.options-open || ExportState.running;
         changed confirm-dialog-open => { if (!root.confirm-dialog-open) { keys.focus(); } }
         changed error-dialog-open => { if (!root.error-dialog-open) { keys.focus(); } }
         changed about-dialog-open => { if (!root.about-dialog-open) { keys.focus(); } }
         changed update-dialog-open => { if (!root.update-dialog-open) { keys.focus(); } }
+        changed update-question-open => { if (!root.update-question-open) { keys.focus(); } }
         changed prefs-dialog-open => { if (!root.prefs-dialog-open) { keys.focus(); } }
         property <bool> export-open: ExportState.options-open || ExportState.running;
         changed export-open => { if (!root.export-open) { keys.focus(); } }
@@ -2159,6 +2091,65 @@ slint::slint! {
                 }
             }
         }
+        // ===== Hỏi có tự kiểm tra bản mới khi mở app không (chỉ hỏi lần đầu) =====
+        ModalDialog {
+            open: root.update-question-open;
+            width: root.width;
+            height: root.height;
+            dialog-width: 520px;
+            dialog-height: 190px;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                Text {
+                    text: "Check for updates";
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Palette.foreground;
+                }
+                Text {
+                    text: "Do you want FastKaraMaker to check for updates every time it starts?\nYou can change this later in Edit > Preferences.";
+                    color: Palette.foreground;
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 6px;
+                    Button {
+                        text: "Yes";
+                        primary: true;
+                        clicked => {
+                            root.update-question-open = false;
+                            root.update-question-answered(0);
+                        }
+                    }
+                    Button {
+                        text: "No";
+                        clicked => {
+                            root.update-question-open = false;
+                            root.update-question-answered(1);
+                        }
+                    }
+                    Button {
+                        text: "Ask me later";
+                        clicked => {
+                            root.update-question-open = false;
+                            root.update-question-answered(2);
+                        }
+                    }
+                    Button {
+                        text: "Don't ask again";
+                        clicked => {
+                            root.update-question-open = false;
+                            root.update-question-answered(3);
+                        }
+                    }
+                }
+            }
+        }
         // ===== Báo lỗi =====
         ModalDialog {
             open: root.error-dialog-open;
@@ -2399,6 +2390,20 @@ fn select_only(rows: &VecModel<LyricRow>, index: i32) {
     }
 }
 
+// Tự kiểm tra bản mới (không hiện gì nếu đang dùng bản mới nhất hoặc không có mạng):
+// chỉ khi CÓ bản mới mới bật hộp thoại báo
+fn silent_update_check(weak: slint::Weak<MainWindow>) {
+    std::thread::spawn(move || {
+        if let Ok(Some(release)) = update::check(APP_VERSION) {
+            let _ = weak.upgrade_in_event_loop(move |w| {
+                w.set_update_message(format!("A new version is available: {}\nYou are using {}.", release.version, APP_VERSION).into());
+                w.set_update_url(release.url.into());
+                w.set_update_dialog_open(true);
+            });
+        }
+    });
+}
+
 fn main() {
     // Wayland / X11: tên này trùng tên file .desktop thì thanh tiêu đề mới lấy đúng icon
     // Phải khởi tạo nền tảng (backend) mặc định trước, không thì set_xdg_app_id báo "No default Slint platform"
@@ -2412,6 +2417,10 @@ fn main() {
     window.set_app_version(APP_VERSION.into());
     preferences::setup(&window);
     window.on_open_link(|url| open_url(&url));
+    // Đã bật tự kiểm tra thì kiểm tra ngay. Lần đầu (đang hỏi) thì đợi người dùng trả lời đã
+    if window.get_auto_check_updates() && !window.get_update_question_open() {
+        silent_update_check(window.as_weak());
+    }
 
     // About > Check for updates: hỏi GitHub ở thread phụ để cửa sổ không bị đứng
     window.on_check_updates({

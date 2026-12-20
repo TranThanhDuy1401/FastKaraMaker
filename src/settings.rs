@@ -89,7 +89,7 @@ layers.@.scale_x|Scale X (%)|1|100|1|500
 layers.@.scale_y|Scale Y (%)|1|100|1|500
 lock.@|Lock ratio|2|false
 |Transparency|0
-layers.@.opacity|Transparency (%)|1|100|0|100";
+layers.@.opacity|Transparency (%)|7|100|0|100";
 
 const LAYERS: [&str; 3] = ["video", "image", "logo"];
 
@@ -201,7 +201,7 @@ impl State {
         };
         item.value = v.as_i64().unwrap_or(v.as_bool().unwrap_or(false) as i64) as i32;
         match item.kind {
-            1 => (item.min, item.max) = (spec[4].parse().unwrap(), spec[5].parse().unwrap()),
+            1 | 7 => (item.min, item.max) = (spec[4].parse().unwrap(), spec[5].parse().unwrap()),
             3 => item.options = ModelRc::new(VecModel::from(spec[4].split(';').map(SharedString::from).collect::<Vec<_>>())),
             4 => item.color = color_of(&v),
             5 => item.text = v.as_str().and_then(|p| p.rsplit('/').next()).unwrap_or_default().into(),

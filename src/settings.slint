@@ -1,6 +1,82 @@
 import { Button, CheckBox, ComboBox, SpinBox, ScrollView, Palette } from "std-widgets.slint";
 
-// Một dòng trong bảng Settings. kind: 0 tiêu đề, 1 số, 2 checkbox, 3 danh sách, 4 màu, 5 chọn ảnh, 6 font
+// Thanh trượt tự vẽ (số nguyên) để chọn được màu
+export component SkySlider inherits Rectangle {
+    in property <float> minimum;
+    in property <float> maximum: 1;
+    in-out property <float> value;
+    // true: thanh trượt không tự đổi `value`, chỉ báo qua changed() rồi chờ bên ngoài gán lại (dùng cho bảng Settings)
+    in property <bool> controlled: false;
+    callback changed(float);
+
+    property <length> knob: 20px;
+    property <float> ratio: (root.value - root.minimum) / (root.maximum - root.minimum);
+    property <float> picked;
+
+    // Đổi vị trí chuột thành mốc gần nhất
+    function pick(x: length) {
+        root.picked = clamp(Math.round(root.minimum + (x - root.knob / 2) / (root.width - root.knob) * (root.maximum - root.minimum)), root.minimum, root.maximum);
+        if (root.picked != root.value) {
+            if (!root.controlled) {
+                root.value = root.picked;
+            }
+            root.changed(root.picked);
+        }
+    }
+
+    // Rãnh nền
+    Rectangle {
+        x: root.knob / 2;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - root.knob;
+        height: 4px;
+        border-radius: 2px;
+        background: Palette.border;
+    }
+    // Phần đã kéo
+    Rectangle {
+        x: root.knob / 2;
+        y: (parent.height - self.height) / 2;
+        width: (parent.width - root.knob) * root.ratio;
+        height: 4px;
+        border-radius: 2px;
+        background: #87ceeb;
+    }
+    // Núm: vòng ngoài khác màu nền
+    Rectangle {
+        x: (parent.width - root.knob) * root.ratio;
+        y: (parent.height - self.height) / 2;
+        width: root.knob;
+        height: root.knob;
+        border-radius: root.knob / 2;
+        background: Palette.alternate-background;
+        border-width: 1px;
+        border-color: Palette.border;
+
+        // Chấm xanh ở giữa, rê chuột vào thì to ra
+        Rectangle {
+            width: slide.pressed ? 10px : slide.has-hover ? 16px : 13px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: #87ceeb;
+            animate width { duration: 150ms; }
+        }
+    }
+    slide := TouchArea {
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                root.pick(self.mouse-x);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.pick(self.mouse-x);
+            }
+        }
+    }
+}
+
+// Một dòng trong bảng Settings. kind: 0 tiêu đề, 1 số, 2 checkbox, 3 danh sách, 4 màu, 5 chọn ảnh, 6 font, 7 số kèm thanh trượt
 export struct Setting { kind: int, label: string, value: int, min: int, max: int, text: string, options: [string], color: color, enabled: bool }
 
 export component SettingsPanel inherits VerticalLayout {
@@ -74,6 +150,22 @@ export component SettingsPanel inherits VerticalLayout {
                 if item.kind == 1: SpinBox {
                     minimum: item.min; maximum: item.max; value: item.value; enabled: item.enabled;
                     edited(v) => { root.changed(i, v); }
+                }
+                // Ô nhập số + thanh trượt (dùng cho Transparency)
+                if item.kind == 7: HorizontalLayout {
+                    spacing: 8px;
+                    SpinBox {
+                        minimum: item.min; maximum: item.max; value: item.value; enabled: item.enabled;
+                        edited(v) => { root.changed(i, v); }
+                    }
+                    SkySlider {
+                        horizontal-stretch: 1;
+                        min-width: 80px;
+                        height: 30px;
+                        controlled: true;
+                        minimum: item.min; maximum: item.max; value: item.value;
+                        changed(v) => { root.changed(i, Math.round(v)); }
+                    }
                 }
                 if item.kind == 2: CheckBox { checked: item.value == 1; toggled => { root.changed(i, self.checked ? 1 : 0); } }
                 if item.kind == 3: ComboBox {

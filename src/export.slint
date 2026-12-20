@@ -108,11 +108,14 @@ component GuideItem inherits VerticalLayout {
         color: Palette.foreground;
         wrap: word-wrap;
     }
-    Text {
-        x: 14px;
-        text: root.note;
-        color: Palette.foreground;
-        wrap: word-wrap;
+    HorizontalLayout {
+        Rectangle { width: 14px; }
+        Text {
+            horizontal-stretch: 1;
+            text: root.note;
+            color: Palette.foreground;
+            wrap: word-wrap;
+        }
     }
 }
 

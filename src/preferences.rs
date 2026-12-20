@@ -1,5 +1,6 @@
 // Edit > Preferences: đọc / ghi settings.json (cùng file với bản Python)
 use crate::MainWindow;
+use slint::ComponentHandle;
 use serde_json::{json, Value};
 use std::fs;
 use std::path::PathBuf;
@@ -65,6 +66,8 @@ pub fn setup(window: &MainWindow) {
     window.set_pause_video_recording(data["pause_video_when_recording"].as_bool().unwrap_or(false));
     window.set_flash_record_button(data["flash_record_button"].as_bool().unwrap_or(true));
     window.set_auto_check_updates(data["auto_check_updates"].as_bool().unwrap_or(false));
+    // Chưa từng trả lời (hoặc đã chọn "Ask me later") thì hỏi người dùng khi mở app
+    window.set_update_question_open(!data["update_question_asked"].as_bool().unwrap_or(false));
     // Theme: 0 = Automatic (theo hệ điều hành), 1 = Light, 2 = Dark
     window.set_theme(match data["theme"].as_str() {
         Some("light") => 1,
@@ -83,6 +86,29 @@ pub fn setup(window: &MainWindow) {
     window.set_video_decoder(decoder.into());
 
     window.on_key_name(|key| key_name(&key).into());
+
+    // Trả lời câu hỏi lần đầu: 0 = Yes, 1 = No, 2 = Ask me later, 3 = Don't ask again
+    window.on_update_question_answered({
+        let weak = window.as_weak();
+        move |answer| {
+            if answer != 2 {
+                // Ask me later thì không ghi gì, lần sau mở app sẽ hỏi lại
+                let mut data = read();
+                if answer <= 1 {
+                    data["auto_check_updates"] = (answer == 0).into(); // Yes = bật, No = tắt
+                }
+                data["update_question_asked"] = true.into(); // Don't ask again: giữ nguyên mặc định (tắt), chỉ nhớ là đã hỏi
+                let _ = write(&data);
+            }
+            let Some(window) = weak.upgrade() else { return };
+            if answer <= 1 {
+                window.set_auto_check_updates(answer == 0); // nút trong Preferences bật / tắt theo
+            }
+            if answer == 0 {
+                crate::silent_update_check(weak.clone()); // Yes thì kiểm tra luôn lần này
+            }
+        }
+    });
 
     // Bấm Apply thì ghi ra file (giữ nguyên các mục khác trong file)
     window.on_prefs_apply(|key, pause, flash, decoder, update, theme| {
