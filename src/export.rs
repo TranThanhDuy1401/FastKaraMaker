@@ -663,6 +663,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             st.set_ffmpeg_removable(d.options.get(d.index).is_some_and(|o| o.0.starts_with(CUSTOM_PREFIX)));
             d.apply_caps(&window, found.caps);
             *dialog.borrow_mut() = Some(d);
+            st.set_tab(0); // mở lại thì luôn về tab Export
             st.set_options_open(true);
         }
     });

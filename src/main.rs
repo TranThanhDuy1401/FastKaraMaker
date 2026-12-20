@@ -369,7 +369,7 @@ slint::slint! {
         for name[i] in ["Line 1", "Line 2", ""]: Rectangle {
             y: root.ruler-height + i * root.lane-height;
             height: root.lane-height;
-            background: i == 1 ? Palette.alternate-background : Palette.background;
+            background: Palette.background;
             Text {
                 x: 0;
                 width: root.label-width;
@@ -447,23 +447,36 @@ slint::slint! {
                 background: root.gap-color;
             }
 
+            // Nền + chữ của block (không có viền)
             for block in root.blocks: Rectangle {
                 x: (block.start - root.view-start) * root.pps * 1px;
                 y: root.ruler-height + block.lane * root.lane-height + 2px;
                 width: max(2px, (block.end - block.start) * root.pps * 1px);
                 height: max(0px, root.lane-height - 4px);
-                background: block.selected ? #2f80ed : #87ceeb;
-                border-width: 1px;
-                border-color: block.selected ? #1b4f9c : Palette.border;
+                background: block.selected ? #2f80ed : Palette.background.red < 128 ? #2a6f97 : #87ceeb; // dark mode: xanh đậm hơn để chữ trắng đọc được
                 clip: true;
                 Text {
                     width: parent.width;
                     height: parent.height;
                     text: block.text;
-                    color: block.selected ? #ffffff : #102a3a;
+                    color: block.selected || Palette.background.red < 128 ? #ffffff : #102a3a;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
+            }
+
+            // Viền của block, vẽ riêng ở lớp trên và nằm giữa mép block (một nửa trong, một nửa ngoài).
+            // Hai block sát nhau thì viền của chúng chồng khít lên nhau, ra đúng 1 nét bằng viền ở đầu và cuối
+            for block in root.blocks: Rectangle {
+                property <length> bw: (block.end - block.start) * root.pps * 1px > 8px ? 1.5px : 1px;
+                x: (block.start - root.view-start) * root.pps * 1px - self.bw / 2;
+                y: root.ruler-height + block.lane * root.lane-height + 2px - self.bw / 2;
+                width: max(2px, (block.end - block.start) * root.pps * 1px) + self.bw;
+                height: max(0px, root.lane-height - 4px) + self.bw;
+                background: transparent;
+                border-width: self.bw;
+                // Viền: dark mode đỏ sẫm, light mode đen
+                border-color: Palette.background.red < 128 ? #9b0000 : #000000;
             }
 
             // Playhead
@@ -611,8 +624,8 @@ slint::slint! {
         callback menu-at <=> timeline.menu-at;
         callback delete-blocks <=> timeline.delete-blocks;
         // Seek bar: giờ hiện tại, tổng thời gian, và tua tới 1 giây bất kỳ
-        in property <string> position-text: "0:00";
-        in property <string> duration-text: "0:00";
+        in property <string> position-text: "00:00";
+        in property <string> duration-text: "00:00";
         in property <float> music-seconds;
         callback seek-to(float);
         callback scrolled <=> timeline.scrolled;
@@ -663,6 +676,7 @@ slint::slint! {
         in-out property <bool> font-dialog-open;
         callback font-search(string);
         callback font-picked(string);
+        callback refresh-fonts();
         changed font-dialog-open => {
             if (root.font-dialog-open) {
                 font-box.text = "";
@@ -750,15 +764,20 @@ slint::slint! {
         in-out property <string> video-decoder: "cpu"; // cách giải mã video preview: "cpu", "cuda", "vaapi"
         in property <bool> has-nvidia; // máy có card NVIDIA không
         in-out property <bool> auto-check-updates: false; // chỉ lưu, chức năng kiểm tra bản mới chưa làm
+        in-out property <int> theme: 0; // giao diện: 0 = Automatic (theo hệ điều hành), 1 = Light, 2 = Dark
+        changed theme => {
+            Palette.color-scheme = root.theme == 1 ? ColorScheme.light : root.theme == 2 ? ColorScheme.dark : ColorScheme.unknown;
+        }
         // Giá trị đang sửa trong hộp Preferences, chỉ áp dụng khi bấm Apply
         property <string> draft-key;
         property <bool> draft-pause;
         property <bool> draft-flash;
         property <int> draft-decoder; // 0 = CPU, 1 = CUDA, 2 = VAAPI
         property <bool> draft-update;
+        property <int> draft-theme;
         property <bool> key-waiting; // đang chờ người dùng bấm phím mới
         pure callback key-name(string) -> string; // phím -> tên hiển thị (Rust làm)
-        callback prefs-apply(string, bool, bool, string, bool); // phím, pause video, nhấp nháy, decoder, auto update: Rust lưu ra file
+        callback prefs-apply(string, bool, bool, string, bool, int); // phím, pause video, nhấp nháy, decoder, auto update, theme: Rust lưu ra file
         in property <string> app-version;
         callback open-link(string);
 
@@ -910,6 +929,7 @@ slint::slint! {
                         root.draft-flash = root.flash-record-button;
                         root.draft-decoder = root.video-decoder == "cuda" ? 1 : root.video-decoder == "vaapi" ? 2 : 0;
                         root.draft-update = root.auto-check-updates;
+                        root.draft-theme = root.theme;
                         root.key-waiting = false;
                         root.prefs-dialog-open = true;
                     }
@@ -1473,7 +1493,7 @@ slint::slint! {
                     Text {
                         x: 12px;
                         y: parent.height - 32px;
-                        width: 52px;
+                        width: 64px;
                         height: 24px;
                         text: root.position-text;
                         color: Palette.foreground;
@@ -1481,9 +1501,9 @@ slint::slint! {
                         opacity: root.has-music ? 1 : 0.4;
                     }
                     SeekBar {
-                        x: 68px;
+                        x: 80px;
                         y: parent.height - 32px;
-                        width: max(0px, parent.width - 136px);
+                        width: max(0px, parent.width - 160px);
                         height: 24px;
                         position: root.position;
                         total: root.music-seconds;
@@ -1493,9 +1513,9 @@ slint::slint! {
                         released => { root.drag-ended(); }
                     }
                     Text {
-                        x: parent.width - 64px;
+                        x: parent.width - 76px;
                         y: parent.height - 32px;
-                        width: 52px;
+                        width: 64px;
                         height: 24px;
                         text: root.duration-text;
                         color: Palette.foreground;
@@ -1874,12 +1894,25 @@ slint::slint! {
             width: root.width;
             height: root.height;
             dialog-width: 520px;
-            dialog-height: 340px;
+            dialog-height: 390px;
 
             VerticalLayout {
                 padding: 16px;
                 spacing: 12px;
 
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Theme:";
+                        color: Palette.foreground;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    ComboBox {
+                        model: ["Automatic", "Light", "Dark"];
+                        current-index <=> root.draft-theme;
+                    }
+                }
                 HorizontalLayout {
                     spacing: 8px;
                     Text {
@@ -1962,9 +1995,10 @@ slint::slint! {
                             root.flash-record-button = root.draft-flash;
                             root.video-decoder = root.draft-decoder == 1 ? "cuda" : root.draft-decoder == 2 ? "vaapi" : "cpu";
                             root.auto-check-updates = root.draft-update;
+                            root.theme = root.draft-theme;
                             root.key-waiting = false;
                             root.prefs-dialog-open = false;
-                            root.prefs-apply(root.draft-key, root.draft-pause, root.draft-flash, root.video-decoder, root.auto-check-updates);
+                            root.prefs-apply(root.draft-key, root.draft-pause, root.draft-flash, root.video-decoder, root.auto-check-updates, root.theme);
                         }
                     }
                     Button {
@@ -2199,9 +2233,40 @@ slint::slint! {
             VerticalLayout {
                 padding: 16px;
                 spacing: 8px;
-                font-box := LineEdit {
-                    placeholder-text: "Search font...";
-                    edited(t) => { root.font-search(t); }
+                HorizontalLayout {
+                    spacing: 6px;
+                    font-box := LineEdit {
+                        horizontal-stretch: 1;
+                        placeholder-text: "Search font...";
+                        edited(t) => { root.font-search(t); }
+                    }
+                    // Nút refresh: quét lại font vừa cài (icon "refresh" của Material Symbols)
+                    Rectangle {
+                        width: 32px;
+                        height: 32px;
+                        border-width: 1px;
+                        border-color: Palette.border;
+                        border-radius: 4px;
+                        background: refresh-touch.pressed ? Palette.border : refresh-touch.has-hover ? Palette.alternate-background : transparent;
+                        Path {
+                            width: 18px;
+                            height: 18px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            viewbox-width: 24;
+                            viewbox-height: 24;
+                            commands: "M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z";
+                            fill: Palette.foreground;
+                        }
+                        refresh-touch := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => {
+                                root.refresh-fonts();
+                                // Danh sách vừa nạp lại đầy đủ, lọc lại theo chữ đang gõ trong ô tìm
+                                root.font-search(font-box.text);
+                            }
+                        }
+                    }
                 }
                 ListView {
                     vertical-stretch: 1;

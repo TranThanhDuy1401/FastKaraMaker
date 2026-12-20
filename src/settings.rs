@@ -163,6 +163,7 @@ struct State {
     items: Rc<VecModel<Setting>>,
     lock: [bool; 3],  // ô "Lock ratio" của từng lớp (không lưu vào project)
     ratio: [f64; 3],  // scale Y / scale X lúc khóa
+    font_gen: u32,    // tăng mỗi lần bấm Refresh font, để preview biết mà nạp lại font
 }
 
 impl State {
@@ -325,6 +326,11 @@ impl Settings {
         }
     }
 
+    // Số lần đã refresh font (preview so với lần trước để biết có cần nạp lại font không)
+    pub fn font_generation(&self) -> u32 {
+        self.0.borrow().font_gen
+    }
+
     // Cho phần preview đọc settings
     pub fn with_data<T>(&self, f: impl FnOnce(&Value) -> T) -> T {
         f(&self.0.borrow().data)
@@ -353,17 +359,22 @@ impl Settings {
     }
 }
 
-pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>) -> Settings {
-    // Lấy tên font từ chính thư viện font của resvg: chạy được trên cả Windows lẫn Linux
+// Tên font từ chính thư viện font của resvg: chạy được trên cả Windows lẫn Linux
+fn system_fonts() -> Vec<SharedString> {
     let mut db = resvg::usvg::fontdb::Database::new();
     db.load_system_fonts();
     let mut fonts: Vec<SharedString> = db.faces().filter_map(|face| face.families.first()).map(|(name, _)| SharedString::from(name.as_str())).collect();
     fonts.sort();
     fonts.dedup();
+    fonts
+}
+
+pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>) -> Settings {
+    let fonts = system_fonts();
 
     let items = Rc::new(VecModel::default());
     window.set_settings_items(ModelRc::from(items.clone()));
-    let settings = Settings(Rc::new(RefCell::new(State { data: Value::Null, tab: 0, fonts, items, lock: [false; 3], ratio: [1.0; 3] })));
+    let settings = Settings(Rc::new(RefCell::new(State { data: Value::Null, tab: 0, fonts, items, lock: [false; 3], ratio: [1.0; 3], font_gen: 0 })));
     settings.load(window, &Value::Null);
 
     window.on_color_hex(|c| format!("#{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue()).into());
@@ -432,6 +443,12 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>) -> Settings {
                 }
             });
         }
+    });
+    // Nút refresh cạnh ô chọn font: quét lại font của hệ điều hành (người dùng vừa cài font mới)
+    on!(on_refresh_fonts, |w, s| {
+        s.fonts = system_fonts();
+        s.font_gen = s.font_gen.wrapping_add(1);
+        w.set_font_list(ModelRc::new(VecModel::from(s.fonts.clone())));
     });
     on!(on_font_search, |w, s, text| {
         let key = text.to_lowercase();

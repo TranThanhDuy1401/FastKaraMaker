@@ -426,13 +426,13 @@ fn draw_waveform(s: &State, width: f32, height: f32, scale: f32) -> Image {
     Image::from_rgba8(buf)
 }
 
-// Giây -> "1:05" (hoặc "1:02:03" nếu dài hơn 1 giờ)
+// Giây -> "01:05" (hoặc "01:02:03" từ 1 giờ trở lên). Luôn đủ 2 chữ số, chỉ hiện giờ khi cần
 fn clock(seconds: f32) -> String {
     let total = seconds.max(0.0) as u32;
     if total >= 3600 {
-        format!("{}:{:02}:{:02}", total / 3600, total / 60 % 60, total % 60)
+        format!("{:02}:{:02}:{:02}", total / 3600, total / 60 % 60, total % 60)
     } else {
-        format!("{}:{:02}", total / 60, total % 60)
+        format!("{:02}:{:02}", total / 60, total % 60)
     }
 }
 

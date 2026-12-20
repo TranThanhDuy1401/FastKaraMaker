@@ -1,5 +1,5 @@
 // Hộp thoại Export Video Overlay / Export Video và hộp thoại tiến độ
-import { Palette, Button, CheckBox, ComboBox, LineEdit, ProgressIndicator } from "std-widgets.slint";
+import { Palette, Button, CheckBox, ComboBox, LineEdit, ProgressIndicator, ScrollView } from "std-widgets.slint";
 
 // Cầu nối giữa giao diện và export.rs
 export global ExportState {
@@ -11,6 +11,7 @@ export global ExportState {
     // ----- Hộp thoại chọn kiểu xuất -----
     in-out property <bool> options-open: false;
     in property <bool> video-mode: false; // true = Export Video (không có Key Color, không có "with Audio")
+    in-out property <int> tab: 0; // 0 = Export, 1 = What to Choose (chỉ có ở Export Video Overlay)
     in property <string> info-text;
     in property <string> resolution-text;
     in property <[string]> fps-labels;
@@ -96,6 +97,42 @@ component ExportModal inherits Rectangle {
     }
 }
 
+// Một mục trong tab What to Choose: tên in đậm, lời giải thích thụt vào bên dưới
+component GuideItem inherits VerticalLayout {
+    in property <string> name;
+    in property <string> note;
+    spacing: 1px;
+    Text {
+        text: "•  " + root.name;
+        font-weight: 700;
+        color: Palette.foreground;
+        wrap: word-wrap;
+    }
+    Text {
+        x: 14px;
+        text: root.note;
+        color: Palette.foreground;
+        wrap: word-wrap;
+    }
+}
+
+component GuideHeading inherits VerticalLayout {
+    in property <string> title;
+    in property <string> intro;
+    spacing: 2px;
+    Text {
+        text: root.title;
+        font-weight: 700;
+        color: Palette.foreground;
+        wrap: word-wrap;
+    }
+    if root.intro != "": Text {
+        text: root.intro;
+        color: Palette.foreground;
+        wrap: word-wrap;
+    }
+}
+
 component Row inherits HorizontalLayout {
     in property <string> label;
     spacing: 8px;
@@ -127,147 +164,199 @@ export component ExportDialogs inherits Rectangle {
                 font-weight: 700;
                 color: Palette.foreground;
             }
-            Text {
-                visible: ExportState.info-text != "";
-                text: ExportState.info-text;
-                color: Palette.foreground;
-                wrap: word-wrap;
-            }
-            Row {
-                label: "Video resolution:";
-                Text {
-                    text: ExportState.resolution-text;
-                    color: Palette.foreground;
-                    wrap: word-wrap;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
+            // Hai tab: chỉ Export Video Overlay mới có "What to Choose"
+            if !ExportState.video-mode: HorizontalLayout {
+                spacing: 4px;
+                for name[i] in ["Export", "What to Choose"]: Button {
+                    text: name;
+                    primary: ExportState.tab == i;
+                    clicked => { ExportState.tab = i; }
                 }
             }
-            Row {
-                label: "ffmpeg:";
-                ComboBox {
-                    model: ExportState.ffmpeg-labels;
-                    current-index <=> ExportState.ffmpeg-index;
-                    selected => { ExportState.ffmpeg-selected(ExportState.ffmpeg-index); }
-                    horizontal-stretch: 1;
-                }
-                Button {
-                    text: "Add...";
-                    clicked => { ExportState.ffmpeg-add(); }
-                }
-                if ExportState.ffmpeg-removable: Button {
-                    text: "Remove";
-                    clicked => { ExportState.ffmpeg-remove(); }
-                }
-            }
-            Row {
-                label: "FPS:";
-                ComboBox {
-                    model: ExportState.fps-labels;
-                    current-index <=> ExportState.fps-index;
-                    selected => { ExportState.options-changed(); }
-                    horizontal-stretch: 1;
-                }
-                LineEdit {
-                    visible: ExportState.fps-index == ExportState.fps-labels.length - 1;
-                    width: 80px;
-                    text <=> ExportState.fps-custom;
-                    edited => { ExportState.options-changed(); }
-                }
-            }
-            Row {
-                label: "Format:";
-                ComboBox {
-                    model: ExportState.format-labels;
-                    current-index <=> ExportState.format-index;
-                    selected => { ExportState.format-changed(ExportState.format-index); }
-                }
-            }
-            Row {
-                label: "Encoder:";
-                ComboBox {
-                    model: ExportState.encoder-labels;
-                    current-index <=> ExportState.encoder-index;
-                    enabled: ExportState.encoder-labels.length > 1;
-                    selected => { ExportState.encoder-changed(ExportState.encoder-index); }
-                }
-            }
-            Text {
-                text: ExportState.hint;
-                color: Palette.foreground;
-                opacity: 0.65;
-                wrap: word-wrap;
-            }
-            Text {
-                visible: ExportState.gpu-note != "";
-                text: ExportState.gpu-note;
-                color: ExportState.gpu-note-bad ? #e08a8a : #7cc58f;
-                wrap: word-wrap;
-            }
-            if ExportState.gpu-note-bad: HorizontalLayout {
+            if ExportState.tab == 0 || ExportState.video-mode: VerticalLayout {
+                vertical-stretch: 1;
                 spacing: 8px;
                 Text {
-                    text: "Download other FFmpeg versions";
+                    visible: ExportState.info-text != "";
+                    text: ExportState.info-text;
                     color: Palette.foreground;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
+                    wrap: word-wrap;
                 }
-                Button {
-                    text: "Download";
-                    clicked => { ExportState.open-download(); }
+                Row {
+                    label: "Video resolution:";
+                    Text {
+                        text: ExportState.resolution-text;
+                        color: Palette.foreground;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                }
+                Row {
+                    label: "ffmpeg:";
+                    ComboBox {
+                        model: ExportState.ffmpeg-labels;
+                        current-index <=> ExportState.ffmpeg-index;
+                        selected => { ExportState.ffmpeg-selected(ExportState.ffmpeg-index); }
+                        horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: "Add...";
+                        clicked => { ExportState.ffmpeg-add(); }
+                    }
+                    if ExportState.ffmpeg-removable: Button {
+                        text: "Remove";
+                        clicked => { ExportState.ffmpeg-remove(); }
+                    }
+                }
+                Row {
+                    label: "FPS:";
+                    ComboBox {
+                        model: ExportState.fps-labels;
+                        current-index <=> ExportState.fps-index;
+                        selected => { ExportState.options-changed(); }
+                        horizontal-stretch: 1;
+                    }
+                    LineEdit {
+                        visible: ExportState.fps-index == ExportState.fps-labels.length - 1;
+                        width: 80px;
+                        text <=> ExportState.fps-custom;
+                        edited => { ExportState.options-changed(); }
+                    }
+                }
+                Row {
+                    label: "Format:";
+                    ComboBox {
+                        model: ExportState.format-labels;
+                        current-index <=> ExportState.format-index;
+                        selected => { ExportState.format-changed(ExportState.format-index); }
+                    }
+                }
+                Row {
+                    label: "Encoder:";
+                    ComboBox {
+                        model: ExportState.encoder-labels;
+                        current-index <=> ExportState.encoder-index;
+                        enabled: ExportState.encoder-labels.length > 1;
+                        selected => { ExportState.encoder-changed(ExportState.encoder-index); }
+                    }
+                }
+                Text {
+                    text: ExportState.hint;
+                    color: Palette.foreground;
+                    opacity: 0.65;
+                    wrap: word-wrap;
+                }
+                Text {
+                    visible: ExportState.gpu-note != "";
+                    text: ExportState.gpu-note;
+                    color: ExportState.gpu-note-bad ? #e08a8a : #7cc58f;
+                    wrap: word-wrap;
+                }
+                if ExportState.gpu-note-bad: HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Download other FFmpeg versions";
+                        color: Palette.foreground;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: "Download";
+                        clicked => { ExportState.open-download(); }
+                    }
+                }
+                if ExportState.gpu-note-bad: Text {
+                    text: "GPL, static versions are recommended.";
+                    color: Palette.foreground;
+                    opacity: 0.65;
+                    wrap: word-wrap;
+                }
+                if !ExportState.video-mode: Row {
+                    label: "Key Color:";
+                    ComboBox {
+                        model: ExportState.key-labels;
+                        current-index <=> ExportState.key-index;
+                        enabled: ExportState.key-enabled;
+                        selected => { ExportState.options-changed(); }
+                        horizontal-stretch: 1;
+                    }
+                    LineEdit {
+                        visible: ExportState.key-index == ExportState.key-labels.length - 1;
+                        width: 90px;
+                        enabled: ExportState.key-enabled;
+                        text <=> ExportState.key-custom;
+                        edited => { ExportState.options-changed(); }
+                    }
+                    Rectangle {
+                        width: 28px;
+                        height: 22px;
+                        background: ExportState.key-color;
+                        border-width: 1px;
+                        border-color: Palette.border;
+                        opacity: ExportState.key-enabled ? 1 : 0.4;
+                    }
+                }
+                if ExportState.video-mode: CheckBox {
+                    text: ExportState.audio-text;
+                    enabled: ExportState.audio-enabled;
+                    checked <=> ExportState.include-audio;
+                }
+                Text {
+                    visible: ExportState.warning != "";
+                    text: ExportState.warning;
+                    color: #d98200;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: ExportState.video-mode
+                        ? "Tip: H.264 is the fastest and the most compatible. H.265 and VP9 make smaller files but are slower. Real speed depends on your computer."
+                        : "Tip: lightly compressed formats (DNxHR, Ut Video, QuickTime Animation) usually export faster but make much bigger files. Heavily compressed formats (H.265, VP9) are slower but smaller. ProRes is big and not especially fast. Real speed depends on your computer.";
+                    color: Palette.foreground;
+                    opacity: 0.65;
+                    wrap: word-wrap;
+                }
+                Rectangle { vertical-stretch: 1; }
+            }
+            if ExportState.tab == 1 && !ExportState.video-mode: ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    alignment: start;
+                    spacing: 8px;
+                    padding-right: 14px;
+
+                    GuideHeading {
+                        title: "Best choice: ProRes 4444 (alpha)";
+                        intro: "Best quality, keeps alpha (transparency) and works in all the common video editors: Shotcut, Kdenlive and DaVinci Resolve. A safe pick if you move the overlay to another editor. The only downside is the big file size.";
+                    }
+                    Rectangle { height: 1px; background: Palette.border; }
+
+                    GuideHeading { title: "Other choices for Kdenlive and Shotcut:"; }
+                    GuideItem { name: "WebM VP9 (alpha)"; note: "much smaller files, but the edges are a little softer."; }
+                    GuideItem { name: "WebM VP8 (alpha)"; note: "older codec, kept as a fallback."; }
+                    GuideItem { name: "Ut Video (alpha, lossless)"; note: "lossless quality, but the files are big."; }
+
+                    GuideHeading { title: "Other choices for DaVinci Resolve (Linux Free):"; }
+                    GuideItem { name: "QuickTime Animation (alpha, lossless)"; note: "keeps alpha, but the files are very large."; }
+                    GuideItem { name: "DNxHR HQ + Key Color"; note: "lighter than ProRes."; }
+                    GuideItem { name: "DNxHR HQX (10-bit) + Key Color"; note: "the 10-bit version of DNxHR HQ."; }
+                    GuideItem { name: "ProRes 422 HQ + Key Color"; note: "high quality, large files."; }
+
+                    GuideHeading {
+                        title: "Other choices for DaVinci Resolve (Paid Version):";
+                        intro: "Everything in the Linux Free list also works here, plus:";
+                    }
+                    GuideItem { name: "H.264 MP4 + Key Color"; note: "small files that play almost everywhere."; }
+                    GuideItem { name: "H.265 MP4 + Key Color"; note: "smaller than H.264, but slower to export."; }
+
+                    Text {
+                        text: "Formats with \"Key Color\" have no alpha: the background is filled with the Key Color, and you remove it in your editor with a keyer.\nOn Linux, DaVinci Resolve cannot read AAC audio, so do not use \"Export with Audio\" with H.264 or H.265.";
+                        color: Palette.foreground;
+                        opacity: 0.65;
+                        wrap: word-wrap;
+                    }
                 }
             }
-            if ExportState.gpu-note-bad: Text {
-                text: "GPL, static versions are recommended.";
-                color: Palette.foreground;
-                opacity: 0.65;
-                wrap: word-wrap;
-            }
-            if !ExportState.video-mode: Row {
-                label: "Key Color:";
-                ComboBox {
-                    model: ExportState.key-labels;
-                    current-index <=> ExportState.key-index;
-                    enabled: ExportState.key-enabled;
-                    selected => { ExportState.options-changed(); }
-                    horizontal-stretch: 1;
-                }
-                LineEdit {
-                    visible: ExportState.key-index == ExportState.key-labels.length - 1;
-                    width: 90px;
-                    enabled: ExportState.key-enabled;
-                    text <=> ExportState.key-custom;
-                    edited => { ExportState.options-changed(); }
-                }
-                Rectangle {
-                    width: 28px;
-                    height: 22px;
-                    background: ExportState.key-color;
-                    border-width: 1px;
-                    border-color: Palette.border;
-                    opacity: ExportState.key-enabled ? 1 : 0.4;
-                }
-            }
-            if ExportState.video-mode: CheckBox {
-                text: ExportState.audio-text;
-                enabled: ExportState.audio-enabled;
-                checked <=> ExportState.include-audio;
-            }
-            Text {
-                visible: ExportState.warning != "";
-                text: ExportState.warning;
-                color: #d98200;
-                wrap: word-wrap;
-            }
-            Text {
-                text: ExportState.video-mode
-                    ? "Tip: H.264 is the fastest and the most compatible. H.265 and VP9 make smaller files but are slower. Real speed depends on your computer."
-                    : "Tip: lightly compressed formats (DNxHR, Ut Video, QuickTime Animation) usually export faster but make much bigger files. Heavily compressed formats (H.265, VP9) are slower but smaller. ProRes is big and not especially fast. Real speed depends on your computer.";
-                color: Palette.foreground;
-                opacity: 0.65;
-                wrap: word-wrap;
-            }
-            Rectangle { vertical-stretch: 1; }
             HorizontalLayout {
                 spacing: 8px;
                 alignment: end;

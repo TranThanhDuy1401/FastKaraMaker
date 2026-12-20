@@ -689,6 +689,7 @@ fn to_image(p: tiny_skia::Pixmap) -> slint::Image {
 
 pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeline, settings: Settings) -> slint::Timer {
     let mut fonts = Fonts::new();
+    let mut font_gen = settings.font_generation();
     let mut pics = Pictures::default();
     // Kho ảnh đã vẽ: mỗi dòng chữ chỉ vẽ một lần
     let mut cache: HashMap<(String, u32), (slint::Image, f32, f32)> = HashMap::new();
@@ -703,6 +704,13 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
     let timer = slint::Timer::default();
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(16), move || {
         let Some(window) = weak.upgrade() else { return };
+        // Người dùng bấm Refresh font: nạp lại font hệ thống và xóa các hình chữ đã vẽ bằng font cũ
+        if settings.font_generation() != font_gen {
+            font_gen = settings.font_generation();
+            fonts = Fonts::new();
+            cache.clear();
+            mark_cache.clear();
+        }
         // Đang record: chỉ vẽ 2 dòng record, không có chấm countdown hay character indicator
         let (slots, marks) = if window.get_recording() {
             let view = timeline.record_view();

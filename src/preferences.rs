@@ -65,6 +65,12 @@ pub fn setup(window: &MainWindow) {
     window.set_pause_video_recording(data["pause_video_when_recording"].as_bool().unwrap_or(false));
     window.set_flash_record_button(data["flash_record_button"].as_bool().unwrap_or(true));
     window.set_auto_check_updates(data["auto_check_updates"].as_bool().unwrap_or(false));
+    // Theme: 0 = Automatic (theo hệ điều hành), 1 = Light, 2 = Dark
+    window.set_theme(match data["theme"].as_str() {
+        Some("light") => 1,
+        Some("dark") => 2,
+        _ => 0,
+    });
 
     // Giá trị lạ, hoặc chọn cuda mà máy không có NVIDIA thì về CPU
     let nvidia = has_nvidia();
@@ -79,12 +85,18 @@ pub fn setup(window: &MainWindow) {
     window.on_key_name(|key| key_name(&key).into());
 
     // Bấm Apply thì ghi ra file (giữ nguyên các mục khác trong file)
-    window.on_prefs_apply(|key, pause, flash, decoder, update| {
+    window.on_prefs_apply(|key, pause, flash, decoder, update, theme| {
         let mut data = read();
         data["record_key"] = key.as_str().into();
         data["pause_video_when_recording"] = pause.into();
         data["flash_record_button"] = flash.into();
         data["video_decoder"] = decoder.as_str().into();
+        data["theme"] = match theme {
+            1 => "light",
+            2 => "dark",
+            _ => "automatic",
+        }
+        .into();
         // Đổi so với đã lưu thì ghi, và đánh dấu đã hỏi lần đầu (giống bản Python)
         if update != data["auto_check_updates"].as_bool().unwrap_or(false) {
             data["auto_check_updates"] = update.into();
