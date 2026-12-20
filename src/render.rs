@@ -139,9 +139,12 @@ impl Renderer {
     pub fn new(job: Job) -> Option<Renderer> {
         let canvas = Pixmap::new(job.width, job.height)?;
         let mut layers = Vec::new();
-        for (path, name) in [(&job.image, "image"), (&job.logo, "logo")] {
-            if let Some(path) = path {
-                layers.extend(prepare(&job.ffmpeg, path, &job.data, name, job.width, job.height));
+        // Key Color nằm trước ảnh nền và logo (chỉ chữ nằm trên nó), mà nó đặc nên che hết: khỏi nạp ảnh cho đỡ tốn
+        if job.background.is_none() {
+            for (path, name) in [(&job.image, "image"), (&job.logo, "logo")] {
+                if let Some(path) = path {
+                    layers.extend(prepare(&job.ffmpeg, path, &job.data, name, job.width, job.height));
+                }
             }
         }
         let bytes = vec![0; job.width as usize * job.height as usize * 4];
@@ -158,6 +161,7 @@ impl Renderer {
         }
         *last = Some(sign);
 
+        // Nền trong suốt -> ảnh nền -> logo. Có Key Color thì nó phủ đặc lên trước mọi thứ (không có layer nào, xem Renderer::new)
         canvas.fill(job.background.map_or(Color::TRANSPARENT, |(r, g, b)| Color::from_rgba8(r, g, b, 255)));
         for layer in layers.iter() {
             let paint = PixmapPaint { opacity: layer.opacity, quality: layer.quality, ..PixmapPaint::default() };

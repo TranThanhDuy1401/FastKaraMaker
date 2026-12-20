@@ -587,7 +587,8 @@ slint::slint! {
         in property <[string]> characters;
         in property <int> current-character;
         in property <int> settings-tab;
-        in property <color> preview-fill;
+        in property <color> preview-bg; // Background Preview: nằm sau mọi thứ (trong suốt = thấy nền caro)
+        in property <color> preview-key; // Key Color preview: nằm trước video, ảnh nền, logo; chỉ dưới chữ (trong suốt = tắt)
         in property <[LineView]> line-views;
         in property <[MarkView]> mark-views;
         out property <length> preview-width: video-box.width; // bề rộng khung video trên màn hình
@@ -1288,8 +1289,8 @@ slint::slint! {
                             vertical-alignment: top;
                             image-rendering: pixelated;
                         }
-                        Rectangle { background: root.preview-fill; }
-                        // Thứ tự lớp giống bản Python: video -> ảnh nền -> logo -> chữ
+                        Rectangle { background: root.preview-bg; }
+                        // Thứ tự lớp giống bản Python: nền preview -> video -> ảnh nền -> logo -> Key Color -> chữ
                         LayerImage {
                             box-width: parent.width;
                             box-height: parent.height;
@@ -1314,6 +1315,8 @@ slint::slint! {
                             source: root.logo-image;
                             visible: root.has-logo;
                         }
+                        // Key Color: che hết video, ảnh nền và logo, chỉ chữ nằm trên nó
+                        Rectangle { background: root.preview-key; }
                         // Lớp chữ: Rust vẽ sẵn ảnh, ở đây chỉ đặt chỗ, cắt và làm mờ
                         for line in root.line-views: Rectangle {
                             property <length> px: video-box.width / root.video-res-width;

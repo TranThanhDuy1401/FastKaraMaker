@@ -222,16 +222,16 @@ impl State {
         let b = &self.data["basic"];
         window.set_video_res_width(b["res_w"].as_i64().unwrap_or(1920) as i32);
         window.set_video_res_height(b["res_h"].as_i64().unwrap_or(1080) as i32);
-        let fill = if b["key_color_preview"] == true {
-            color_of(&b["key_color"])
-        } else {
-            match b["bg_preview_type"].as_i64() {
-                Some(1) => Color::from_rgb_u8(0, 0, 0),
-                Some(2) => color_of(&b["bg_preview_color"]),
-                _ => Color::default(), // trong suốt: thấy nền caro
-            }
+        // Background Preview: lớp dưới cùng, sau mọi thứ
+        let background = match b["bg_preview_type"].as_i64() {
+            Some(1) => Color::from_rgb_u8(0, 0, 0),
+            Some(2) => color_of(&b["bg_preview_color"]),
+            _ => Color::default(), // trong suốt: thấy nền caro
         };
-        window.set_preview_fill(fill);
+        window.set_preview_bg(background);
+        // Key Color: lớp nằm trước video, ảnh nền và logo (chỉ chữ nằm trên nó). Tắt thì trong suốt
+        let key = if b["key_color_preview"] == true { color_of(&b["key_color"]) } else { Color::default() };
+        window.set_preview_key(key);
         // Vị trí, kích thước, độ mờ của video / ảnh / logo trên preview
         let layers: Vec<Layer> = LAYERS
             .iter()
