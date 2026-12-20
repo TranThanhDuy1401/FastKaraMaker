@@ -46,7 +46,13 @@ jobs:
           runuser -u builder -- makepkg -f --noconfirm --skipchecksums
           ls -l /build
           # Arch Linux ARM có thể dùng đuôi nén khác (.xz) nên nhận mọi .pkg.tar.*
-          cp /build/*.pkg.tar.* "$GITHUB_WORKSPACE/"
+          # Bỏ qua gói debug (makepkg có thể tạo thêm gói *-debug-*), chỉ lấy gói chính
+          for f in /build/*.pkg.tar.*; do
+            case "$f" in
+              *-debug-*) continue ;;
+            esac
+            cp "$f" "$GITHUB_WORKSPACE/"
+          done
 
       - uses: actions/upload-artifact@v4
         with:
