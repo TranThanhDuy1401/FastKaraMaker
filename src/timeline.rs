@@ -146,6 +146,60 @@ impl State {
         self.blocks.set_row_data(edge.index, block);
     }
 
+    // Chọn các khối chạm vào vùng (x0, y0)-(x1, y1) (pixel trong timeline), bỏ chọn các khối còn lại
+    fn select_area(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, lane_h: f32) {
+        let (left, right) = (x0.min(x1), x0.max(x1));
+        let (top, bottom) = (y0.min(y1), y0.max(y1));
+        let from = self.view_start + left / self.pps;
+        let to = self.view_start + right / self.pps;
+        for i in 0..self.blocks.row_count() {
+            let mut block = self.blocks.row_data(i).unwrap();
+            let lane_top = RULER_HEIGHT + block.lane as f32 * lane_h;
+            let hit = block.start <= to && block.end >= from && lane_top <= bottom && lane_top + lane_h >= top;
+            if block.selected != hit {
+                block.selected = hit;
+                self.blocks.set_row_data(i, block);
+            }
+        }
+    }
+
+    // Bấm chuột phải tại (x, y): trúng block chưa chọn thì chọn block đó. Trả về true nếu trúng block
+    fn right_click(&mut self, x: f32, y: f32, lane_h: f32) -> bool {
+        let time = self.view_start + x / self.pps;
+        let hit = self.blocks.iter().position(|b| {
+            let top = RULER_HEIGHT + b.lane as f32 * lane_h;
+            y >= top && y < top + lane_h && b.start <= time && time <= b.end
+        });
+        let Some(index) = hit else { return false };
+        if !self.blocks.row_data(index).unwrap().selected {
+            self.select_area(x, y, x, y, lane_h);
+        }
+        true
+    }
+
+    // Bỏ chọn tất cả
+    fn clear_selection(&mut self) {
+        for i in 0..self.blocks.row_count() {
+            let mut block = self.blocks.row_data(i).unwrap();
+            if block.selected {
+                block.selected = false;
+                self.blocks.set_row_data(i, block);
+            }
+        }
+    }
+
+    // Xóa các khối đang chọn
+    fn delete_selected(&mut self) {
+        // Từ cuối lên đầu, để xóa không làm lệch thứ tự
+        for i in (0..self.blocks.row_count()).rev() {
+            if self.blocks.row_data(i).is_some_and(|b| b.selected) {
+                self.blocks.remove(i);
+                self.block_ids.remove(i);
+            }
+        }
+        self.lyrics_end = self.blocks.iter().fold(0.0, |m, b| m.max(b.end));
+    }
+
     // Tính khoảng trống giữa các chữ liền nhau của cùng 1 dòng
     fn update_gaps(&self) {
         let mut order: Vec<(i32, f32, usize)> = self
@@ -193,6 +247,16 @@ impl State {
         block.end = self.position.max(block.start);
         self.lyrics_end = self.lyrics_end.max(block.end);
         self.blocks.set_row_data(last, block);
+    }
+
+    // Độ dài bài nhạc (giây), 0 nếu chưa có nhạc
+    fn music_end(&self) -> f32 {
+        self.peaks.len() as f32 / PEAKS_PER_SECOND
+    }
+
+    // Người dùng đặt playhead tại giây `time` (kéo seek bar)
+    fn seek_to_time(&mut self, time: f32) {
+        self.position = time.clamp(0.0, self.music_end());
     }
 
     // Người dùng đặt playhead tại vị trí x
@@ -362,6 +426,16 @@ fn draw_waveform(s: &State, width: f32, height: f32, scale: f32) -> Image {
     Image::from_rgba8(buf)
 }
 
+// Giây -> "1:05" (hoặc "1:02:03" nếu dài hơn 1 giờ)
+fn clock(seconds: f32) -> String {
+    let total = seconds.max(0.0) as u32;
+    if total >= 3600 {
+        format!("{}:{:02}:{:02}", total / 3600, total / 60 % 60, total % 60)
+    } else {
+        format!("{}:{:02}", total / 60, total % 60)
+    }
+}
+
 // Cập nhật thước, waveform và vị trí mỗi khi zoom, cuộn, đổi kích thước
 fn redraw(window: &MainWindow, s: &mut State) {
     let width = window.get_wave_width().max(1.0);
@@ -393,6 +467,12 @@ fn redraw(window: &MainWindow, s: &mut State) {
     window.set_pps(s.pps);
     window.set_position(s.position);
 
+    // Seek bar: giờ hiện tại và tổng thời gian
+    let total = s.music_end();
+    window.set_music_seconds(total);
+    window.set_position_text(clock(s.position.min(total)).into());
+    window.set_duration_text(clock(total).into());
+
     // Chỉ vẽ lại ảnh và thước khi zoom, đổi kích thước hoặc trôi quá ảnh đã cache
     let height = window.get_wave_height();
     let scale = window.window().scale_factor();
@@ -404,18 +484,31 @@ fn redraw(window: &MainWindow, s: &mut State) {
     s.wave_key = key;
     s.wave_start = ((s.view_start - visible).max(0.0) * s.pps * scale).floor() / (s.pps * scale);
 
-    // Chọn bước thước sao cho các vạch cách nhau ít nhất 70px
-    let step = [0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0]
-        .into_iter()
-        .find(|step| step * s.pps >= 70.0)
-        .unwrap_or(1800.0_f32);
-    let first = (s.wave_start / step).floor() as i32;
-    let last = ((s.wave_start + 3.0 * visible) / step).ceil() as i32;
+    // Chọn bước thước sao cho các vạch lớn cách nhau ít nhất 70px; mỗi bước chia thành `minor` đoạn nhỏ
+    let (step, minor) = [
+        (0.5, 5),
+        (1.0, 10),
+        (2.0, 4),
+        (5.0, 5),
+        (10.0, 10),
+        (15.0, 5),
+        (30.0, 6),
+        (60.0, 6),
+        (120.0, 4),
+        (300.0, 5),
+        (600.0, 10),
+    ]
+    .into_iter()
+    .find(|(step, _)| step * s.pps >= 70.0)
+    .unwrap_or((1800.0_f32, 6));
+    let first = (s.wave_start / step).floor() as i32 * minor;
+    let last = ((s.wave_start + 3.0 * visible) / step).ceil() as i32 * minor;
     let ticks: Vec<RulerTick> = (first..=last)
-        .map(|i| {
-            let time = i as f32 * step;
-            let label = format!("{}:{:04.1}", (time / 60.0) as i32, time % 60.0);
-            RulerTick { time, label: label.into() }
+        .map(|n| {
+            let time = n as f32 * step / minor as f32;
+            let major = n % minor == 0;
+            let label = if major { format!("{}:{:04.1}", (time / 60.0) as i32, time % 60.0) } else { String::new() };
+            RulerTick { time, label: label.into(), major }
         })
         .collect();
 
@@ -487,7 +580,7 @@ impl Timeline {
         let s = &mut *self.0.borrow_mut();
         let list: Vec<TimelineBlock> = blocks
             .iter()
-            .map(|b| TimelineBlock { text: b.text.as_str().into(), start: b.start, end: b.end, lane: b.lane, gap: 0.0 })
+            .map(|b| TimelineBlock { text: b.text.as_str().into(), start: b.start, end: b.end, lane: b.lane, gap: 0.0, selected: false })
             .collect();
         s.blocks.set_vec(list);
         s.block_ids = blocks.iter().map(|b| (b.id, b.unit)).collect();
@@ -543,7 +636,7 @@ impl Timeline {
             next[row] += 1;
             s.lyrics_end = s.lyrics_end.max(end);
             s.block_ids.push((line.id, unit));
-            s.blocks.push(TimelineBlock { text: text.into(), start, end, lane: (row % 2) as i32, gap: 0.0 });
+            s.blocks.push(TimelineBlock { text: text.into(), start, end, lane: (row % 2) as i32, gap: 0.0, selected: false });
         }
         let mut ok = true;
         if let Some(path) = music {
@@ -640,6 +733,21 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
         s.follow = if x > s.width / 2.0 { Follow::FreeRight } else { Follow::ApproachCenter };
         s.seek_to_x(x);
     });
+    // Kéo seek bar: giống on_seek nhưng theo giây
+    on!(on_seek_to, |s, time| {
+        s.lit = None;
+        if !s.dragging {
+            if let Some(audio) = &s.audio {
+                s.resume = !audio.player.is_paused();
+                audio.player.pause();
+            }
+        }
+        s.dragging = true;
+        s.mouse_x = s.width / 2.0; // chuột không sát mép timeline nên timeline không tự cuộn
+        s.seek_to_time(time);
+        s.follow = Follow::ApproachCenter;
+        s.follow_playhead();
+    });
     on!(on_drag_ended, |s| {
         if s.dragging {
             if let Some(audio) = &mut s.audio {
@@ -674,6 +782,26 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
     });
     on!(on_edge_move, |s, x| {
         s.move_edge(x);
+    });
+    // Kéo vùng chọn trong Line 1 / Line 2
+    let weak = window.as_weak();
+    let shared = state.clone();
+    window.on_select_area(move |x0, y0, x1, y1| {
+        let Some(window) = weak.upgrade() else { return };
+        if window.get_recording() {
+            return;
+        }
+        shared.borrow_mut().select_area(x0, y0, x1, y1, window.get_wave_height());
+    });
+    // Bấm chuột phải: trả về true thì hiện menu Delete
+    let weak = window.as_weak();
+    let shared = state.clone();
+    window.on_menu_at(move |x, y| {
+        let Some(window) = weak.upgrade() else { return false };
+        !window.get_recording() && shared.borrow_mut().right_click(x, y, window.get_wave_height())
+    });
+    on!(on_delete_blocks, |s| {
+        s.delete_selected();
     });
     on!(on_scrolled, |s, delta| {
         s.view_start -= delta / s.pps;
@@ -783,6 +911,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
         s.live = false;
         s.holding = false;
         s.edge = None;
+        s.clear_selection();
         s.rec_row = lines.iter().position(|r| r.selected).unwrap_or(0);
         select_row(&lines, s.rec_row);
     });
@@ -818,6 +947,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
                     end: s.position,
                     lane: (s.rec_row % 2) as i32, // xen kẽ Line 1 / Line 2
                     gap: 0.0,
+                    selected: false,
                 });
                 s.block_ids.push((line.id, s.by_word.then_some(k)));
                 s.holding = true;

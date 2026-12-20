@@ -184,8 +184,8 @@ slint::slint! {
     }
 
     // gap: khoảng trống (giây) tới chữ kế tiếp trong cùng dòng
-    export struct TimelineBlock { text: string, start: float, end: float, lane: int, gap: float }
-    export struct RulerTick { time: float, label: string }
+    export struct TimelineBlock { text: string, start: float, end: float, lane: int, gap: float, selected: bool }
+    export struct RulerTick { time: float, label: string, major: bool }
 
     // Vị trí (tâm), scale (%) và độ mờ (%) của video / ảnh / logo, số đo tính theo pixel của video
     export struct Layer { x: int, y: int, scale-x: int, scale-y: int, opacity: int }
@@ -205,6 +205,69 @@ slint::slint! {
         x: self.layer.x * self.unit - self.width / 2;
         y: self.layer.y * self.unit - self.height / 2;
         opacity: self.layer.opacity / 100;
+    }
+
+    // Thanh tua nhạc: kéo hoặc bấm để đổi vị trí (đơn vị giây)
+    component SeekBar inherits Rectangle {
+        in property <float> position;
+        in property <float> total;
+        in property <bool> active: true;
+        callback seek(float);
+        callback released();
+
+        property <length> knob: 14px;
+        property <float> ratio: root.total > 0 ? clamp(root.position / root.total, 0, 1) : 0;
+
+        // Đổi vị trí chuột thành giây
+        function time-at(x: length) -> float {
+            return clamp((x - root.knob / 2) / max(1px, root.width - root.knob), 0, 1) * root.total;
+        }
+
+        // Rãnh nền (phần chưa phát)
+        Rectangle {
+            x: root.knob / 2;
+            y: (parent.height - self.height) / 2;
+            width: parent.width - root.knob;
+            height: 4px;
+            border-radius: 2px;
+            background: Palette.border;
+        }
+        // Phần đã phát
+        Rectangle {
+            x: root.knob / 2;
+            y: (parent.height - self.height) / 2;
+            width: (parent.width - root.knob) * root.ratio;
+            height: 4px;
+            border-radius: 2px;
+            background: #87ceeb;
+        }
+        // Núm tròn chạy theo nhạc
+        Rectangle {
+            x: (parent.width - root.knob) * root.ratio;
+            y: (parent.height - self.height) / 2;
+            width: root.knob;
+            height: root.knob;
+            border-radius: root.knob / 2;
+            background: #87ceeb;
+            border-width: 1px;
+            border-color: Palette.border;
+        }
+
+        TouchArea {
+            enabled: root.active;
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                    root.seek(root.time-at(self.mouse-x));
+                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    root.released();
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    root.seek(root.time-at(self.mouse-x));
+                }
+            }
+        }
     }
 
     component Timeline inherits Rectangle {
@@ -231,6 +294,18 @@ slint::slint! {
         callback edge-move(float);
         property <bool> over-edge;
         property <bool> resizing;
+        // Chọn block: kéo chuột trong Line 1 / Line 2 thì có vùng chọn màu xanh
+        in property <bool> recording;
+        callback select-area(float, float, float, float);
+        callback menu-at(float, float) -> bool;
+        callback delete-blocks();
+        property <bool> selecting;
+        property <length> sel-x0;
+        property <length> sel-y0;
+        // Chuột đang nằm trong 2 hàng Line 1 / Line 2 không
+        function in-lanes(y: length) -> bool {
+            return y >= root.ruler-height && y < root.ruler-height + 2 * root.lane-height;
+        }
         // Màu khoảng trống: phủ đen lên nền, dark mode phải phủ đậm hơn mới thấy rõ
         property <color> gap-color: Palette.background.red < 128 ? #00000099 : #00000038;
         callback scrolled(float);
@@ -277,6 +352,18 @@ slint::slint! {
         }
         changed wave-width => { self.view-changed(); }
         changed wave-height => { self.view-changed(); }
+
+        // Nhận phím Delete khi người dùng vừa bấm vào timeline
+        block-scope := FocusScope {
+            key-pressed(event) => {
+                if (event.text == Key.Delete) {
+                    root.delete-blocks();
+                    root.edited();
+                    return accept;
+                }
+                return reject;
+            }
+        }
 
         // Nền 3 hàng và nhãn bên trái
         for name[i] in ["Line 1", "Line 2", ""]: Rectangle {
@@ -337,13 +424,13 @@ slint::slint! {
 
             for tick in root.ticks: Rectangle {
                 x: (tick.time - root.view-start) * root.pps * 1px;
-                y: 0;
+                y: 0px;
                 width: 1px;
-                height: root.ruler-height;
+                height: tick.major ? root.ruler-height : 10px;
                 background: tick.time > 0 ? Palette.border : transparent;
-                Text {
+                if tick.major: Text {
                     x: 4px;
-                    y: 6px;
+                    y: 14px;
                     text: tick.label;
                     font-size: 11px;
                     color: Palette.foreground;
@@ -365,15 +452,15 @@ slint::slint! {
                 y: root.ruler-height + block.lane * root.lane-height + 2px;
                 width: max(2px, (block.end - block.start) * root.pps * 1px);
                 height: max(0px, root.lane-height - 4px);
-                background: #87ceeb;
+                background: block.selected ? #2f80ed : #87ceeb;
                 border-width: 1px;
-                border-color: Palette.border;
+                border-color: block.selected ? #1b4f9c : Palette.border;
                 clip: true;
                 Text {
                     width: parent.width;
                     height: parent.height;
                     text: block.text;
-                    color: #102a3a;
+                    color: block.selected ? #ffffff : #102a3a;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -398,17 +485,64 @@ slint::slint! {
                 }
             }
 
+            // Vùng chọn màu xanh khi đang kéo chuột trong Line 1 / Line 2
+            if root.selecting: Rectangle {
+                x: min(root.sel-x0, drag-touch.mouse-x);
+                y: min(root.sel-y0, drag-touch.mouse-y);
+                width: Math.abs(drag-touch.mouse-x - root.sel-x0);
+                height: Math.abs(drag-touch.mouse-y - root.sel-y0);
+                background: #2f80ed40;
+                border-width: 1px;
+                border-color: #2f80ed;
+            }
+
+            // Menu chuột phải của block (không có kích thước, chỉ để gọi show() đúng chỗ)
+            block-menu := ContextMenuArea {
+                x: 0px;
+                y: 0px;
+                width: 0px;
+                height: 0px;
+                Menu {
+                    MenuItem {
+                        title: "Delete";
+                        activated => {
+                            root.delete-blocks();
+                            root.edited();
+                        }
+                    }
+                }
+            }
+
             drag-touch := TouchArea {
                 mouse-cursor: root.resizing || root.over-edge ? MouseCursor.ew-resize : MouseCursor.default;
                 pointer-event(e) => {
-                    if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                        // Trúng mép block thì kéo mép, không thì tua như cũ
+                    if (e.kind == PointerEventKind.down) {
+                        block-scope.focus();
+                    }
+                    if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                        if (root.in-lanes(self.mouse-y) && !root.recording) {
+                            if (root.menu-at(self.mouse-x / 1px, self.mouse-y / 1px)) {
+                                block-menu.show({ x: self.mouse-x, y: self.mouse-y });
+                            }
+                        }
+                    } else if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                        // Trúng mép block thì kéo mép
                         root.resizing = root.edge-grab(self.mouse-x / 1px, self.mouse-y / 1px);
                         if (!root.resizing) {
-                            root.seek(self.mouse-x / 1px);
+                            if (root.in-lanes(self.mouse-y) && !root.recording) {
+                                // Trong Line 1 / Line 2: bắt đầu kéo vùng chọn
+                                root.selecting = true;
+                                root.sel-x0 = self.mouse-x;
+                                root.sel-y0 = self.mouse-y;
+                                root.select-area(self.mouse-x / 1px, self.mouse-y / 1px, self.mouse-x / 1px, self.mouse-y / 1px);
+                            } else {
+                                // Thước và hàng nhạc: tua như cũ
+                                root.seek(self.mouse-x / 1px);
+                            }
                         }
                     } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
                         root.resizing = false;
+                        root.selecting = false;
                         root.drag-ended();
                         root.edited();
                     } else if (e.kind == PointerEventKind.move && !self.pressed) {
@@ -418,6 +552,8 @@ slint::slint! {
                 moved => {
                     if (root.resizing) {
                         root.edge-move(self.mouse-x / 1px);
+                    } else if (root.selecting) {
+                        root.select-area(root.sel-x0 / 1px, root.sel-y0 / 1px, self.mouse-x / 1px, self.mouse-y / 1px);
                     } else {
                         root.seek(self.mouse-x / 1px);
                     }
@@ -471,6 +607,14 @@ slint::slint! {
         callback edge-at <=> timeline.edge-at;
         callback edge-grab <=> timeline.edge-grab;
         callback edge-move <=> timeline.edge-move;
+        callback select-area <=> timeline.select-area;
+        callback menu-at <=> timeline.menu-at;
+        callback delete-blocks <=> timeline.delete-blocks;
+        // Seek bar: giờ hiện tại, tổng thời gian, và tua tới 1 giây bất kỳ
+        in property <string> position-text: "0:00";
+        in property <string> duration-text: "0:00";
+        in property <float> music-seconds;
+        callback seek-to(float);
         callback scrolled <=> timeline.scrolled;
         callback zoomed <=> timeline.zoomed;
         callback view-changed <=> timeline.view-changed;
@@ -1165,10 +1309,12 @@ slint::slint! {
 
                     // Chừa lề quanh hộp video
                     property <length> margin: 12px;
+                    // Chỗ chừa phía dưới cho hàng nút Play / Record và seek bar
+                    property <length> controls: 85px;
                     // Hệ số thu phóng để hộp video vừa khít trong khung, giữ đúng tỉ lệ
                     property <float> fit-scale: max(0, min(
                         (self.width - 2 * self.margin) / (root.video-res-width * 1px),
-                        (self.height - 2 * self.margin - 53px) / (root.video-res-height * 1px)
+                        (self.height - 2 * self.margin - self.controls) / (root.video-res-height * 1px)
                     ));
 
                     // Hộp video thật: nền caro (transparent), tỉ lệ theo resolution
@@ -1176,7 +1322,7 @@ slint::slint! {
                         width: root.video-res-width * 1px * parent.fit-scale;
                         height: root.video-res-height * 1px * parent.fit-scale;
                         x: (parent.width - self.width) / 2;
-                        y: (parent.height - 53px - self.height) / 2;
+                        y: (parent.height - parent.controls - self.height) / 2;
                         clip: true;
 
                         // Lặp lại ảnh caro cho kín hộp, ô không to nhỏ theo cửa sổ
@@ -1265,7 +1411,7 @@ slint::slint! {
                         width: 36px;
                         height: 36px;
                         x: (parent.width - self.width) / 2;
-                        y: parent.height - self.height - 15px;
+                        y: parent.height - self.height - 47px;
                         border-radius: 18px;
                         border-width: 1px;
                         border-color: Palette.border;
@@ -1293,7 +1439,7 @@ slint::slint! {
                         width: rec-text.preferred-width + 46px;
                         height: 36px;
                         x: 6px;
-                        y: parent.height - self.height - 15px;
+                        y: parent.height - self.height - 47px;
                         border-radius: 18px;
                         border-width: 1px;
                         border-color: Palette.border;
@@ -1321,6 +1467,41 @@ slint::slint! {
                             color: Palette.foreground;
                             text: root.recording ? "Recording" : "Record";
                         }
+                    }
+
+                    // Hàng seek bar: giờ hiện tại | thanh tua | tổng thời gian
+                    Text {
+                        x: 12px;
+                        y: parent.height - 32px;
+                        width: 52px;
+                        height: 24px;
+                        text: root.position-text;
+                        color: Palette.foreground;
+                        vertical-alignment: center;
+                        opacity: root.has-music ? 1 : 0.4;
+                    }
+                    SeekBar {
+                        x: 68px;
+                        y: parent.height - 32px;
+                        width: max(0px, parent.width - 136px);
+                        height: 24px;
+                        position: root.position;
+                        total: root.music-seconds;
+                        active: root.has-music && !root.recording;
+                        opacity: root.has-music ? 1 : 0.4;
+                        seek(t) => { root.seek-to(t); }
+                        released => { root.drag-ended(); }
+                    }
+                    Text {
+                        x: parent.width - 64px;
+                        y: parent.height - 32px;
+                        width: 52px;
+                        height: 24px;
+                        text: root.duration-text;
+                        color: Palette.foreground;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        opacity: root.has-music ? 1 : 0.4;
                     }
                 }
 
@@ -1393,7 +1574,8 @@ slint::slint! {
                 wave-start: root.wave-start;
                 pps: root.pps;
                 position: root.position;
-                edited => { root.commit(""); } // kéo mép block xong thì ghi 1 bước
+                recording: root.recording;
+                edited => { root.commit(""); } // kéo mép block / xóa block xong thì ghi 1 bước
             }
         }
 
