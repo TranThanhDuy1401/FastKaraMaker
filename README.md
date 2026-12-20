@@ -4,8 +4,8 @@ A program that helps:
 - Creating lyric overlays quickly to import into other video editing programs
 - Creating .ass files and .srt files
 
-![screenshot1](screenshots/FastKaraMaker_SS1.png)
-![screenshot1](screenshots/FastKaraMaker_SS2.png)
+![screenshot1](screenshots/ss1.png)
+![screenshot1](screenshots/ss2.png)
 
 # Downloads:
 https://github.com/TranThanhDuy1401/FastKaraMaker/releases
