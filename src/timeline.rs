@@ -520,8 +520,8 @@ fn redraw(window: &MainWindow, s: &mut State) {
 // 1 khối được chụp lại cho Undo (không cần gap vì tính lại được)
 #[derive(Clone, PartialEq)]
 pub struct BlockState {
-    id: i32,
-    unit: Option<usize>,
+    pub id: i32,
+    pub unit: Option<usize>,
     text: String,
     start: f32,
     end: f32,
