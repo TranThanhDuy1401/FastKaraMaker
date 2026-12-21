@@ -19,6 +19,7 @@ fn open_url(url: &str) {
 mod export;
 mod formats;
 mod history;
+mod lrc;
 mod media;
 mod preferences;
 mod preview;
@@ -741,9 +742,6 @@ slint::slint! {
             root.confirm-dialog-open = true;
         }
 
-        // Theme tối thì menu dùng icon trắng
-        property <bool> dark-menu: Palette.color-scheme == ColorScheme.dark;
-
         MenuBar {
             Menu {
                 title: "File";
@@ -788,24 +786,24 @@ slint::slint! {
                     MenuItem {
                         title: root.has-music ? "Remove Music File" : "Import Music File";
                         enabled: !root.dialog-open && !root.recording;
-                        icon: root.has-music ? (root.dark-menu ? @image-url("../assets/icons/menu/music-off-dark.svg") : @image-url("../assets/icons/menu/music-off.svg")) : (root.dark-menu ? @image-url("../assets/icons/menu/music-dark.svg") : @image-url("../assets/icons/menu/music.svg"));
+                        icon: root.has-music ? @image-url("../assets/icons/menu/music-off.svg") : @image-url("../assets/icons/menu/music.svg");
                         activated => { if (root.has-music) { root.remove-music(); root.commit(""); } else { root.open-music(); } }
                     }
                     MenuItem {
                         title: root.has-video ? "Remove Video File" : "Import Video File";
-                        icon: root.has-video ? (root.dark-menu ? @image-url("../assets/icons/menu/video-off-dark.svg") : @image-url("../assets/icons/menu/video-off.svg")) : (root.dark-menu ? @image-url("../assets/icons/menu/video-dark.svg") : @image-url("../assets/icons/menu/video.svg"));
+                        icon: root.has-video ? @image-url("../assets/icons/menu/video-off.svg") : @image-url("../assets/icons/menu/video.svg");
                         enabled: !root.dialog-open && !root.recording;
                         activated => { if (root.has-video) { root.remove-video(); } else { root.import-video(); } }
                     }
                     MenuItem {
                         title: root.has-image ? "Remove Background Image File" : "Import Background Image File";
-                        icon: root.has-image ? (root.dark-menu ? @image-url("../assets/icons/menu/image-off-dark.svg") : @image-url("../assets/icons/menu/image-off.svg")) : (root.dark-menu ? @image-url("../assets/icons/menu/image-dark.svg") : @image-url("../assets/icons/menu/image.svg"));
+                        icon: root.has-image ? @image-url("../assets/icons/menu/image-off.svg") : @image-url("../assets/icons/menu/image.svg");
                         enabled: !root.dialog-open && !root.recording;
                         activated => { if (root.has-image) { root.remove-image(); } else { root.import-image(); } }
                     }
                     MenuItem {
                         title: root.has-logo ? "Remove Logo Image File" : "Import Logo Image File";
-                        icon: root.has-logo ? (root.dark-menu ? @image-url("../assets/icons/menu/logo-off-dark.svg") : @image-url("../assets/icons/menu/logo-off.svg")) : (root.dark-menu ? @image-url("../assets/icons/menu/logo-dark.svg") : @image-url("../assets/icons/menu/logo.svg"));
+                        icon: root.has-logo ? @image-url("../assets/icons/menu/logo-off.svg") : @image-url("../assets/icons/menu/logo.svg");
                         enabled: !root.dialog-open && !root.recording;
                         activated => { if (root.has-logo) { root.remove-logo(); } else { root.import-logo(); } }
                     }
