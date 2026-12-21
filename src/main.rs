@@ -718,14 +718,14 @@ slint::slint! {
         callback open-link(string);
 
         // Có hộp thoại nào đang mở không (để khóa phím tắt và menu)
-        property <bool> dialog-open: root.add-dialog-open || root.edit-dialog-open || root.delete-dialog-open || root.record-dialog-open || root.confirm-dialog-open || root.error-dialog-open || root.color-dialog-open || root.name-dialog-open || root.font-dialog-open || root.delete-character-dialog-open || root.audio-dialog-open || root.about-dialog-open || root.update-dialog-open || root.update-question-open || root.prefs-dialog-open || ExportState.options-open || ExportState.running;
+        property <bool> dialog-open: root.add-dialog-open || root.edit-dialog-open || root.delete-dialog-open || root.record-dialog-open || root.confirm-dialog-open || root.error-dialog-open || root.color-dialog-open || root.name-dialog-open || root.font-dialog-open || root.delete-character-dialog-open || root.audio-dialog-open || root.about-dialog-open || root.update-dialog-open || root.update-question-open || root.prefs-dialog-open || ExportState.options-open || ExportState.lrc-open || ExportState.lrc-warning-open || ExportState.running;
         changed confirm-dialog-open => { if (!root.confirm-dialog-open) { keys.focus(); } }
         changed error-dialog-open => { if (!root.error-dialog-open) { keys.focus(); } }
         changed about-dialog-open => { if (!root.about-dialog-open) { keys.focus(); } }
         changed update-dialog-open => { if (!root.update-dialog-open) { keys.focus(); } }
         changed update-question-open => { if (!root.update-question-open) { keys.focus(); } }
         changed prefs-dialog-open => { if (!root.prefs-dialog-open) { keys.focus(); } }
-        property <bool> export-open: ExportState.options-open || ExportState.running;
+        property <bool> export-open: ExportState.options-open || ExportState.lrc-open || ExportState.lrc-warning-open || ExportState.running;
         changed export-open => { if (!root.export-open) { keys.focus(); } }
 
         function ask-open() {
@@ -846,6 +846,11 @@ slint::slint! {
                         title: "Export .srt";
                         enabled: !root.dialog-open && !root.recording;
                         activated => { ExportState.request-subtitle("srt"); }
+                    }
+                    MenuItem {
+                        title: "Export .lrc";
+                        enabled: !root.dialog-open && !root.recording;
+                        activated => { ExportState.request-subtitle("lrc"); }
                     }
                 }
             }

@@ -1,14 +1,14 @@
-// Menu File > Export: Export Video Overlay, Export Video, Export .ass, Export .srt
+// Menu File > Export: Export Video Overlay, Export Video, Export .ass, Export .srt, Export .lrc
 use crate::formats::{self, AudioSource, Caps, Format, Gpu, VideoLayer, FPS_PRESETS, KEY_COLORS};
 use crate::media::Media;
 use crate::preferences;
 use crate::render::{Job, Renderer};
 use crate::settings::Settings;
 use crate::timeline::Timeline;
-use crate::{preview, subtitles, ExportState, LyricRow, MainWindow};
+use crate::{lrc, preview, subtitles, ExportState, LyricRow, MainWindow};
 use resvg::tiny_skia;
 use serde_json::{json, Value};
-use slint::{Color, ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel, Weak};
+use slint::{Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel, Weak};
 use std::cell::RefCell;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -505,6 +505,20 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             if timeline.blocks(&rows).is_empty() {
                 return show_message(&window, "Nothing to export yet. Record some lyrics first.");
             }
+            // .lrc: hỏi kiểu trước, bấm chọn xong thì quay lại đây với "lrc-line" / "lrc-word"
+            if kind == "lrc" {
+                let lyrics: Vec<(String, String)> = rows.iter().map(|r| (r.line.to_string(), r.raw.to_string())).collect();
+                let units: Vec<(usize, Option<usize>)> = timeline
+                    .block_states()
+                    .iter()
+                    .filter_map(|b| Some((rows.iter().position(|r| r.id == b.id)?, b.unit)))
+                    .collect();
+                let (line_rows, has_word) = lrc::modes(&lyrics, &units);
+                let st = window.global::<ExportState>();
+                st.set_lrc_has_word(has_word);
+                st.set_lrc_mixed(has_word && !line_rows.is_empty());
+                return st.set_lrc_open(true);
+            }
             if busy.swap(true, Ordering::SeqCst) {
                 return;
             }
@@ -518,8 +532,12 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             let dir = music.and_then(|m| m.parent().map(Path::to_path_buf));
             let (weak, busy, kind) = (weak.clone(), busy.clone(), kind.to_string());
             thread::spawn(move || {
-                let (label, ext) = if kind == "srt" { ("SubRip", "srt") } else { ("Advanced SubStation Alpha", "ass") };
-                let mut picker = rfd::FileDialog::new().set_title("Export subtitle").add_filter(label, &[ext]).set_file_name(format!("{name}.{ext}"));
+                let (label, ext) = match kind.as_str() {
+                    "srt" => ("SubRip", "srt"),
+                    "ass" => ("Advanced SubStation Alpha", "ass"),
+                    _ => ("LRC", "lrc"),
+                };
+                let mut picker = rfd::FileDialog::new().set_title(if ext == "lrc" { "Export LRC" } else { "Export subtitle" }).add_filter(label, &[ext]).set_file_name(format!("{name}.{ext}"));
                 if let Some(dir) = dir.filter(|d| d.is_dir()) {
                     picker = picker.set_directory(dir);
                 }
@@ -539,7 +557,10 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
         move |kind, path| {
             let Some(window) = weak.upgrade() else { return };
             let blocks = timeline.blocks(&rows);
-            let text = if kind == "srt" {
+            let text = if kind.starts_with("lrc-") {
+                let lyrics: Vec<(String, String)> = rows.iter().map(|r| (r.line.to_string(), r.raw.to_string())).collect();
+                lrc::build(&lyrics, &blocks, kind == "lrc-word")
+            } else if kind == "srt" {
                 subtitles::build_srt(&rows, &blocks)
             } else {
                 let (w, h) = settings.with_data(resolution);

@@ -5,7 +5,11 @@ import { Palette, Button, CheckBox, ComboBox, LineEdit, ProgressIndicator, Scrol
 export global ExportState {
     // Lệnh từ menu: false = Export Video Overlay, true = Export Video
     callback request(bool);
-    callback request-subtitle(string); // "srt" hoặc "ass"
+    callback request-subtitle(string); // "srt", "ass", "lrc" (mở hộp chọn kiểu), "lrc-line" hoặc "lrc-word"
+    in-out property <bool> lrc-open: false; // hộp chọn kiểu .lrc
+    in-out property <bool> lrc-warning-open: false; // cảnh báo khi project có cả 2 kiểu record
+    in property <bool> lrc-has-word; // có dòng Word by word thì mới xuất Enhanced được
+    in property <bool> lrc-mixed; // vừa có Word by word vừa có Line by line
     callback subtitle-picked(string, string); // định dạng, đường dẫn
 
     // ----- Hộp thoại chọn kiểu xuất -----
@@ -149,6 +153,102 @@ component Row inherits HorizontalLayout {
 }
 
 export component ExportDialogs inherits Rectangle {
+    // ===== Chọn kiểu .lrc =====
+    ExportModal {
+        open: ExportState.lrc-open;
+        width: root.width;
+        height: root.height;
+        dialog-width: 460px;
+        dialog-height: 260px;
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+
+            Text {
+                text: "Export .lrc";
+                font-size: 16px;
+                font-weight: 700;
+                color: Palette.foreground;
+            }
+            GuideItem {
+                name: "Standard LRC (line by line)";
+                note: "One time stamp per line. Works with most music players.";
+            }
+            GuideItem {
+                name: "Enhanced LRC (word by word)";
+                note: ExportState.lrc-has-word
+                    ? "Also times every word / syllable. Some players do not support it."
+                    : "Not available: no line in this project was recorded Word by Word.";
+            }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: "Cancel";
+                    clicked => { ExportState.lrc-open = false; }
+                }
+                Button {
+                    text: "Standard LRC";
+                    clicked => { ExportState.lrc-open = false; ExportState.request-subtitle("lrc-line"); }
+                }
+                Button {
+                    text: "Enhanced LRC";
+                    enabled: ExportState.lrc-has-word;
+                    clicked => {
+                        ExportState.lrc-open = false;
+                        if (ExportState.lrc-mixed) {
+                            ExportState.lrc-warning-open = true;
+                        } else {
+                            ExportState.request-subtitle("lrc-word");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ===== Cảnh báo: có dòng record Line by line =====
+    ExportModal {
+        open: ExportState.lrc-warning-open;
+        width: root.width;
+        height: root.height;
+        dialog-width: 460px;
+        dialog-height: 200px;
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+
+            Text {
+                text: "Warning";
+                font-size: 16px;
+                font-weight: 700;
+                color: Palette.foreground;
+            }
+            Text {
+                text: "This project has one or more lines recorded Line by Line. Those lines will be saved as Standard LRC (no word timing).";
+                color: Palette.foreground;
+                wrap: word-wrap;
+            }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: "Cancel";
+                    clicked => { ExportState.lrc-warning-open = false; }
+                }
+                Button {
+                    text: "Continue";
+                    primary: true;
+                    clicked => { ExportState.lrc-warning-open = false; ExportState.request-subtitle("lrc-word"); }
+                }
+            }
+        }
+    }
+
     // ===== Chọn kiểu xuất =====
     ExportModal {
         open: ExportState.options-open;
