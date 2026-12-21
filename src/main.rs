@@ -572,6 +572,7 @@ slint::slint! {
         function do-redo() { root.redo(); keys.focus(); }
         callback open-music <=> timeline.open-music;
         callback music-loaded();
+        callback remove-music();
         in-out property <bool> has-music;
         in-out property <bool> playing;
         callback toggle-play();
@@ -740,6 +741,9 @@ slint::slint! {
             root.confirm-dialog-open = true;
         }
 
+        // Theme tối thì menu dùng icon trắng
+        property <bool> dark-menu: Palette.color-scheme == ColorScheme.dark;
+
         MenuBar {
             Menu {
                 title: "File";
@@ -776,41 +780,47 @@ slint::slint! {
                 }
                 MenuSeparator { }
                 Menu {
-                    title: "Import";
+                    title: "Import/Remove";
                     MenuItem {
-                        title: "Import Music File";
+                        title: "Media";
+                        enabled: false;
+                    }
+                    MenuItem {
+                        title: root.has-music ? "Remove Music File" : "Import Music File";
                         enabled: !root.dialog-open && !root.recording;
-                        activated => { root.open-music(); }
+                        icon: root.has-music ? (root.dark-menu ? @image-url("../assets/icons/menu/music-off-dark.svg") : @image-url("../assets/icons/menu/music-off.svg")) : (root.dark-menu ? @image-url("../assets/icons/menu/music-dark.svg") : @image-url("../assets/icons/menu/music.svg"));
+                        activated => { if (root.has-music) { root.remove-music(); root.commit(""); } else { root.open-music(); } }
                     }
                     MenuItem {
-                        title: "Import Video File";
+                        title: root.has-video ? "Remove Video File" : "Import Video File";
+                        icon: root.has-video ? (root.dark-menu ? @image-url("../assets/icons/menu/video-off-dark.svg") : @image-url("../assets/icons/menu/video-off.svg")) : (root.dark-menu ? @image-url("../assets/icons/menu/video-dark.svg") : @image-url("../assets/icons/menu/video.svg"));
                         enabled: !root.dialog-open && !root.recording;
-                        activated => { root.import-video(); }
+                        activated => { if (root.has-video) { root.remove-video(); } else { root.import-video(); } }
                     }
                     MenuItem {
-                        title: "Import Background Image File";
+                        title: root.has-image ? "Remove Background Image File" : "Import Background Image File";
+                        icon: root.has-image ? (root.dark-menu ? @image-url("../assets/icons/menu/image-off-dark.svg") : @image-url("../assets/icons/menu/image-off.svg")) : (root.dark-menu ? @image-url("../assets/icons/menu/image-dark.svg") : @image-url("../assets/icons/menu/image.svg"));
                         enabled: !root.dialog-open && !root.recording;
-                        activated => { root.import-image(); }
+                        activated => { if (root.has-image) { root.remove-image(); } else { root.import-image(); } }
                     }
                     MenuItem {
-                        title: "Import Logo Image File";
+                        title: root.has-logo ? "Remove Logo Image File" : "Import Logo Image File";
+                        icon: root.has-logo ? (root.dark-menu ? @image-url("../assets/icons/menu/logo-off-dark.svg") : @image-url("../assets/icons/menu/logo-off.svg")) : (root.dark-menu ? @image-url("../assets/icons/menu/logo-dark.svg") : @image-url("../assets/icons/menu/logo.svg"));
                         enabled: !root.dialog-open && !root.recording;
-                        activated => { root.import-logo(); }
+                        activated => { if (root.has-logo) { root.remove-logo(); } else { root.import-logo(); } }
+                    }
+                    MenuSeparator { }
+                    MenuItem {
+                        title: "Lyrics - Subtitles";
+                        enabled: false;
                     }
                     MenuItem {
-                        title: "Remove Video File";
-                        enabled: root.has-video && !root.dialog-open && !root.recording;
-                        activated => { root.remove-video(); }
+                        title: "Import .ass File (coming soon)";
+                        enabled: false;
                     }
                     MenuItem {
-                        title: "Remove Background Image File";
-                        enabled: root.has-image && !root.dialog-open && !root.recording;
-                        activated => { root.remove-image(); }
-                    }
-                    MenuItem {
-                        title: "Remove Logo Image File";
-                        enabled: root.has-logo && !root.dialog-open && !root.recording;
-                        activated => { root.remove-logo(); }
+                        title: "Import .lrc File (coming soon)";
+                        enabled: false;
                     }
                 }
                 Menu {
@@ -2113,7 +2123,7 @@ slint::slint! {
                     color: Palette.foreground;
                 }
                 Text {
-                    text: "Do you want FastKaraMaker to check for updates every time it starts?\nYou can change this later in Edit > Preferences.";
+                    text: "Do you want FastKaraMaker to check for updates on startup?\nYou can change this later in Edit > Preferences.";
                     color: Palette.foreground;
                     wrap: word-wrap;
                     vertical-stretch: 1;

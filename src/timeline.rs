@@ -979,6 +979,25 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
         line_done
     });
 
+    // Remove Music File: bỏ nhạc nhưng giữ nguyên các khối lời
+    let weak = window.as_weak();
+    let shared = state.clone();
+    window.on_remove_music(move || {
+        let Some(window) = weak.upgrade() else { return };
+        let s = &mut *shared.borrow_mut();
+        s.audio = None; // bỏ player là tắt tiếng luôn
+        s.missing_music = None;
+        s.peaks.clear(); // xóa dữ liệu sóng âm
+        s.clock = None;
+        s.position = 0.0;
+        s.view_start = 0.0;
+        s.follow = Follow::ApproachCenter;
+        s.wave_key = [0.0; 4]; // vẽ lại waveform trống
+        window.set_has_music(false);
+        window.set_playing(false);
+        redraw(&window, s);
+    });
+
     let weak = window.as_weak();
     let shared = state.clone();
     window.on_music_loaded(move || {
