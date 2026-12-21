@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="HD_Logo.png" width="200" alt="FastKaraMaker logo">
+  <img src="HD_Logo.png" width="250" alt="FastKaraMaker logo">
 </p>
 
 <h1 align="center">FastKaraMaker</h1>
