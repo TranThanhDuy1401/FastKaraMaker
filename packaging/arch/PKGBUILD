@@ -1,7 +1,7 @@
 # Maintainer: Tran Thanh Duy <tranthanhduyst246@gmail.com>
 pkgname=fastkaramaker
-_tag=v0.2.0-beta
-pkgver=0.2.0.beta
+_tag=v0.2.1-beta
+pkgver=0.2.1.beta
 pkgrel=1
 pkgdesc="A tool for making karaoke lyrics timing and subtitle files"
 arch=('x86_64' 'aarch64')
