@@ -574,6 +574,8 @@ slint::slint! {
         callback open-music <=> timeline.open-music;
         callback music-loaded();
         callback remove-music();
+        callback import-lrc(); // mở hộp thoại chọn file
+        callback lrc-loaded(); // đọc file xong
         in-out property <bool> has-music;
         in-out property <bool> playing;
         callback toggle-play();
@@ -817,8 +819,9 @@ slint::slint! {
                         enabled: false;
                     }
                     MenuItem {
-                        title: "Import .lrc File (coming soon)";
-                        enabled: false;
+                        title: "Import .lrc File";
+                        enabled: !root.dialog-open && !root.recording;
+                        activated => { root.import-lrc(); }
                     }
                 }
                 Menu {
@@ -2656,6 +2659,38 @@ fn main() {
     let media = media::setup(&window, timeline.clone());
     let doc = project::setup(&window, rows.clone(), timeline.clone(), settings.clone(), media.clone());
     export::setup(&window, rows.clone(), timeline.clone(), settings.clone(), media.clone());
+    // Import .lrc: chọn file ở thread phụ, đọc xong thì thay hết lời
+    let lrc_inbox = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    window.on_import_lrc({
+        let (weak, inbox) = (window.as_weak(), lrc_inbox.clone());
+        move || {
+            let (weak, inbox) = (weak.clone(), inbox.clone());
+            std::thread::spawn(move || {
+                let file = rfd::FileDialog::new().set_title("Open LRC file").add_filter("LRC", &["lrc"]).pick_file();
+                let Some(path) = file else { return };
+                let bytes = std::fs::read(path).unwrap_or_default();
+                *inbox.lock().unwrap() = lrc::parse(&String::from_utf8_lossy(&bytes));
+                let _ = weak.upgrade_in_event_loop(|window| window.invoke_lrc_loaded());
+            });
+        }
+    });
+    window.on_lrc_loaded({
+        let (weak, rows, timeline) = (window.as_weak(), rows.clone(), timeline.clone());
+        move || {
+            let Some(window) = weak.upgrade() else { return };
+            let lines = std::mem::take(&mut *lrc_inbox.lock().unwrap());
+            if lines.is_empty() {
+                // File không có dòng nào thì giữ nguyên lời cũ
+                window.set_error_message("No timed lyrics found in this file.".into());
+                window.set_error_dialog_open(true);
+                return;
+            }
+            rows.set_vec(lines.iter().map(|l| make_row(&l.text)).collect::<Vec<_>>());
+            timeline.load_lrc(&window, &rows, &lines);
+            window.invoke_commit("".into()); // 1 bước Undo
+        }
+    });
+
     history::setup(&window, rows.clone(), timeline, settings, doc, media);
     window.run().unwrap();
 }

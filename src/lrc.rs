@@ -4,7 +4,8 @@
 pub struct LrcLine {
     pub start: f32, // giây
     pub end: f32,   // giây
-    pub text: String,
+    pub text: String,         // có "/" giữa các âm tiết, giống ô Edit lyrics
+    pub words: Vec<(f32, f32)>, // (bắt đầu, kết thúc) từng chữ; rỗng = file chỉ có giờ theo dòng
 }
 
 const SECONDS_PER_WORD: f32 = 1.0; // giới hạn để dòng không bị kéo lê
@@ -17,25 +18,55 @@ fn parse_time(tag: &str) -> Option<f32> {
     Some(min as f32 * 60.0 + sec)
 }
 
-// Bỏ các mốc từng chữ <00:12.50> (bước 3 mới đọc tới)
-fn strip_word_tags(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(open) = rest.find('<') {
-        let Some(len) = rest[open..].find('>') else { break };
-        out.push_str(&rest[..open]);
-        if parse_time(&rest[open + 1..open + len]).is_none() {
-            out.push_str(&rest[open..=open + len]); // không phải giờ thì giữ lại
+// Tách "<00:01.00>Xin <00:01.50>chào <00:02.00>" thành chữ + giờ bắt đầu,
+// và mốc kết thúc (mốc cuối không có chữ theo sau)
+fn split_words(rest: &str, line_start: f32) -> (String, Vec<f32>, Option<f32>) {
+    let mut text = String::new();
+    let mut starts = Vec::new();
+    let mut time = line_start;
+    let mut tagged = false;
+    let mut piece = String::new(); // chữ đang gom cho mốc hiện tại
+    let mut glue = false;          // chữ trước dính liền chữ sau (âm tiết)
+    let mut add = |piece: &mut String, time: f32| {
+        for (i, word) in piece.split_whitespace().enumerate() {
+            if !text.is_empty() {
+                text.push(if i == 0 && glue && !piece.starts_with(char::is_whitespace) { '/' } else { ' ' });
+            }
+            text.push_str(word);
+            starts.push(time);
         }
-        rest = &rest[open + len + 1..];
+        if !piece.is_empty() {
+            glue = !piece.ends_with(char::is_whitespace);
+        }
+        piece.clear();
+    };
+    let mut rest = rest;
+    while let Some(c) = rest.chars().next() {
+        let tag = rest.strip_prefix('<').and_then(|r| r.split_once('>'));
+        match tag.and_then(|(t, after)| Some((parse_time(t)?, after))) {
+            Some((next, after)) => {
+                add(&mut piece, time);
+                time = next;
+                tagged = true;
+                rest = after;
+            }
+            None => {
+                piece.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
     }
-    out.push_str(rest);
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    let end = (tagged && piece.trim().is_empty()).then_some(time);
+    add(&mut piece, time);
+    if !tagged {
+        starts.clear(); // không có mốc từng chữ
+    }
+    (text, starts, end)
 }
 
 pub fn parse(content: &str) -> Vec<LrcLine> {
     let mut offset = 0.0;
-    let mut marks: Vec<(f32, String)> = Vec::new();
+    let mut marks: Vec<(f32, String, Vec<f32>, Option<f32>)> = Vec::new();
 
     for line in content.trim_start_matches('\u{feff}').lines() {
         let mut rest = line.trim();
@@ -49,30 +80,41 @@ pub fn parse(content: &str) -> Vec<LrcLine> {
             }
             rest = after;
         }
-        let text = strip_word_tags(rest);
+        let Some(&first) = times.first() else { continue };
+        let (text, starts, end) = split_words(rest, first);
         for time in times {
-            marks.push((time, text.clone()));
+            // Câu lặp lại (điệp khúc) thì dời giờ từng chữ theo
+            let shift = time - first;
+            marks.push((time, text.clone(), starts.iter().map(|s| s + shift).collect(), end.map(|e| e + shift)));
         }
     }
 
     marks.sort_by(|a, b| a.0.total_cmp(&b.0));
 
     let mut lines = Vec::new();
-    for (i, (time, text)) in marks.iter().enumerate() {
+    for (i, (time, text, starts, word_end)) in marks.iter().enumerate() {
         if text.is_empty() {
             continue; // dòng trống chỉ dùng để báo chỗ kết thúc
         }
-        let limit = time + text.split(' ').count() as f32 * SECONDS_PER_WORD;
+        let limit = match starts.last() {
+            Some(last) => last + SECONDS_PER_WORD, // chữ cuối dài tối đa 1 giây
+            None => time + text.split(' ').count() as f32 * SECONDS_PER_WORD,
+        };
         // Dòng kế tiếp (có giờ lớn hơn)
         let next = marks[i + 1..].iter().find(|m| m.0 > *time);
         let end = match next {
-            Some((t, s)) if s.is_empty() => *t, // file ghi rõ chỗ nghỉ
-            Some((t, _)) => t.min(limit),
+            Some((t, s, ..)) if s.is_empty() => *t, // file ghi rõ chỗ nghỉ
+            Some((t, ..)) => t.min(limit),
             None => limit,
         };
+        let end = word_end.unwrap_or(end); // mốc sau chữ cuối được ưu tiên
         // offset dương = lời hiện sớm hơn
         let start = (time - offset).max(0.0);
-        lines.push(LrcLine { start, end: (end - offset).max(start), text: text.clone() });
+        let end = (end - offset).max(start);
+        let starts: Vec<f32> = starts.iter().map(|s| (s - offset).max(0.0)).collect();
+        // Chữ này kết thúc khi chữ sau bắt đầu
+        let words = starts.iter().enumerate().map(|(n, &s)| (s, starts.get(n + 1).copied().unwrap_or(end).max(s))).collect();
+        lines.push(LrcLine { start, end, text: text.clone(), words });
     }
     lines
 }
@@ -85,8 +127,15 @@ mod tests {
     fn reads_basic_file() {
         let lines = parse("[ti:Thu]\n[00:10.00]mot hai\n[00:15.00]\n[00:30.00][01:00.00]ba bon nam\n");
         assert_eq!(lines.len(), 3);
-        assert_eq!(lines[0], LrcLine { start: 10.0, end: 15.0, text: "mot hai".into() });
+        assert_eq!(lines[0], LrcLine { start: 10.0, end: 15.0, text: "mot hai".into(), words: vec![] });
         assert_eq!(lines[1].end, 33.0);
         assert_eq!(lines[2].start, 60.0);
+    }
+
+    #[test]
+    fn reads_word_times() {
+        let lines = parse("[00:01.00]<00:01.00>Xin <00:01.50>beau<00:02.00>ti<00:02.20>ful <00:03.00>\n");
+        assert_eq!(lines[0].text, "Xin beau/ti/ful");
+        assert_eq!(lines[0].words, vec![(1.0, 1.5), (1.5, 2.0), (2.0, 2.2), (2.2, 3.0)]);
     }
 }

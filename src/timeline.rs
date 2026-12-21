@@ -674,6 +674,34 @@ impl Timeline {
         });
     }
 
+    // Thay toàn bộ khối bằng lời từ file .lrc (giữ nguyên nhạc)
+    pub fn load_lrc(&self, window: &MainWindow, rows: &VecModel<LyricRow>, lines: &[crate::lrc::LrcLine]) {
+        let s = &mut *self.0.borrow_mut();
+        let mut blocks = Vec::new();
+        s.block_ids.clear();
+        for (i, (line, row)) in lines.iter().zip(rows.iter()).enumerate() {
+            let lane = (i % 2) as i32; // Line 1 / Line 2 xen kẽ
+            let block = |text: &str, start, end| TimelineBlock { text: text.into(), start, end, lane, gap: 0.0, selected: false };
+            if line.words.is_empty() {
+                // Giờ theo dòng: cả câu là 1 khối (Line by line)
+                blocks.push(block(&row.line, line.start, line.end));
+                s.block_ids.push((row.id, None));
+            } else {
+                // Giờ từng chữ: mỗi chữ / âm tiết 1 khối (Word by word)
+                let units = row.raw.split_whitespace().flat_map(|w| w.split('/')).filter(|u| !u.is_empty());
+                for (n, (unit, &(start, end))) in units.zip(&line.words).enumerate() {
+                    blocks.push(block(unit, start, end));
+                    s.block_ids.push((row.id, Some(n)));
+                }
+            }
+        }
+        s.blocks.set_vec(blocks);
+        s.lyrics_end = lines.iter().fold(0.0, |m, l| m.max(l.end));
+        s.edge = None;
+        s.lit = None;
+        redraw(window, s);
+    }
+
     // Bỏ nhạc và toàn bộ khối
     pub fn clear(&self, window: &MainWindow) {
         let s = &mut *self.0.borrow_mut();
