@@ -10,7 +10,7 @@ const BASIC: &str = "
 basic.res_w|Width|1|1920|100|10000
 basic.res_h|Height|1|1080|100|10000
 |Layout|0
-basic.rtl|Right to left|2|false
+basic.rtl|Right to left reading order|2|false
 basic.line1_x|Line 1 X|1|960|0|10000
 basic.line1_y|Line 1 Y|1|900|0|10000
 basic.line2_x|Line 2 X|1|960|0|10000

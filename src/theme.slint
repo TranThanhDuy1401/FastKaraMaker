@@ -1,0 +1,9 @@
+import { Palette } from "std-widgets.slint";
+
+// Màu nền dùng chung cho cả app. Dark mode dùng xám sáng hơn màu mặc định của Slint
+export global Theme {
+    out property <bool> dark: Palette.background.red < 128;
+    out property <color> background: self.dark ? #252628 : Palette.background; // nền chính
+    out property <color> box: self.dark ? #303134 : Palette.alternate-background; // nền các hộp bo tròn
+    out property <color> line: self.dark ? #6c6e73 : #000000; // đường kẻ trên timeline
+}

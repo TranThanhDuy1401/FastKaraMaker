@@ -16,6 +16,7 @@ fn open_url(url: &str) {
     let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
 
+mod ass;
 mod export;
 mod formats;
 mod history;
@@ -29,6 +30,7 @@ mod render;
 #[cfg(test)]
 mod selftest;
 mod settings;
+mod srt;
 mod stretch;
 mod subtitles;
 mod timeline;
@@ -38,6 +40,7 @@ slint::slint! {
     #[edition = "1.19"]
     import { Palette, ListView, Button, TextEdit, LineEdit, CheckBox, ComboBox } from "std-widgets.slint";
     import { SettingsPanel, Setting, SkySlider } from "settings.slint";
+    import { Theme } from "theme.slint";
     import { ColorPicker } from "color_picker.slint";
     import { ExportState, ExportDialogs } from "export.slint";
     export { Setting, ExportState }
@@ -101,7 +104,7 @@ slint::slint! {
             height: min(root.dialog-height, root.height - 40px);
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            background: Palette.background;
+            background: Theme.background;
             border-width: 1px;
             border-color: Palette.border;
             border-radius: 8px;
@@ -210,7 +213,8 @@ slint::slint! {
 
         property <length> label-width: 176px;
         property <length> ruler-height: 52px;
-        property <length> lane-height: max(0px, (self.height - self.ruler-height) / 3);
+        // Làm tròn xuống số pixel nguyên để các đường kẻ 1px không bị nhòe thành 2px
+        property <length> lane-height: max(0px, Math.floor((self.height - self.ruler-height) / 3px) * 1px);
         out property <length> wave-width: max(0px, self.width - self.label-width);
         out property <length> wave-height: self.lane-height;
 
@@ -250,16 +254,27 @@ slint::slint! {
         callback zoom-changed(int);
         property <[string]> speed-names: ["0.1x", "0.25x", "0.5x", "0.75x", "1x", "1.25x", "1.5x", "1.75x", "2x"];
 
+        // Hộp bo tròn chứa Speed và Zoom
+        Rectangle {
+            x: 4px; y: 2px;
+            width: root.label-width - 8px;
+            height: root.ruler-height - 4px;
+            background: Theme.box;
+            border-width: 1px;
+            border-color: Palette.border;
+            border-radius: 8px;
+        }
+
         // Hàng trên: Speed
         Text {
-            x: 4px; y: 0px; width: 74px; height: 26px;
+            x: 10px; y: 4px; width: 74px; height: 22px;
             text: "Speed: " + root.speed-names[Math.round(root.speed-value)];
             font-size: 11px;
             color: Palette.foreground;
             vertical-alignment: center;
         }
         SkySlider {
-            x: 80px; y: 0px; width: root.label-width - 86px; height: 26px;
+            x: 84px; y: 4px; width: root.label-width - 94px; height: 22px;
             minimum: 0; maximum: 8;
             value <=> root.speed-value;
             changed(v) => { root.speed-changed(Math.round(v)); }
@@ -267,14 +282,14 @@ slint::slint! {
 
         // Hàng dưới: Zoom
         Text {
-            x: 4px; y: 26px; width: 74px; height: 26px;
+            x: 10px; y: 26px; width: 74px; height: 22px;
             text: "Zoom";
             font-size: 11px;
             color: Palette.foreground;
             vertical-alignment: center;
         }
         SkySlider {
-            x: 80px; y: 26px; width: root.label-width - 86px; height: 26px;
+            x: 84px; y: 26px; width: root.label-width - 94px; height: 22px;
             minimum: 0; maximum: 11;
             value <=> root.zoom-value;
             changed(v) => { root.zoom-changed(Math.round(v)); }
@@ -298,7 +313,7 @@ slint::slint! {
         for name[i] in ["Line 1", "Line 2", ""]: Rectangle {
             y: root.ruler-height + i * root.lane-height;
             height: root.lane-height;
-            background: Palette.background;
+            background: Theme.background;
             Text {
                 x: 0;
                 width: root.label-width;
@@ -332,8 +347,15 @@ slint::slint! {
             height: 32px;
             viewbox-width: 90;
             viewbox-height: 90;
-            fill: music-touch.has-hover ? Palette.background : Palette.foreground;
+            fill: music-touch.has-hover ? Theme.background : Palette.foreground;
             commands: "M 23.7,87.9 C 18.1,82.8 21.2,74.7 30.4,69.9 C 33.5,68.4 35.8,67.7 39.8,67.8 C 42.3,67.9 45.1,69.3 45.1,69.3 C 45.1,51.2 45.0,17.0 45.0,0.2 C 46.0,0.2 46.7,0.1 48.1,0.1 C 48.1,1.1 48.1,1.9 48.1,2.7 C 48.1,3.6 48.1,4.1 48.2,4.7 C 49.2,11.0 50.6,13.5 57.6,21.2 C 66.5,31.1 69.1,37.0 69.1,44.9 C 69.0,52.3 62.5,68.1 61.1,67.5 C 63.1,61.9 65.9,55.9 66.6,50.9 C 67.5,44.8 65.0,36.2 61.0,31.7 C 57.8,27.9 50.2,24.6 48.1,24.6 C 48.1,24.6 48.0,61.0 48.0,74.8 C 48.0,77.1 45.9,81.2 44.7,82.6 C 39.2,89.2 28.5,92.2 23.7,87.9 z";
+        }
+
+        // Gạch đen phân cách Ruler / Line 1 / Line 2 / waveform
+        for i in 3: Rectangle {
+            y: root.ruler-height + i * root.lane-height;
+            height: 1px;
+            background: Theme.line;
         }
 
         // Phần chạy theo thời gian
@@ -370,19 +392,22 @@ slint::slint! {
             for block in root.blocks: Rectangle {
                 visible: block.gap > 0;
                 x: (block.end - root.view-start) * root.pps * 1px;
-                y: root.ruler-height + block.lane * root.lane-height + 2px;
+                y: root.ruler-height + block.lane * root.lane-height + 1px;
                 width: block.gap * root.pps * 1px;
-                height: max(0px, root.lane-height - 4px);
+                height: max(0px, root.lane-height - 1px);
                 background: root.gap-color;
             }
 
             // Nền + chữ của block (không có viền)
+            // left / right làm tròn thành pixel nguyên; block cao từ đường kẻ trên đến đúng đường kẻ dưới
             for block in root.blocks: Rectangle {
-                x: (block.start - root.view-start) * root.pps * 1px;
-                y: root.ruler-height + block.lane * root.lane-height + 2px;
-                width: max(2px, (block.end - block.start) * root.pps * 1px);
-                height: max(0px, root.lane-height - 4px);
-                background: block.selected ? #2f80ed : Palette.background.red < 128 ? #2a6f97 : #87ceeb; // dark mode: xanh đậm hơn để chữ trắng đọc được
+                property <length> left: Math.round((block.start - root.view-start) * root.pps) * 1px;
+                property <length> right: Math.round((block.end - root.view-start) * root.pps) * 1px;
+                x: self.left;
+                y: root.ruler-height + block.lane * root.lane-height;
+                width: max(2px, self.right - self.left);
+                height: root.lane-height + 1px;
+                background: block.selected ? #2f80ed : Theme.dark ? #2a6f97 : #87ceeb; // dark mode: xanh đậm hơn để chữ trắng đọc được
                 clip: true;
                 Text {
                     width: parent.width;
@@ -394,18 +419,19 @@ slint::slint! {
                 }
             }
 
-            // Viền của block, vẽ riêng ở lớp trên và nằm giữa mép block (một nửa trong, một nửa ngoài).
-            // Hai block sát nhau thì viền của chúng chồng khít lên nhau, ra đúng 1 nét bằng viền ở đầu và cuối
+            // Viền của block, vẽ riêng ở lớp trên, dày 1px bằng đúng đường kẻ.
+            // Viền trên / dưới nằm chồng khít lên đường kẻ, 2 block sát nhau thì dùng chung 1 nét dọc
             for block in root.blocks: Rectangle {
-                property <length> bw: (block.end - block.start) * root.pps * 1px > 8px ? 1.5px : 1px;
-                x: (block.start - root.view-start) * root.pps * 1px - self.bw / 2;
-                y: root.ruler-height + block.lane * root.lane-height + 2px - self.bw / 2;
-                width: max(2px, (block.end - block.start) * root.pps * 1px) + self.bw;
-                height: max(0px, root.lane-height - 4px) + self.bw;
+                property <length> left: Math.round((block.start - root.view-start) * root.pps) * 1px;
+                property <length> right: Math.round((block.end - root.view-start) * root.pps) * 1px;
+                x: self.left;
+                y: root.ruler-height + block.lane * root.lane-height;
+                width: max(2px, self.right - self.left) + 1px;
+                height: root.lane-height + 1px;
                 background: transparent;
-                border-width: self.bw;
+                border-width: 1px;
                 // Viền: dark mode đỏ sẫm, light mode đen
-                border-color: Palette.background.red < 128 ? #9b0000 : #000000;
+                border-color: Theme.dark ? #9b0000 : #000000;
             }
 
             // Playhead
@@ -524,7 +550,7 @@ slint::slint! {
         title: root.project-name == "" ? "FastKaraMaker" : root.project-name + " - FastKaraMaker";
         preferred-width: 1280px;
         preferred-height: 720px;
-        background: Palette.background;
+        background: Theme.background;
 
         // Kích thước các vùng (người dùng kéo đường chia để đổi)
         in-out property <length> lyrics-width: 280px;
@@ -574,8 +600,8 @@ slint::slint! {
         callback open-music <=> timeline.open-music;
         callback music-loaded();
         callback remove-music();
-        callback import-lrc(); // mở hộp thoại chọn file
-        callback lrc-loaded(); // đọc file xong
+        callback import-lyrics(string); // "lrc", "ass" hoặc "srt": mở hộp thoại chọn file
+        callback lyrics-loaded(); // đọc file xong
         in-out property <bool> has-music;
         in-out property <bool> playing;
         callback toggle-play();
@@ -815,13 +841,19 @@ slint::slint! {
                         enabled: false;
                     }
                     MenuItem {
-                        title: "Import .ass File (coming soon)";
-                        enabled: false;
+                        title: "Import .ass";
+                        enabled: !root.dialog-open && !root.recording;
+                        activated => { root.import-lyrics("ass"); }
                     }
                     MenuItem {
-                        title: "Import .lrc File";
+                        title: "Import .srt";
                         enabled: !root.dialog-open && !root.recording;
-                        activated => { root.import-lrc(); }
+                        activated => { root.import-lyrics("srt"); }
+                    }
+                    MenuItem {
+                        title: "Import .lrc";
+                        enabled: !root.dialog-open && !root.recording;
+                        activated => { root.import-lyrics("lrc"); }
                     }
                 }
                 Menu {
@@ -1049,188 +1081,201 @@ slint::slint! {
                 // ===== Vùng Lyrics =====
                 Rectangle {
                     width: root.lyrics-width;
-                    background: Palette.background;
+                    background: Theme.background;
 
-                    VerticalLayout {
-                        spacing: 0px;
+                    // Hộp bo tròn chứa danh sách: kéo dài hết ô, có nút Add thì ngắn lại để chừa chỗ
+                    Rectangle {
+                        x: 6px;
+                        y: 6px;
+                        width: parent.width - 12px;
+                        height: parent.height - 12px - (root.lyrics.length == 0 ? add-button.height + 16px : 0px);
+                        background: Theme.box;
+                        border-width: 1px;
+                        border-color: Palette.border;
+                        border-radius: 8px;
+                        clip: true;
 
-                        // Hàng tiêu đề
-                        Rectangle {
-                            height: 28px;
-                            HorizontalLayout {
-                                spacing: 0px;
-                                Text {
-                                    width: root.signal-col;
-                                    text: "Signal";
-                                    font-weight: 700;
-                                    color: Palette.foreground;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                                Rectangle { width: 1px; background: Palette.border; }
-                                Text {
-                                    width: root.char-col;
-                                    text: "Character";
-                                    font-weight: 700;
-                                    color: Palette.foreground;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                                Rectangle { width: 1px; background: Palette.border; }
-                                Text {
-                                    text: "Lyrics";
-                                    font-weight: 700;
-                                    color: Palette.foreground;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
+                        VerticalLayout {
+                            spacing: 0px;
 
-                        // Đường kẻ dưới tiêu đề
-                        Rectangle { height: 1px; background: Palette.border; }
-
-                        // Danh sách các dòng (bọc trong FocusScope để nhận phím)
-                        list-scope := FocusScope {
-                            key-pressed(event) => {
-                                if (event.text == Key.F2) {
-                                    root.request-edit();
-                                    return accept;
-                                }
-                                if (event.text == Key.Delete) {
-                                    root.request-delete();
-                                    return accept;
-                                }
-                                return reject;
-                            }
-
-                            ListView {
-                                property <int> follow: root.follow-row;
-                                changed follow => {
-                                    // Mỗi dòng cao 28px. Chỉ cuộn khi dòng đó đang bị khuất
-                                    if (self.follow >= 0 && (self.follow * 28px + self.content-y < 0px || (self.follow + 1) * 28px + self.content-y > self.visible-height)) {
-                                        self.content-y = -max(0px, min(self.follow * 28px - self.visible-height / 3, self.content-height - self.visible-height));
+                            // Hàng tiêu đề
+                            Rectangle {
+                                height: 28px;
+                                HorizontalLayout {
+                                    spacing: 0px;
+                                    Text {
+                                        width: root.signal-col;
+                                        text: "Signal";
+                                        font-weight: 700;
+                                        color: Palette.foreground;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    Rectangle { width: 1px; background: Palette.border; }
+                                    Text {
+                                        width: root.char-col;
+                                        text: "Character";
+                                        font-weight: 700;
+                                        color: Palette.foreground;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    Rectangle { width: 1px; background: Palette.border; }
+                                    Text {
+                                        text: "Lyrics";
+                                        font-weight: 700;
+                                        color: Palette.foreground;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
                                     }
                                 }
-                                for item[i] in root.lyrics : Rectangle {
-                                    height: 28px;
-                                    background: item.selected ? #87ceeb : transparent;
+                            }
 
-                                    HorizontalLayout {
-                                        spacing: 0px;
+                            // Đường kẻ dưới tiêu đề
+                            Rectangle { height: 1px; background: Palette.border; }
 
-                                        // Cột Signal: đồng hồ = countdown, hình người = character indicator
-                                        // Có cả hai thì đồng hồ nằm bên trái, hình người bên phải
-                                        Rectangle {
-                                            width: root.signal-col;
-                                            Image {
-                                                visible: item.has-signal;
-                                                source: @image-url("../assets/icons/countdown_indicator.svg");
-                                                // colorize: đổi màu icon theo màu chữ, nên sáng/tối đều đúng
-                                                colorize: item.selected ? #102a3a : Palette.foreground;
-                                                width: 16px;
-                                                height: 16px;
-                                                x: (item.has-indicator ? 14px : parent.width / 2) - self.width / 2;
-                                                y: (parent.height - self.height) / 2;
-                                            }
-                                            Image {
-                                                visible: item.has-indicator;
-                                                source: @image-url("../assets/icons/character_indicator.svg");
-                                                colorize: item.selected ? #102a3a : Palette.foreground;
-                                                width: 16px;
-                                                height: 16px;
-                                                x: (item.has-signal ? 36px : parent.width / 2) - self.width / 2;
-                                                y: (parent.height - self.height) / 2;
-                                            }
-                                        }
-                                        Rectangle { width: 1px; background: Palette.border; }
+                            // Danh sách các dòng (bọc trong FocusScope để nhận phím)
+                            list-scope := FocusScope {
+                                key-pressed(event) => {
+                                    if (event.text == Key.F2) {
+                                        root.request-edit();
+                                        return accept;
+                                    }
+                                    if (event.text == Key.Delete) {
+                                        root.request-delete();
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
 
-                                        // Cột Character
-                                        Rectangle {
-                                            width: root.char-col;
-                                            Text {
-                                                x: 6px;
-                                                width: parent.width - 12px;
-                                                text: item.character;
-                                                color: item.selected ? #102a3a : Palette.foreground;
-                                                overflow: elide;
-                                                horizontal-alignment: center;
-                                                vertical-alignment: center;
-                                            }
-                                        }
-                                        Rectangle { width: 1px; background: Palette.border; }
-
-                                        // Cột Lyrics: lấy phần còn lại
-                                        Rectangle {
-                                            horizontal-stretch: 1;
-                                            Text {
-                                                x: 6px;
-                                                width: parent.width - 6px;
-                                                text: item.line;
-                                                color: item.selected ? #102a3a : Palette.foreground;
-                                                overflow: elide;
-                                                vertical-alignment: center;
-                                            }
+                                ListView {
+                                    property <int> follow: root.follow-row;
+                                    changed follow => {
+                                        // Mỗi dòng cao 28px. Chỉ cuộn khi dòng đó đang bị khuất
+                                        if (self.follow >= 0 && (self.follow * 28px + self.content-y < 0px || (self.follow + 1) * 28px + self.content-y > self.visible-height)) {
+                                            self.content-y = -max(0px, min(self.follow * 28px - self.visible-height / 3, self.content-height - self.visible-height));
                                         }
                                     }
+                                    for item[i] in root.lyrics : Rectangle {
+                                        height: 28px;
+                                        background: item.selected ? #87ceeb : transparent;
 
-                                    // Menu chuột phải của dòng này: không có kích thước, đặt ở góc trên-trái
-                                    // của dòng, chỉ để gọi show() đúng chỗ con trỏ
-                                    row-menu := ContextMenuArea {
-                                        x: 0px;
-                                        y: 0px;
-                                        width: 0px;
-                                        height: 0px;
-                                        Menu {
-                                            MenuItem {
-                                                title: "Edit";
-                                                activated => {
-                                                    root.request-edit();
+                                        HorizontalLayout {
+                                            spacing: 0px;
+
+                                            // Cột Signal: đồng hồ = countdown, hình người = character indicator
+                                            // Có cả hai thì đồng hồ nằm bên trái, hình người bên phải
+                                            Rectangle {
+                                                width: root.signal-col;
+                                                Image {
+                                                    visible: item.has-signal;
+                                                    source: @image-url("../assets/icons/countdown_indicator.svg");
+                                                    // colorize: đổi màu icon theo màu chữ, nên sáng/tối đều đúng
+                                                    colorize: item.selected ? #102a3a : Palette.foreground;
+                                                    width: 16px;
+                                                    height: 16px;
+                                                    x: (item.has-indicator ? 14px : parent.width / 2) - self.width / 2;
+                                                    y: (parent.height - self.height) / 2;
+                                                }
+                                                Image {
+                                                    visible: item.has-indicator;
+                                                    source: @image-url("../assets/icons/character_indicator.svg");
+                                                    colorize: item.selected ? #102a3a : Palette.foreground;
+                                                    width: 16px;
+                                                    height: 16px;
+                                                    x: (item.has-signal ? 36px : parent.width / 2) - self.width / 2;
+                                                    y: (parent.height - self.height) / 2;
                                                 }
                                             }
+                                            Rectangle { width: 1px; background: Palette.border; }
+
+                                            // Cột Character
+                                            Rectangle {
+                                                width: root.char-col;
+                                                Text {
+                                                    x: 6px;
+                                                    width: parent.width - 12px;
+                                                    text: item.character;
+                                                    color: item.selected ? #102a3a : Palette.foreground;
+                                                    overflow: elide;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                            Rectangle { width: 1px; background: Palette.border; }
+
+                                            // Cột Lyrics: lấy phần còn lại
+                                            Rectangle {
+                                                horizontal-stretch: 1;
+                                                Text {
+                                                    x: 6px;
+                                                    width: parent.width - 6px;
+                                                    text: item.line;
+                                                    color: item.selected ? #102a3a : Palette.foreground;
+                                                    overflow: elide;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+
+                                        // Menu chuột phải của dòng này: không có kích thước, đặt ở góc trên-trái
+                                        // của dòng, chỉ để gọi show() đúng chỗ con trỏ
+                                        row-menu := ContextMenuArea {
+                                            x: 0px;
+                                            y: 0px;
+                                            width: 0px;
+                                            height: 0px;
                                             Menu {
-                                                title: "Set character";
                                                 MenuItem {
-                                                    title: "No character";
-                                                    activated => { root.set-character(""); root.commit(""); }
+                                                    title: "Edit";
+                                                    activated => {
+                                                        root.request-edit();
+                                                    }
                                                 }
-                                                MenuSeparator { }
-                                                for name in root.characters: MenuItem {
-                                                    title: name;
-                                                    activated => { root.set-character(name); root.commit(""); }
+                                                Menu {
+                                                    title: "Set character";
+                                                    MenuItem {
+                                                        title: "No character";
+                                                        activated => { root.set-character(""); root.commit(""); }
+                                                    }
+                                                    MenuSeparator { }
+                                                    for name in root.characters: MenuItem {
+                                                        title: name;
+                                                        activated => { root.set-character(name); root.commit(""); }
+                                                    }
                                                 }
-                                            }
-                                            MenuItem {
-                                                title: item.has-indicator ? "Remove character indicator" : "Set character indicator";
-                                                activated => { root.toggle-indicator(); root.commit(""); }
-                                            }
-                                            MenuItem {
-                                                title: item.has-signal ? "Remove countdown indicator" : "Set countdown indicator";
-                                                activated => { root.toggle-signal(); root.commit(""); }
-                                            }
-                                            MenuItem {
-                                                title: "Delete";
-                                                activated => {
-                                                    root.request-delete();
+                                                MenuItem {
+                                                    title: item.has-indicator ? "Remove character indicator" : "Set character indicator";
+                                                    activated => { root.toggle-indicator(); root.commit(""); }
+                                                }
+                                                MenuItem {
+                                                    title: item.has-signal ? "Remove countdown indicator" : "Set countdown indicator";
+                                                    activated => { root.toggle-signal(); root.commit(""); }
+                                                }
+                                                MenuItem {
+                                                    title: "Delete";
+                                                    activated => {
+                                                        root.request-delete();
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
 
-                                    // Vùng bắt chuột phủ cả dòng: bấm vào thì chọn dòng này
-                                    TouchArea {
-                                        double-clicked => {
-                                            root.request-edit();
-                                        }
+                                        // Vùng bắt chuột phủ cả dòng: bấm vào thì chọn dòng này
+                                        TouchArea {
+                                            double-clicked => {
+                                                root.request-edit();
+                                            }
 
-                                        pointer-event(event) => {
-                                            if (event.kind == PointerEventKind.down) {
-                                                list-scope.focus();
-                                                if (event.button == PointerEventButton.left) {
-                                                    root.row-clicked(i, event.modifiers.control, event.modifiers.shift);
-                                                } else if (event.button == PointerEventButton.right) {
-                                                    root.row-right-clicked(i);
-                                                    row-menu.show({ x: self.mouse-x, y: self.mouse-y });
+                                            pointer-event(event) => {
+                                                if (event.kind == PointerEventKind.down) {
+                                                    list-scope.focus();
+                                                    if (event.button == PointerEventButton.left) {
+                                                        root.row-clicked(i, event.modifiers.control, event.modifiers.shift);
+                                                    } else if (event.button == PointerEventButton.right) {
+                                                        root.row-right-clicked(i);
+                                                        row-menu.show({ x: self.mouse-x, y: self.mouse-y });
+                                                    }
                                                 }
                                             }
                                         }
@@ -1241,7 +1286,7 @@ slint::slint! {
                     }
 
                     // Nút Add lyrics: chỉ hiện khi danh sách đang trống
-                    Button {
+                    add-button := Button {
                         visible: root.lyrics.length == 0;
                         text: "(+) Add lyrics";
                         x: (parent.width - self.width) / 2;
@@ -1274,7 +1319,7 @@ slint::slint! {
                 // Vùng Video preview: chỉ là cái khung, cùng màu với các vùng khác
                 Rectangle {
                     horizontal-stretch: 1;
-                    background: Palette.background;
+                    background: Theme.background;
 
                     // Chừa lề quanh hộp video
                     property <length> margin: 12px;
@@ -1386,7 +1431,7 @@ slint::slint! {
                         border-radius: 18px;
                         border-width: 1px;
                         border-color: Palette.border;
-                        background: play-touch.has-hover ? Palette.alternate-background : transparent;
+                        background: play-touch.has-hover ? Theme.box : transparent;
                         opacity: root.has-music ? 1 : 0.4;
 
                         play-touch := TouchArea {
@@ -1414,7 +1459,7 @@ slint::slint! {
                         border-radius: 18px;
                         border-width: 1px;
                         border-color: Palette.border;
-                        background: rec-touch.has-hover ? Palette.alternate-background : transparent;
+                        background: rec-touch.has-hover ? Theme.box : transparent;
                         opacity: root.has-music ? 1 : 0.4;
 
                         rec-touch := TouchArea {
@@ -1497,7 +1542,7 @@ slint::slint! {
 
                 Rectangle {
                     width: root.settings-width;
-                    background: Palette.background;
+                    background: Theme.background;
                     SettingsPanel {
                         items: root.settings-items;
                         characters: root.characters;
@@ -1537,7 +1582,7 @@ slint::slint! {
             // Hàng dưới: Timeline
             timeline := Timeline {
                 height: root.timeline-height;
-                background: Palette.background;
+                background: Theme.background;
                 blocks: root.blocks;
                 ticks: root.ticks;
                 waveform: root.waveform;
@@ -2257,7 +2302,7 @@ slint::slint! {
                         border-width: 1px;
                         border-color: Palette.border;
                         border-radius: 4px;
-                        background: refresh-touch.pressed ? Palette.border : refresh-touch.has-hover ? Palette.alternate-background : transparent;
+                        background: refresh-touch.pressed ? Palette.border : refresh-touch.has-hover ? Theme.box : transparent;
                         Path {
                             width: 18px;
                             height: 18px;
@@ -2282,7 +2327,7 @@ slint::slint! {
                     vertical-stretch: 1;
                     for name in root.font-list: Rectangle {
                         height: 28px;
-                        background: name == root.font-current ? #87ceeb : font-touch.has-hover ? Palette.alternate-background : transparent;
+                        background: name == root.font-current ? #87ceeb : font-touch.has-hover ? Theme.box : transparent;
                         Text {
                             x: 6px;
                             width: parent.width - 12px;
@@ -2664,26 +2709,33 @@ fn main() {
     let media = media::setup(&window, timeline.clone());
     let doc = project::setup(&window, rows.clone(), timeline.clone(), settings.clone(), media.clone());
     export::setup(&window, rows.clone(), timeline.clone(), settings.clone(), media.clone());
-    // Import .lrc: chọn file ở thread phụ, đọc xong thì thay hết lời
-    let lrc_inbox = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    window.on_import_lrc({
-        let (weak, inbox) = (window.as_weak(), lrc_inbox.clone());
-        move || {
+    // Import .lrc / .ass / .srt: chọn file ở thread phụ, đọc xong thì thay hết lời
+    let lyrics_inbox = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    window.on_import_lyrics({
+        let (weak, inbox) = (window.as_weak(), lyrics_inbox.clone());
+        move |kind| {
             let (weak, inbox) = (weak.clone(), inbox.clone());
             std::thread::spawn(move || {
-                let file = rfd::FileDialog::new().set_title("Open LRC file").add_filter("LRC", &["lrc"]).pick_file();
+                // Mỗi loại: tiêu đề hộp thoại, tên bộ lọc, đuôi file, hàm đọc
+                let (title, label, ext, parse): (_, _, _, fn(&str) -> Vec<lrc::LrcLine>) = match kind.as_str() {
+                    "ass" => ("Open ASS file", "ASS", "ass", ass::parse),
+                    "srt" => ("Open SRT file", "SRT", "srt", srt::parse),
+                    _ => ("Open LRC file", "LRC", "lrc", lrc::parse),
+                };
+                let file = rfd::FileDialog::new().set_title(title).add_filter(label, &[ext]).pick_file();
                 let Some(path) = file else { return };
                 let bytes = std::fs::read(path).unwrap_or_default();
-                *inbox.lock().unwrap() = lrc::parse(&String::from_utf8_lossy(&bytes));
-                let _ = weak.upgrade_in_event_loop(|window| window.invoke_lrc_loaded());
+                let text = String::from_utf8_lossy(&bytes);
+                *inbox.lock().unwrap() = parse(&text);
+                let _ = weak.upgrade_in_event_loop(|window| window.invoke_lyrics_loaded());
             });
         }
     });
-    window.on_lrc_loaded({
+    window.on_lyrics_loaded({
         let (weak, rows, timeline) = (window.as_weak(), rows.clone(), timeline.clone());
         move || {
             let Some(window) = weak.upgrade() else { return };
-            let lines = std::mem::take(&mut *lrc_inbox.lock().unwrap());
+            let lines = std::mem::take(&mut *lyrics_inbox.lock().unwrap());
             if lines.is_empty() {
                 // File không có dòng nào thì giữ nguyên lời cũ
                 window.set_error_message("No timed lyrics found in this file.".into());
