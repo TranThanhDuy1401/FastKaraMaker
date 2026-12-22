@@ -776,6 +776,27 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
         s.follow = Follow::ApproachCenter;
         s.follow_playhead();
     });
+    // Giữ chuột vào 1 dòng lyrics: tua tới chỗ bắt đầu của dòng đó
+    on!(on_row_held, |s, id| {
+        // Tìm trong các block thuộc dòng này, lấy thời điểm bắt đầu nhỏ nhất
+        let start = s
+            .blocks
+            .iter()
+            .zip(&s.block_ids)
+            .filter(|(_, ids)| ids.0 == id)
+            .map(|(block, _)| block.start)
+            .min_by(f32::total_cmp);
+        // Dòng chưa record thì không có block nào: thôi
+        let Some(start) = start else { return };
+        s.lit = None; // người dùng vừa tua: tô lại
+        s.position = start;
+        if let Some(audio) = &mut s.audio {
+            audio.seek(start); // đang phát thì phát tiếp, đang dừng thì vẫn dừng
+        }
+        s.clock = None;
+        s.follow = Follow::ApproachCenter;
+        s.follow_playhead(); // cuộn timeline cho thấy playhead
+    });
     on!(on_drag_ended, |s| {
         if s.dragging {
             if let Some(audio) = &mut s.audio {

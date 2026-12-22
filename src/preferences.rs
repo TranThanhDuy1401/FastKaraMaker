@@ -75,6 +75,9 @@ pub fn setup(window: &MainWindow) {
         _ => 0,
     });
 
+    // Ngôn ngữ: 0 = English, 1 = Tiếng Việt
+    window.set_language(if data["language"].as_str() == Some("vi") { 1 } else { 0 });
+
     // Giá trị lạ, hoặc chọn cuda mà máy không có NVIDIA thì về CPU
     let nvidia = has_nvidia();
     window.set_has_nvidia(nvidia);
@@ -111,7 +114,7 @@ pub fn setup(window: &MainWindow) {
     });
 
     // Bấm Apply thì ghi ra file (giữ nguyên các mục khác trong file)
-    window.on_prefs_apply(|key, pause, flash, decoder, update, theme| {
+    window.on_prefs_apply(|key, pause, flash, decoder, update, theme, language| {
         let mut data = read();
         data["record_key"] = key.as_str().into();
         data["pause_video_when_recording"] = pause.into();
@@ -123,6 +126,7 @@ pub fn setup(window: &MainWindow) {
             _ => "automatic",
         }
         .into();
+        data["language"] = if language == 1 { "vi" } else { "en" }.into();
         // Đổi so với đã lưu thì ghi, và đánh dấu đã hỏi lần đầu (giống bản Python)
         if update != data["auto_check_updates"].as_bool().unwrap_or(false) {
             data["auto_check_updates"] = update.into();

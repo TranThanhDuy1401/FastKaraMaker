@@ -115,6 +115,88 @@ slint::slint! {
         }
     }
 
+    // Ô chọn ngôn ngữ: cờ + tên. current: 0 = English, 1 = Tiếng Việt
+    component LanguageBox inherits Rectangle {
+        in-out property <int> current;
+        property <[image]> flags: [@image-url("../assets/flags/en.svg"), @image-url("../assets/flags/vn.svg")];
+        property <[string]> names: ["English", "Tiếng Việt"];
+
+        width: 160px;
+        height: 32px;
+        border-width: 1px;
+        border-color: Palette.border;
+        border-radius: 4px;
+        // Nền giống nút bấm, sáng lên khi rê chuột
+        background: box.has-hover ? Palette.control-background.brighter(10%) : Palette.control-background;
+
+        // Ô đang đóng: cờ, tên, mũi tên
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 8px;
+            Image { source: root.flags[root.current]; width: 22px; image-fit: contain; }
+            Text {
+                text: root.names[root.current];
+                color: Palette.control-foreground;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            // Mũi tên chữ V vẽ bằng nét
+            Path {
+                width: 10px;
+                height: 6px;
+                y: (parent.height - self.height) / 2;
+                viewbox-width: 10;
+                viewbox-height: 6;
+                commands: "M 0 0 L 5 5 L 10 0";
+                stroke: Palette.control-foreground;
+                stroke-width: 1.2px;
+            }
+        }
+
+        box := TouchArea { clicked => { menu.show(); } }
+
+        // Danh sách xổ xuống
+        menu := PopupWindow {
+            y: root.height + 2px;
+            width: root.width;
+            height: 74px;
+            Rectangle {
+                background: Palette.alternate-background;
+                border-width: 1px;
+                border-color: Palette.border;
+                border-radius: 6px;
+                VerticalLayout {
+                    padding: 4px;
+                    spacing: 2px;
+                    for name[i] in root.names : Rectangle {
+                        height: 32px;
+                        border-radius: 4px;
+                        // Dòng đang chọn hoặc đang rê chuột thì có nền
+                        background: row.has-hover || root.current == i ? Palette.foreground.with-alpha(0.08) : transparent;
+
+                        // Vạch màu nhấn bên trái dòng đang chọn
+                        Rectangle {
+                            visible: root.current == i;
+                            x: 0px;
+                            width: 3px;
+                            height: 16px;
+                            border-radius: 1.5px;
+                            background: Palette.accent-background;
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            spacing: 8px;
+                            Image { source: root.flags[i]; width: 22px; image-fit: contain; }
+                            Text { text: name; color: Palette.foreground; vertical-alignment: center; }
+                        }
+                        row := TouchArea { clicked => { root.current = i; } }
+                    }
+                }
+            }
+        }
+    }
+
     // gap: khoảng trống (giây) tới chữ kế tiếp trong cùng dòng
     export struct TimelineBlock { text: string, start: float, end: float, lane: int, gap: float, selected: bool }
     export struct RulerTick { time: float, label: string, major: bool }
@@ -730,6 +812,7 @@ slint::slint! {
         changed theme => {
             Palette.color-scheme = root.theme == 1 ? ColorScheme.light : root.theme == 2 ? ColorScheme.dark : ColorScheme.unknown;
         }
+        in-out property <int> language: 0; // 0 = English, 1 = Tiếng Việt
         // Giá trị đang sửa trong hộp Preferences, chỉ áp dụng khi bấm Apply
         property <string> draft-key;
         property <bool> draft-pause;
@@ -737,9 +820,10 @@ slint::slint! {
         property <int> draft-decoder; // 0 = CPU, 1 = CUDA, 2 = VAAPI
         property <bool> draft-update;
         property <int> draft-theme;
+        property <int> draft-language;
         property <bool> key-waiting; // đang chờ người dùng bấm phím mới
         pure callback key-name(string) -> string; // phím -> tên hiển thị (Rust làm)
-        callback prefs-apply(string, bool, bool, string, bool, int); // phím, pause video, nhấp nháy, decoder, auto update, theme: Rust lưu ra file
+        callback prefs-apply(string, bool, bool, string, bool, int, int); // phím, pause video, nhấp nháy, decoder, auto update, theme, ngôn ngữ: Rust lưu ra file
         in property <string> app-version;
         callback open-link(string);
 
@@ -911,6 +995,7 @@ slint::slint! {
                         root.draft-decoder = root.video-decoder == "cuda" ? 1 : root.video-decoder == "vaapi" ? 2 : 0;
                         root.draft-update = root.auto-check-updates;
                         root.draft-theme = root.theme;
+                        root.draft-language = root.language;
                         root.key-waiting = false;
                         root.prefs-dialog-open = true;
                     }
@@ -950,6 +1035,9 @@ slint::slint! {
 
         // Báo cho Rust: bấm vào dòng số mấy, có giữ Ctrl không, có giữ Shift không
         callback row-clicked(int, bool, bool);
+
+        // Giữ chuột 0,5 giây trên 1 dòng: tua tới chỗ bắt đầu của dòng đó (gửi số id của dòng)
+        callback row-held(int);
 
         // Hộp thoại Add lyrics: đang mở hay đóng
         in-out property <bool> add-dialog-open: false;
@@ -1262,7 +1350,17 @@ slint::slint! {
                                         }
 
                                         // Vùng bắt chuột phủ cả dòng: bấm vào thì chọn dòng này
-                                        TouchArea {
+                                        row-touch := TouchArea {
+                                            // Đang đếm giờ giữ chuột hay không
+                                            property <bool> holding: false;
+
+                                            // Chuột di quá 8px khi đang giữ (kéo danh sách) thì hủy
+                                            moved => {
+                                                if (abs((self.mouse-x - self.pressed-x) / 1px) > 8 || abs((self.mouse-y - self.pressed-y) / 1px) > 8) {
+                                                    self.holding = false;
+                                                }
+                                            }
+
                                             double-clicked => {
                                                 root.request-edit();
                                             }
@@ -1272,11 +1370,26 @@ slint::slint! {
                                                     list-scope.focus();
                                                     if (event.button == PointerEventButton.left) {
                                                         root.row-clicked(i, event.modifiers.control, event.modifiers.shift);
+                                                        // Bắt đầu đếm, trừ khi giữ Ctrl / Shift hoặc đang record
+                                                        self.holding = !event.modifiers.control && !event.modifiers.shift && !root.recording;
                                                     } else if (event.button == PointerEventButton.right) {
                                                         root.row-right-clicked(i);
                                                         row-menu.show({ x: self.mouse-x, y: self.mouse-y });
                                                     }
+                                                } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                                                    // Thả chuột sớm: thôi đếm
+                                                    self.holding = false;
                                                 }
+                                            }
+                                        }
+
+                                        // Đồng hồ 0,5 giây, chỉ chạy khi holding = true
+                                        Timer {
+                                            interval: 500ms;
+                                            running: row-touch.holding;
+                                            triggered => {
+                                                row-touch.holding = false; // chỉ tua 1 lần
+                                                root.row-held(item.id);
                                             }
                                         }
                                     }
@@ -1890,12 +2003,22 @@ slint::slint! {
             width: root.width;
             height: root.height;
             dialog-width: 520px;
-            dialog-height: 390px;
+            dialog-height: 434px;
 
             VerticalLayout {
                 padding: 16px;
                 spacing: 12px;
 
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Language:";
+                        color: Palette.foreground;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    LanguageBox { current <=> root.draft-language; }
+                }
                 HorizontalLayout {
                     spacing: 8px;
                     Text {
@@ -1992,9 +2115,10 @@ slint::slint! {
                             root.video-decoder = root.draft-decoder == 1 ? "cuda" : root.draft-decoder == 2 ? "vaapi" : "cpu";
                             root.auto-check-updates = root.draft-update;
                             root.theme = root.draft-theme;
+                            root.language = root.draft-language;
                             root.key-waiting = false;
                             root.prefs-dialog-open = false;
-                            root.prefs-apply(root.draft-key, root.draft-pause, root.draft-flash, root.video-decoder, root.auto-check-updates, root.theme);
+                            root.prefs-apply(root.draft-key, root.draft-pause, root.draft-flash, root.video-decoder, root.auto-check-updates, root.theme, root.language);
                         }
                     }
                     Button {
@@ -2143,7 +2267,7 @@ slint::slint! {
                     if root.update-url != "": Button {
                         text: "Download";
                         clicked => {
-                            root.open-link(root.update-url);
+                            root.open-link(root.language == 1 ? "https://fastkaramaker.github.io/vi/" : "https://fastkaramaker.github.io/");
                             root.update-dialog-open = false;
                         }
                     }
