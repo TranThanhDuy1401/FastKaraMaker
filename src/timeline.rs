@@ -903,7 +903,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, audio: Option<St
             let (weak, inbox, busy) = (weak.clone(), inbox.clone(), busy.clone());
             thread::spawn(move || {
                 let file = rfd::FileDialog::new()
-                    .set_title("Open music file")
+                    .set_title(crate::i18n::tr("Open music file", "Mở tệp nhạc"))
                     .add_filter("Audio", &["mp3", "wav", "flac", "ogg", "m4a"])
                     .pick_file();
                 if let Some(path) = file {

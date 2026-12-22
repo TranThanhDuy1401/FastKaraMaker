@@ -1,3 +1,4 @@
+import { Tr } from "tr.slint";
 import { Theme } from "theme.slint";
 import { Button, CheckBox, ComboBox, SpinBox, ScrollView, Palette } from "std-widgets.slint";
 
@@ -98,7 +99,7 @@ export component SettingsPanel inherits VerticalLayout {
     spacing: 6px;
 
     Text {
-        text: "Character";
+        text: Tr.t("Character", "Nhân vật");
         font-weight: 700;
         color: Palette.foreground;
     }
@@ -111,12 +112,12 @@ export component SettingsPanel inherits VerticalLayout {
             selected => { root.character-picked(self.current-index); }
         }
         Button { text: "+"; clicked => { root.character-action(0); } }
-        Button { text: "Rename"; clicked => { root.character-action(1); } }
-        Button { text: "Delete"; enabled: root.characters.length > 1; clicked => { root.character-action(2); } }
+        Button { text: Tr.t("Rename", "Đổi tên"); clicked => { root.character-action(1); } }
+        Button { text: Tr.t("Delete", "Xóa"); enabled: root.characters.length > 1; clicked => { root.character-action(2); } }
     }
     HorizontalLayout {
         spacing: 4px;
-        for name[i] in ["Basic", "Text", "Advanced"]: Button {
+        for name[i] in [Tr.t("Basic", "Cơ bản"), Tr.t("Text", "Chữ"), Tr.t("Advanced", "Nâng cao")]: Button {
             text: name;
             primary: root.tab == i;
             clicked => { root.tab-picked(i); }
@@ -125,7 +126,7 @@ export component SettingsPanel inherits VerticalLayout {
     // Tab của các lớp: chỉ bấm được khi project có video / ảnh / logo
     HorizontalLayout {
         spacing: 4px;
-        for name[i] in ["Video", "Background Image", "Logo Image"]: Button {
+        for name[i] in [Tr.t("Video", "Video"), Tr.t("Background Image", "Ảnh nền"), Tr.t("Logo Image", "Ảnh logo")]: Button {
             text: name;
             enabled: i == 0 ? root.has-video : i == 1 ? root.has-image : root.has-logo;
             primary: root.tab == i + 3;
@@ -200,7 +201,7 @@ export component SettingsPanel inherits VerticalLayout {
                         TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.pressed(i); } }
                     }
                     if item.kind == 6: Button { text: item.text; clicked => { root.pressed(i); } }
-                    if item.kind == 5: Button { text: item.text == "" ? "Choose image..." : item.text; clicked => { root.pressed(i); } }
+                    if item.kind == 5: Button { text: item.text == "" ? Tr.t("Choose image...", "Chọn ảnh...") : item.text; clicked => { root.pressed(i); } }
                 }
             }
         }

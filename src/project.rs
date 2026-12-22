@@ -57,7 +57,7 @@ fn read(path: &Path) -> Result<Value, String> {
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let data: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     if !data["lyrics"].is_array() || !data["blocks"].is_array() {
-        return Err("Not a FastKaraMaker project".into());
+        return Err(crate::i18n::tr("Not a FastKaraMaker project", "Không phải dự án FastKaraMaker").into());
     }
     Ok(data)
 }
@@ -112,7 +112,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
         let media = media.clone();
         move |window, path| match write(&path, &to_json(&rows, &timeline, &opened.borrow(), &settings, &media.state())) {
             Ok(()) => set_current(window, &current, Some(path)),
-            Err(e) => show_error(window, format!("Cannot save {}:\n{e}", path.display())),
+            Err(e) => show_error(window, crate::trf!("Cannot save {}:\n{e}", "Không lưu được {}:\n{e}", path.display())),
         }
     });
 
@@ -138,8 +138,8 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             let (weak, busy) = (weak.clone(), busy.clone());
             thread::spawn(move || {
                 let file = rfd::FileDialog::new()
-                    .set_title("Save project as")
-                    .add_filter("FastKaraMaker Project", &["fkp"])
+                    .set_title(crate::i18n::tr("Save project as", "Lưu dự án thành"))
+                    .add_filter(crate::i18n::tr("FastKaraMaker Project", "Dự án FastKaraMaker"), &["fkp"])
                     .save_file();
                 if let Some(path) = file {
                     let mut path = path.to_string_lossy().into_owned();
@@ -176,8 +176,8 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             let (weak, busy) = (weak.clone(), busy.clone());
             thread::spawn(move || {
                 let file = rfd::FileDialog::new()
-                    .set_title("Open project")
-                    .add_filter("FastKaraMaker Project", &["fkp"])
+                    .set_title(crate::i18n::tr("Open project", "Mở dự án"))
+                    .add_filter(crate::i18n::tr("FastKaraMaker Project", "Dự án FastKaraMaker"), &["fkp"])
                     .pick_file();
                 if let Some(path) = file {
                     let path = path.to_string_lossy().into_owned();
@@ -205,7 +205,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             let data = match read(&path) {
                 Ok(data) => data,
                 Err(e) => {
-                    show_error(&window, format!("Cannot open {}:\n{e}", path.display()));
+                    show_error(&window, crate::trf!("Cannot open {}:\n{e}", "Không mở được {}:\n{e}", path.display()));
                     return false;
                 }
             };
@@ -228,7 +228,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             let mut errors = Vec::new();
             if !timeline.load(&window, &rows, blocks, music.clone()) {
                 let name = music.unwrap_or_default();
-                errors.push(format!("Cannot open the music file:\n{}\nClick the note icon to choose it again.", name.display()));
+                errors.push(crate::trf!("Cannot open the music file:\n{}\nClick the note icon to choose it again.", "Không mở được tệp nhạc:\n{}\nBấm biểu tượng nốt nhạc để chọn lại.", name.display()));
             }
             errors.extend(media.restore(&window, &MediaState::from_project(&data)));
             if !errors.is_empty() {

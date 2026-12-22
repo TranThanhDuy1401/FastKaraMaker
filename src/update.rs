@@ -53,7 +53,7 @@ pub fn check(current: &str) -> Result<Option<Release>, String> {
         .read_to_string()
         .map_err(|e| e.to_string())?;
     let list: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    let mine = parse(current).ok_or("Cannot read the current version")?;
+    let mine = parse(current).ok_or(crate::i18n::tr("Cannot read the current version", "Không đọc được phiên bản hiện tại"))?;
 
     let mut best: Option<(Parsed, Release)> = None;
     for item in list.as_array().into_iter().flatten() {

@@ -20,6 +20,7 @@ mod ass;
 mod export;
 mod formats;
 mod history;
+mod i18n;
 mod lrc;
 mod media;
 mod preferences;
@@ -38,12 +39,13 @@ mod update;
 
 slint::slint! {
     #[edition = "1.19"]
+    import { Tr } from "tr.slint";
     import { Palette, ListView, Button, TextEdit, LineEdit, CheckBox, ComboBox } from "std-widgets.slint";
     import { SettingsPanel, Setting, SkySlider } from "settings.slint";
     import { Theme } from "theme.slint";
     import { ColorPicker } from "color_picker.slint";
     import { ExportState, ExportDialogs } from "export.slint";
-    export { Setting, ExportState }
+    export { Setting, ExportState, Tr }
 
     // Một dòng chữ trên preview (số đo tính theo pixel của video)
     export struct LineView {
@@ -350,7 +352,7 @@ slint::slint! {
         // Hàng trên: Speed
         Text {
             x: 10px; y: 4px; width: 74px; height: 22px;
-            text: "Speed: " + root.speed-names[Math.round(root.speed-value)];
+            text: Tr.t("Speed: ", "Tốc độ: ") + root.speed-names[Math.round(root.speed-value)];
             font-size: 11px;
             color: Palette.foreground;
             vertical-alignment: center;
@@ -365,7 +367,7 @@ slint::slint! {
         // Hàng dưới: Zoom
         Text {
             x: 10px; y: 26px; width: 74px; height: 22px;
-            text: "Zoom";
+            text: Tr.t("Zoom", "Thu phóng");
             font-size: 11px;
             color: Palette.foreground;
             vertical-alignment: center;
@@ -392,7 +394,7 @@ slint::slint! {
         }
 
         // Nền 3 hàng và nhãn bên trái
-        for name[i] in ["Line 1", "Line 2", ""]: Rectangle {
+        for name[i] in [Tr.t("Line 1", "Dòng 1"), Tr.t("Line 2", "Dòng 2"), ""]: Rectangle {
             y: root.ruler-height + i * root.lane-height;
             height: root.lane-height;
             background: Theme.background;
@@ -554,7 +556,7 @@ slint::slint! {
                 height: 0px;
                 Menu {
                     MenuItem {
-                        title: "Delete";
+                        title: Tr.t("Delete", "Xóa");
                         activated => {
                             root.delete-blocks();
                             root.edited();
@@ -628,6 +630,8 @@ slint::slint! {
     }
 
     export component MainWindow inherits Window {
+        callback language-changed();
+        changed language => { Tr.vi = root.language == 1; root.language-changed(); }
         icon: @image-url("../packaging/io.github.TranThanhDuy1401.FastKaraMaker.png");
         title: root.project-name == "" ? "FastKaraMaker" : root.project-name + " - FastKaraMaker";
         preferred-width: 1280px;
@@ -844,7 +848,7 @@ slint::slint! {
                 root.open-project();
             } else {
                 root.confirm-open = true;
-                root.confirm-title = "Open project";
+                root.confirm-title = Tr.t("Open project", "Mở dự án");
                 root.confirm-dialog-open = true;
             }
         }
@@ -856,137 +860,137 @@ slint::slint! {
 
         MenuBar {
             Menu {
-                title: "File";
+                title: Tr.t("File", "Tệp");
                 MenuItem {
-                    title: "New Project";
+                    title: Tr.t("New Project", "Dự án mới");
                     shortcut: @keys(Control + N);
                     enabled: !root.dialog-open;
-                    activated => { root.ask-clear("New project"); }
+                    activated => { root.ask-clear(Tr.t("New project", "Dự án mới")); }
                 }
                 MenuItem {
-                    title: "Open Project";
+                    title: Tr.t("Open Project", "Mở dự án");
                     shortcut: @keys(Control + O);
                     enabled: !root.dialog-open;
                     activated => { root.ask-open(); }
                 }
                 MenuItem {
-                    title: "Close Project";
+                    title: Tr.t("Close Project", "Đóng dự án");
                     shortcut: @keys(Control + W);
                     enabled: !root.dialog-open;
-                    activated => { root.ask-clear("Close project"); }
+                    activated => { root.ask-clear(Tr.t("Close project", "Đóng dự án")); }
                 }
                 MenuSeparator { }
                 MenuItem {
-                    title: "Save";
+                    title: Tr.t("Save", "Lưu");
                     shortcut: @keys(Control + S);
                     enabled: !root.dialog-open;
                     activated => { root.save-project(); }
                 }
                 MenuItem {
-                    title: "Save as";
+                    title: Tr.t("Save as", "Lưu thành");
                     shortcut: @keys(Control + Shift + S);
                     enabled: !root.dialog-open;
                     activated => { root.save-project-as(); }
                 }
                 MenuSeparator { }
                 Menu {
-                    title: "Import/Remove";
+                    title: Tr.t("Import/Remove", "Nhập/Gỡ");
                     MenuItem {
-                        title: "Media";
+                        title: Tr.t("Media", "Đa phương tiện");
                         enabled: false;
                     }
                     MenuItem {
-                        title: root.has-music ? "Remove Music File" : "Import Music File";
+                        title: root.has-music ? Tr.t("Remove Music File", "Gỡ tệp nhạc") : Tr.t("Import Music File", "Nhập tệp nhạc");
                         enabled: !root.dialog-open && !root.recording;
                         icon: root.has-music ? @image-url("../assets/icons/menu/music-off.svg") : @image-url("../assets/icons/menu/music.svg");
                         activated => { if (root.has-music) { root.remove-music(); root.commit(""); } else { root.open-music(); } }
                     }
                     MenuItem {
-                        title: root.has-video ? "Remove Video File" : "Import Video File";
+                        title: root.has-video ? Tr.t("Remove Video File", "Gỡ tệp video") : Tr.t("Import Video File", "Nhập tệp video");
                         icon: root.has-video ? @image-url("../assets/icons/menu/video-off.svg") : @image-url("../assets/icons/menu/video.svg");
                         enabled: !root.dialog-open && !root.recording;
                         activated => { if (root.has-video) { root.remove-video(); } else { root.import-video(); } }
                     }
                     MenuItem {
-                        title: root.has-image ? "Remove Background Image File" : "Import Background Image File";
+                        title: root.has-image ? Tr.t("Remove Background Image File", "Gỡ ảnh nền") : Tr.t("Import Background Image File", "Nhập ảnh nền");
                         icon: root.has-image ? @image-url("../assets/icons/menu/image-off.svg") : @image-url("../assets/icons/menu/image.svg");
                         enabled: !root.dialog-open && !root.recording;
                         activated => { if (root.has-image) { root.remove-image(); } else { root.import-image(); } }
                     }
                     MenuItem {
-                        title: root.has-logo ? "Remove Logo Image File" : "Import Logo Image File";
+                        title: root.has-logo ? Tr.t("Remove Logo Image File", "Gỡ ảnh logo") : Tr.t("Import Logo Image File", "Nhập ảnh logo");
                         icon: root.has-logo ? @image-url("../assets/icons/menu/logo-off.svg") : @image-url("../assets/icons/menu/logo.svg");
                         enabled: !root.dialog-open && !root.recording;
                         activated => { if (root.has-logo) { root.remove-logo(); } else { root.import-logo(); } }
                     }
                     MenuSeparator { }
                     MenuItem {
-                        title: "Lyrics - Subtitles";
+                        title: Tr.t("Lyrics - Subtitles", "Lời bài hát - Phụ đề");
                         enabled: false;
                     }
                     MenuItem {
-                        title: "Import .ass";
+                        title: Tr.t("Import .ass", "Nhập .ass");
                         enabled: !root.dialog-open && !root.recording;
                         activated => { root.import-lyrics("ass"); }
                     }
                     MenuItem {
-                        title: "Import .srt";
+                        title: Tr.t("Import .srt", "Nhập .srt");
                         enabled: !root.dialog-open && !root.recording;
                         activated => { root.import-lyrics("srt"); }
                     }
                     MenuItem {
-                        title: "Import .lrc";
+                        title: Tr.t("Import .lrc", "Nhập .lrc");
                         enabled: !root.dialog-open && !root.recording;
                         activated => { root.import-lyrics("lrc"); }
                     }
                 }
                 Menu {
-                    title: "Export";
+                    title: Tr.t("Export", "Xuất");
                     MenuItem {
-                        title: "Export Video Overlay";
+                        title: Tr.t("Export Video Overlay", "Xuất video lớp phủ");
                         enabled: !root.has-video && !root.dialog-open && !root.recording;
                         activated => { ExportState.request(false); }
                     }
                     MenuItem {
-                        title: "Export Video";
+                        title: Tr.t("Export Video", "Xuất video");
                         enabled: root.has-video && !root.dialog-open && !root.recording;
                         activated => { ExportState.request(true); }
                     }
                     MenuSeparator { }
                     MenuItem {
-                        title: "Export .ass";
+                        title: Tr.t("Export .ass", "Xuất .ass");
                         enabled: !root.dialog-open && !root.recording;
                         activated => { ExportState.request-subtitle("ass"); }
                     }
                     MenuItem {
-                        title: "Export .srt";
+                        title: Tr.t("Export .srt", "Xuất .srt");
                         enabled: !root.dialog-open && !root.recording;
                         activated => { ExportState.request-subtitle("srt"); }
                     }
                     MenuItem {
-                        title: "Export .lrc";
+                        title: Tr.t("Export .lrc", "Xuất .lrc");
                         enabled: !root.dialog-open && !root.recording;
                         activated => { ExportState.request-subtitle("lrc"); }
                     }
                 }
             }
             Menu {
-                title: "Edit";
+                title: Tr.t("Edit", "Chỉnh sửa");
                 MenuItem {
-                    title: "Undo";
+                    title: Tr.t("Undo", "Hoàn tác");
                     shortcut: @keys(Control + Z);
                     enabled: root.can-undo && !root.dialog-open && !root.recording;
                     activated => { root.do-undo(); }
                 }
                 MenuItem {
-                    title: "Redo";
+                    title: Tr.t("Redo", "Làm lại");
                     shortcut: @keys(Control + Y);
                     enabled: root.can-redo && !root.dialog-open && !root.recording;
                     activated => { root.do-redo(); }
                 }
                 MenuSeparator { }
                 MenuItem {
-                    title: "Preferences";
+                    title: Tr.t("Preferences", "Tùy chọn");
                     enabled: !root.dialog-open && !root.recording;
                     activated => {
                         root.draft-key = root.record-button-key;
@@ -1002,19 +1006,19 @@ slint::slint! {
                 }
             }
             Menu {
-                title: "About";
+                title: Tr.t("About", "Giới thiệu");
                 MenuItem {
-                    title: "Check for updates";
+                    title: Tr.t("Check for updates", "Kiểm tra cập nhật");
                     enabled: !root.dialog-open && !root.recording;
                     activated => {
-                        root.update-message = "Checking for updates...";
+                        root.update-message = Tr.t("Checking for updates...", "Đang kiểm tra cập nhật...");
                         root.update-url = "";
                         root.update-dialog-open = true;
                         root.check-updates();
                     }
                 }
                 MenuItem {
-                    title: "About FastKaraMaker";
+                    title: Tr.t("About FastKaraMaker", "Về FastKaraMaker");
                     enabled: !root.dialog-open && !root.recording;
                     activated => { root.about-dialog-open = true; }
                 }
@@ -1193,7 +1197,7 @@ slint::slint! {
                                     spacing: 0px;
                                     Text {
                                         width: root.signal-col;
-                                        text: "Signal";
+                                        text: Tr.t("Signal", "Tín hiệu");
                                         font-weight: 700;
                                         color: Palette.foreground;
                                         horizontal-alignment: center;
@@ -1202,7 +1206,7 @@ slint::slint! {
                                     Rectangle { width: 1px; background: Palette.border; }
                                     Text {
                                         width: root.char-col;
-                                        text: "Character";
+                                        text: Tr.t("Character", "Nhân vật");
                                         font-weight: 700;
                                         color: Palette.foreground;
                                         horizontal-alignment: center;
@@ -1210,7 +1214,7 @@ slint::slint! {
                                     }
                                     Rectangle { width: 1px; background: Palette.border; }
                                     Text {
-                                        text: "Lyrics";
+                                        text: Tr.t("Lyrics", "Lời");
                                         font-weight: 700;
                                         color: Palette.foreground;
                                         horizontal-alignment: center;
@@ -1315,15 +1319,15 @@ slint::slint! {
                                             height: 0px;
                                             Menu {
                                                 MenuItem {
-                                                    title: "Edit";
+                                                    title: Tr.t("Edit", "Chỉnh sửa");
                                                     activated => {
                                                         root.request-edit();
                                                     }
                                                 }
                                                 Menu {
-                                                    title: "Set character";
+                                                    title: Tr.t("Set character", "Chọn nhân vật");
                                                     MenuItem {
-                                                        title: "No character";
+                                                        title: Tr.t("No character", "Không có nhân vật");
                                                         activated => { root.set-character(""); root.commit(""); }
                                                     }
                                                     MenuSeparator { }
@@ -1333,15 +1337,15 @@ slint::slint! {
                                                     }
                                                 }
                                                 MenuItem {
-                                                    title: item.has-indicator ? "Remove character indicator" : "Set character indicator";
+                                                    title: item.has-indicator ? Tr.t("Remove character indicator", "Bỏ chỉ báo nhân vật") : Tr.t("Set character indicator", "Thêm chỉ báo nhân vật");
                                                     activated => { root.toggle-indicator(); root.commit(""); }
                                                 }
                                                 MenuItem {
-                                                    title: item.has-signal ? "Remove countdown indicator" : "Set countdown indicator";
+                                                    title: item.has-signal ? Tr.t("Remove countdown indicator", "Bỏ chỉ báo đếm ngược") : Tr.t("Set countdown indicator", "Thêm chỉ báo đếm ngược");
                                                     activated => { root.toggle-signal(); root.commit(""); }
                                                 }
                                                 MenuItem {
-                                                    title: "Delete";
+                                                    title: Tr.t("Delete", "Xóa");
                                                     activated => {
                                                         root.request-delete();
                                                     }
@@ -1401,7 +1405,7 @@ slint::slint! {
                     // Nút Add lyrics: chỉ hiện khi danh sách đang trống
                     add-button := Button {
                         visible: root.lyrics.length == 0;
-                        text: "(+) Add lyrics";
+                        text: Tr.t("(+) Add lyrics", "(+) Thêm lời");
                         x: (parent.width - self.width) / 2;
                         y: parent.height - self.height - 16px;
                         clicked => {
@@ -1594,7 +1598,7 @@ slint::slint! {
                             height: parent.height;
                             vertical-alignment: center;
                             color: Palette.foreground;
-                            text: root.recording ? "Recording" : "Record";
+                            text: root.recording ? Tr.t("Recording", "Đang ghi") : Tr.t("Record", "Ghi");
                         }
                     }
 
@@ -1721,14 +1725,14 @@ slint::slint! {
                 spacing: 12px;
 
                 Text {
-                    text: "Add lyrics";
+                    text: Tr.t("Add lyrics", "Thêm lời");
                     font-size: 16px;
                     font-weight: 700;
                     color: Palette.foreground;
                 }
 
                 Text {
-                    text: "Enter the song lyrics here. Each line will be separated.\nUse '/' to separate the syllables of a word.";
+                    text: Tr.t("Enter the song lyrics here. Each line will be separated.\nUse '/' to separate the syllables of a word.", "Nhập lời bài hát ở đây. Mỗi dòng sẽ được tách riêng.\nDùng '/' để tách các âm tiết của một từ.");
                     color: Palette.foreground;
                     wrap: word-wrap;
                 }
@@ -1742,7 +1746,7 @@ slint::slint! {
                     alignment: end;
 
                     Button {
-                        text: "Cancel";
+                        text: Tr.t("Cancel", "Hủy");
                         clicked => {
                             editor.text = "";
                             root.add-dialog-open = false;
@@ -1775,14 +1779,14 @@ slint::slint! {
                 spacing: 12px;
 
                 Text {
-                    text: "Edit lyrics";
+                    text: Tr.t("Edit lyrics", "Sửa lời");
                     font-size: 16px;
                     font-weight: 700;
                     color: Palette.foreground;
                 }
 
                 Text {
-                    text: "Edit the song lyrics here. Each line will be separated.\nUse '/' to separate the syllables of a word.";
+                    text: Tr.t("Edit the song lyrics here. Each line will be separated.\nUse '/' to separate the syllables of a word.", "Sửa lời bài hát ở đây. Mỗi dòng sẽ được tách riêng.\nDùng '/' để tách các âm tiết của một từ.");
                     color: Palette.foreground;
                     wrap: word-wrap;
                 }
@@ -1797,7 +1801,7 @@ slint::slint! {
                     alignment: end;
 
                     Button {
-                        text: "Cancel";
+                        text: Tr.t("Cancel", "Hủy");
                         clicked => {
                             root.edit-dialog-open = false;
                         }
@@ -1828,7 +1832,7 @@ slint::slint! {
                 spacing: 12px;
 
                 Text {
-                    text: "Confirm Delete";
+                    text: Tr.t("Confirm Delete", "Xác nhận xóa");
                     font-size: 16px;
                     font-weight: 700;
                     color: Palette.foreground;
@@ -1846,14 +1850,14 @@ slint::slint! {
                     alignment: end;
 
                     Button {
-                        text: "No";
+                        text: Tr.t("No", "Không");
                         clicked => {
                             root.delete-dialog-open = false;
                         }
                     }
 
                     Button {
-                        text: "Yes";
+                        text: Tr.t("Yes", "Có");
                         primary: true;
                         clicked => {
                             root.confirm-delete(); root.lyrics-changed(); root.commit("");
@@ -1876,7 +1880,7 @@ slint::slint! {
                 spacing: 12px;
 
                 Text {
-                    text: "Record mode (Hold " + root.key-name(root.record-button-key) + " to time lyrics)";
+                    text: Tr.t("Record mode (Hold ", "Chế độ ghi (Giữ ") + root.key-name(root.record-button-key) + Tr.t(" to time lyrics)", " để canh nhịp lời)");
                     font-size: 16px;
                     font-weight: 700;
                     color: Palette.foreground;
@@ -1887,16 +1891,16 @@ slint::slint! {
                     alignment: end;
 
                     Button {
-                        text: "Cancel";
+                        text: Tr.t("Cancel", "Hủy");
                         clicked => { root.record-dialog-open = false; }
                     }
                     Button {
-                        text: "Line by line";
+                        text: Tr.t("Line by line", "Từng dòng");
                         primary: true;
                         clicked => { root.start-record(false); }
                     }
                     Button {
-                        text: "Word by word";
+                        text: Tr.t("Word by word", "Từng từ");
                         primary: true;
                         clicked => { root.start-record(true); }
                     }
@@ -1922,7 +1926,7 @@ slint::slint! {
                     color: Palette.foreground;
                 }
                 Text {
-                    text: "Unsaved changes will be lost. Continue?";
+                    text: Tr.t("Unsaved changes will be lost. Continue?", "Thay đổi chưa lưu sẽ bị mất. Tiếp tục?");
                     color: Palette.foreground;
                     wrap: word-wrap;
                     vertical-stretch: 1;
@@ -1931,11 +1935,11 @@ slint::slint! {
                     spacing: 8px;
                     alignment: end;
                     Button {
-                        text: "No";
+                        text: Tr.t("No", "Không");
                         clicked => { root.confirm-dialog-open = false; }
                     }
                     Button {
-                        text: "Yes";
+                        text: Tr.t("Yes", "Có");
                         primary: true;
                         clicked => {
                             root.confirm-dialog-open = false;
@@ -1965,33 +1969,33 @@ slint::slint! {
                 spacing: 8px;
 
                 Text {
-                    text: "Import video";
+                    text: Tr.t("Import video", "Nhập video");
                     font-size: 16px;
                     font-weight: 700;
                     color: Palette.foreground;
                 }
                 Text {
-                    text: "Which audio do you want to use for this project?";
+                    text: Tr.t("Which audio do you want to use for this project?", "Bạn muốn dùng âm thanh nào cho dự án này?");
                     color: Palette.foreground;
                     wrap: word-wrap;
                     vertical-stretch: 1;
                 }
                 Button {
-                    text: "Use current audio track";
+                    text: Tr.t("Use current audio track", "Dùng âm thanh hiện tại");
                     enabled: root.has-music; // chưa có nhạc thì không có gì để giữ
                     clicked => { root.audio-dialog-open = false; root.audio-chosen(0); }
                 }
                 Button {
-                    text: "Use audio track from video";
+                    text: Tr.t("Use audio track from video", "Dùng âm thanh từ video");
                     primary: !root.has-music;
                     clicked => { root.audio-dialog-open = false; root.audio-chosen(1); }
                 }
                 Button {
-                    text: "Use another audio track file";
+                    text: Tr.t("Use another audio track file", "Dùng tệp âm thanh khác");
                     clicked => { root.audio-dialog-open = false; root.audio-chosen(2); }
                 }
                 Button {
-                    text: "Cancel";
+                    text: Tr.t("Cancel", "Hủy");
                     clicked => { root.audio-dialog-open = false; root.audio-chosen(-1); }
                 }
             }
@@ -2012,7 +2016,7 @@ slint::slint! {
                 HorizontalLayout {
                     spacing: 8px;
                     Text {
-                        text: "Language:";
+                        text: Tr.t("Language:", "Ngôn ngữ:");
                         color: Palette.foreground;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
@@ -2022,26 +2026,26 @@ slint::slint! {
                 HorizontalLayout {
                     spacing: 8px;
                     Text {
-                        text: "Theme:";
+                        text: Tr.t("Theme:", "Giao diện:");
                         color: Palette.foreground;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
                     ComboBox {
-                        model: ["Automatic", "Light", "Dark"];
+                        model: [Tr.t("Automatic", "Tự động"), Tr.t("Light", "Sáng"), Tr.t("Dark", "Tối")];
                         current-index <=> root.draft-theme;
                     }
                 }
                 HorizontalLayout {
                     spacing: 8px;
                     Text {
-                        text: "Record lyrics button:";
+                        text: Tr.t("Record lyrics button:", "Phím ghi lời:");
                         color: Palette.foreground;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
                     Button {
-                        text: root.key-waiting ? "Press a key..." : root.key-name(root.draft-key);
+                        text: root.key-waiting ? Tr.t("Press a key...", "Nhấn một phím...") : root.key-name(root.draft-key);
                         clicked => {
                             root.key-waiting = true;
                             keys.focus();
@@ -2051,7 +2055,7 @@ slint::slint! {
                 HorizontalLayout {
                     spacing: 8px;
                     Text {
-                        text: "Pause the imported video while recording:";
+                        text: Tr.t("Pause the imported video while recording:", "Tạm dừng video khi đang ghi lời:");
                         color: Palette.foreground;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
@@ -2061,7 +2065,7 @@ slint::slint! {
                 HorizontalLayout {
                     spacing: 8px;
                     Text {
-                        text: "Flashing recording button while recording:";
+                        text: Tr.t("Flashing recording button while recording:", "Cho nút ghi nhấp nháy khi đang ghi lời:");
                         color: Palette.foreground;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
@@ -2071,15 +2075,15 @@ slint::slint! {
                 HorizontalLayout {
                     spacing: 8px;
                     Text {
-                        text: "Video preview decoder:";
+                        text: Tr.t("Video preview decoder:", "Bộ giải mã xem trước video:");
                         color: Palette.foreground;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
                     ComboBox {
                         model: [
-                            "CPU (default, most stable)",
-                            root.has-nvidia ? "NVIDIA GPU (CUDA)" : "NVIDIA GPU (CUDA) - no NVIDIA GPU found",
+                            Tr.t("CPU (default, most stable)", "CPU (mặc định, ổn định nhất)"),
+                            root.has-nvidia ? "NVIDIA GPU (CUDA)" : Tr.t("NVIDIA GPU (CUDA) - no NVIDIA GPU found", "NVIDIA GPU (CUDA) - không tìm thấy GPU NVIDIA"),
                             "VAAPI (AMD/Intel GPU)"
                         ];
                         current-index <=> root.draft-decoder;
@@ -2094,7 +2098,7 @@ slint::slint! {
                 HorizontalLayout {
                     spacing: 8px;
                     Text {
-                        text: "Automatically check for updates on startup:";
+                        text: Tr.t("Automatically check for updates on startup:", "Tự động kiểm tra cập nhật khi khởi động:");
                         color: Palette.foreground;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
@@ -2106,7 +2110,7 @@ slint::slint! {
                     alignment: end;
                     spacing: 8px;
                     Button {
-                        text: "Apply";
+                        text: Tr.t("Apply", "Áp dụng");
                         primary: true;
                         clicked => {
                             root.record-button-key = root.draft-key;
@@ -2122,7 +2126,7 @@ slint::slint! {
                         }
                     }
                     Button {
-                        text: "Cancel";
+                        text: Tr.t("Cancel", "Hủy");
                         clicked => {
                             root.key-waiting = false;
                             root.prefs-dialog-open = false;
@@ -2156,33 +2160,33 @@ slint::slint! {
                     horizontal-alignment: center;
                 }
                 Text {
-                    text: "Version " + root.app-version;
+                    text: Tr.t("Version ", "Phiên bản ") + root.app-version;
                     color: Palette.foreground;
                     horizontal-alignment: center;
                 }
                 Text {
-                    text: "A tool for making karaoke lyrics timing and subtitle files";
+                    text: Tr.t("A tool for making karaoke lyrics timing and subtitle files", "Công cụ canh nhịp lời karaoke và tạo tệp phụ đề");
                     color: Palette.foreground;
                     wrap: word-wrap;
                     horizontal-alignment: center;
                 }
                 Text {
-                    text: "License: GPL-3.0-or-later";
+                    text: Tr.t("License: GPL-3.0-or-later", "Giấy phép: GPL-3.0-or-later");
                     color: Palette.foreground;
                     horizontal-alignment: center;
                 }
                 Text {
-                    text: "Author: Trần Thanh Duy";
+                    text: Tr.t("Author: Trần Thanh Duy", "Tác giả: Trần Thanh Duy");
                     color: Palette.foreground;
                     horizontal-alignment: center;
                 }
                 Text {
-                    text: "Logo Designer: Nguyễn Tr*** **";
+                    text: Tr.t("Logo Designer: Nguyễn Tr*** **", "Thiết kế logo: Nguyễn Tr*** **");
                     color: Palette.foreground;
                     horizontal-alignment: center;
                 }
                 Text {
-                    text: "(He told me not to reveal his full name)";
+                    text: Tr.t("(He told me not to reveal his full name)", "(Bạn ấy dặn đừng tiết lộ họ tên đầy đủ)");
                     font-size: 12px;
                     font-italic: true;
                     color: Palette.foreground;
@@ -2191,13 +2195,13 @@ slint::slint! {
                 }
                 Rectangle { height: 16px; } // chừa khoảng trống trước phần third party
                 Text {
-                    text: "Uses FFmpeg (ffmpeg.org), licensed under the GPL";
+                    text: Tr.t("Uses FFmpeg (ffmpeg.org), licensed under the GPL", "Dùng FFmpeg (ffmpeg.org), theo giấy phép GPL");
                     color: Palette.foreground;
                     wrap: word-wrap;
                     horizontal-alignment: center;
                 }
                 Text {
-                    text: "Music note icon by PianistHere, CC BY-SA 4.0, recolored.";
+                    text: Tr.t("Music note icon by PianistHere, CC BY-SA 4.0, recolored.", "Biểu tượng nốt nhạc của PianistHere, CC BY-SA 4.0, đã đổi màu.");
                     color: Palette.foreground;
                     wrap: word-wrap;
                     horizontal-alignment: center;
@@ -2206,16 +2210,16 @@ slint::slint! {
                     alignment: center;
                     spacing: 6px;
                     Button {
-                        text: "License";
+                        text: Tr.t("License", "Giấy phép");
                         clicked => { root.open-link("https://creativecommons.org/licenses/by-sa/4.0/"); }
                     }
                     Button {
-                        text: "Source";
+                        text: Tr.t("Source", "Nguồn");
                         clicked => { root.open-link("https://commons.wikimedia.org/wiki/File:8thNote.svg"); }
                     }
                 }
                 Text {
-                    text: "Person and Timer icons from Google Material Symbols, Apache License 2.0.";
+                    text: Tr.t("Person and Timer icons from Google Material Symbols, Apache License 2.0.", "Biểu tượng Person và Timer từ Google Material Symbols, Apache License 2.0.");
                     color: Palette.foreground;
                     wrap: word-wrap;
                     horizontal-alignment: center;
@@ -2224,11 +2228,11 @@ slint::slint! {
                     alignment: center;
                     spacing: 6px;
                     Button {
-                        text: "License";
+                        text: Tr.t("License", "Giấy phép");
                         clicked => { root.open-link("https://www.apache.org/licenses/LICENSE-2.0"); }
                     }
                     Button {
-                        text: "Source";
+                        text: Tr.t("Source", "Nguồn");
                         clicked => { root.open-link("https://fonts.google.com/icons"); }
                     }
                 }
@@ -2265,7 +2269,7 @@ slint::slint! {
                     alignment: end;
                     spacing: 6px;
                     if root.update-url != "": Button {
-                        text: "Download";
+                        text: Tr.t("Download", "Tải về");
                         clicked => {
                             root.open-link(root.language == 1 ? "https://fastkaramaker.github.io/vi/" : "https://fastkaramaker.github.io/");
                             root.update-dialog-open = false;
@@ -2292,13 +2296,13 @@ slint::slint! {
                 spacing: 12px;
 
                 Text {
-                    text: "Check for updates";
+                    text: Tr.t("Check for updates", "Kiểm tra cập nhật");
                     font-size: 16px;
                     font-weight: 700;
                     color: Palette.foreground;
                 }
                 Text {
-                    text: "Do you want FastKaraMaker to check for updates on startup?\nYou can change this later in Edit > Preferences.";
+                    text: Tr.t("Do you want FastKaraMaker to check for updates on startup?\nYou can change this later in Edit > Preferences.", "Bạn có muốn FastKaraMaker kiểm tra cập nhật khi khởi động không?\nBạn có thể đổi sau trong Chỉnh sửa > Tùy chọn.");
                     color: Palette.foreground;
                     wrap: word-wrap;
                     vertical-stretch: 1;
@@ -2307,7 +2311,7 @@ slint::slint! {
                     alignment: end;
                     spacing: 6px;
                     Button {
-                        text: "Yes";
+                        text: Tr.t("Yes", "Có");
                         primary: true;
                         clicked => {
                             root.update-question-open = false;
@@ -2315,21 +2319,21 @@ slint::slint! {
                         }
                     }
                     Button {
-                        text: "No";
+                        text: Tr.t("No", "Không");
                         clicked => {
                             root.update-question-open = false;
                             root.update-question-answered(1);
                         }
                     }
                     Button {
-                        text: "Ask me later";
+                        text: Tr.t("Ask me later", "Hỏi lại sau");
                         clicked => {
                             root.update-question-open = false;
                             root.update-question-answered(2);
                         }
                     }
                     Button {
-                        text: "Don't ask again";
+                        text: Tr.t("Don't ask again", "Đừng hỏi lại");
                         clicked => {
                             root.update-question-open = false;
                             root.update-question-answered(3);
@@ -2384,7 +2388,7 @@ slint::slint! {
                 HorizontalLayout {
                     spacing: 8px;
                     alignment: end;
-                    Button { text: "Cancel"; clicked => { root.color-dialog-open = false; } }
+                    Button { text: Tr.t("Cancel", "Hủy"); clicked => { root.color-dialog-open = false; } }
                     Button {
                         text: "OK";
                         primary: true;
@@ -2416,7 +2420,7 @@ slint::slint! {
                     spacing: 6px;
                     font-box := LineEdit {
                         horizontal-stretch: 1;
-                        placeholder-text: "Search font...";
+                        placeholder-text: Tr.t("Search font...", "Tìm phông chữ...");
                         edited(t) => { root.font-search(t); }
                     }
                     // Nút refresh: quét lại font vừa cài (icon "refresh" của Material Symbols)
@@ -2472,7 +2476,7 @@ slint::slint! {
                 }
                 HorizontalLayout {
                     alignment: end;
-                    Button { text: "Cancel"; clicked => { root.font-dialog-open = false; } }
+                    Button { text: Tr.t("Cancel", "Hủy"); clicked => { root.font-dialog-open = false; } }
                 }
             }
         }
@@ -2488,7 +2492,7 @@ slint::slint! {
             VerticalLayout {
                 padding: 16px;
                 spacing: 12px;
-                Text { text: "Confirm Delete"; font-size: 16px; font-weight: 700; color: Palette.foreground; }
+                Text { text: Tr.t("Confirm Delete", "Xác nhận xóa"); font-size: 16px; font-weight: 700; color: Palette.foreground; }
                 Text {
                     text: root.delete-character-message;
                     color: Palette.foreground;
@@ -2498,9 +2502,9 @@ slint::slint! {
                 HorizontalLayout {
                     spacing: 8px;
                     alignment: end;
-                    Button { text: "No"; clicked => { root.delete-character-dialog-open = false; } }
+                    Button { text: Tr.t("No", "Không"); clicked => { root.delete-character-dialog-open = false; } }
                     Button {
-                        text: "Yes";
+                        text: Tr.t("Yes", "Có");
                         primary: true;
                         clicked => {
                             root.character-action(3);
@@ -2523,12 +2527,12 @@ slint::slint! {
             VerticalLayout {
                 padding: 16px;
                 spacing: 12px;
-                Text { text: root.adding-character ? "New character" : "Rename character"; font-weight: 700; color: Palette.foreground; }
-                name-box := LineEdit { placeholder-text: "Character name"; text <=> root.new-name; }
+                Text { text: root.adding-character ? Tr.t("New character", "Nhân vật mới") : Tr.t("Rename character", "Đổi tên nhân vật"); font-weight: 700; color: Palette.foreground; }
+                name-box := LineEdit { placeholder-text: Tr.t("Character name", "Tên nhân vật"); text <=> root.new-name; }
                 HorizontalLayout {
                     spacing: 8px;
                     alignment: end;
-                    Button { text: "Cancel"; clicked => { root.name-dialog-open = false; } }
+                    Button { text: Tr.t("Cancel", "Hủy"); clicked => { root.name-dialog-open = false; } }
                     Button { text: "OK"; primary: true; clicked => { root.rename-character(root.new-name); root.commit(""); root.name-dialog-open = false; } }
                 }
             }
@@ -2619,11 +2623,11 @@ fn main() {
                 let result = update::check(APP_VERSION);
                 let _ = weak.upgrade_in_event_loop(move |w| match result {
                     Ok(Some(release)) => {
-                        w.set_update_message(format!("A new version is available: {}\nYou are using {}.", release.version, APP_VERSION).into());
+                        w.set_update_message(crate::trf!("A new version is available: {}\nYou are using {}.", "Có phiên bản mới: {}\nBạn đang dùng {}.", release.version, APP_VERSION).into());
                         w.set_update_url(release.url.into());
                     }
-                    Ok(None) => w.set_update_message(format!("You are using the latest version ({}).", APP_VERSION).into()),
-                    Err(e) => w.set_update_message(format!("Cannot check for updates:\n{e}").into()),
+                    Ok(None) => w.set_update_message(crate::trf!("You are using the latest version ({}).", "Bạn đang dùng phiên bản mới nhất ({}).", APP_VERSION).into()),
+                    Err(e) => w.set_update_message(crate::trf!("Cannot check for updates:\n{e}", "Không kiểm tra được cập nhật:\n{e}").into()),
                 });
             });
         }
@@ -2742,7 +2746,7 @@ fn main() {
                 .count();
             if count > 0 {
                 let window = weak.upgrade().unwrap();
-                window.set_delete_message(format!("Delete {} selected lines?", count).into());
+                window.set_delete_message(crate::trf!("Delete {} selected lines?", "Xóa {} dòng đã chọn?", count).into());
                 window.set_delete_dialog_open(true);
             }
         }
@@ -2842,9 +2846,9 @@ fn main() {
             std::thread::spawn(move || {
                 // Mỗi loại: tiêu đề hộp thoại, tên bộ lọc, đuôi file, hàm đọc
                 let (title, label, ext, parse): (_, _, _, fn(&str) -> Vec<lrc::LrcLine>) = match kind.as_str() {
-                    "ass" => ("Open ASS file", "ASS", "ass", ass::parse),
-                    "srt" => ("Open SRT file", "SRT", "srt", srt::parse),
-                    _ => ("Open LRC file", "LRC", "lrc", lrc::parse),
+                    "ass" => (crate::i18n::tr("Open ASS file", "Mở tệp ASS"), "ASS", "ass", ass::parse),
+                    "srt" => (crate::i18n::tr("Open SRT file", "Mở tệp SRT"), "SRT", "srt", srt::parse),
+                    _ => (crate::i18n::tr("Open LRC file", "Mở tệp LRC"), "LRC", "lrc", lrc::parse),
                 };
                 let file = rfd::FileDialog::new().set_title(title).add_filter(label, &[ext]).pick_file();
                 let Some(path) = file else { return };
@@ -2862,7 +2866,7 @@ fn main() {
             let lines = std::mem::take(&mut *lyrics_inbox.lock().unwrap());
             if lines.is_empty() {
                 // File không có dòng nào thì giữ nguyên lời cũ
-                window.set_error_message("No timed lyrics found in this file.".into());
+                window.set_error_message(crate::i18n::tr("No timed lyrics found in this file.", "Không tìm thấy lời có mốc thời gian trong tệp này.").into());
                 window.set_error_dialog_open(true);
                 return;
             }

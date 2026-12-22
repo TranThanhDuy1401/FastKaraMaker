@@ -1,0 +1,7 @@
+// Chọn chuỗi theo ngôn ngữ đang dùng
+export global Tr {
+    in-out property <bool> vi;
+    public pure function t(en: string, vi-text: string) -> string {
+        return self.vi ? vi-text : en;
+    }
+}

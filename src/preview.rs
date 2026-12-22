@@ -9,7 +9,14 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
 
-const FADE: f32 = 0.25; // thời gian fade in / fade out (giây)
+const FADE: f32 = 0.25; // thời gian fade của countdown (giây)
+
+// Thời gian fade in (hoặc fade out) của dòng lyrics, tính bằng giây
+pub(crate) fn line_fade(data: &Value) -> f32 {
+    let adv = &data["advanced"];
+    let ms = if adv["transition_type"].as_i64() == Some(0) { 0 } else { adv["transition_duration"].as_i64().unwrap_or(500) };
+    (ms as f32 / 2000.0).max(0.001) // chia đôi: nửa mờ ra, nửa hiện vào. None = gần như 0 (đổi ngay)
+}
 const REPLACE_AT: f32 = 0.3; // dòng kế hát được 30% thì dòng cũ mới đổi
 const BREAK_GAP: f32 = 4.0; // lặng từ 4 giây trở lên là dạo nhạc
 const CD_END_GAP: f32 = 0.5;
@@ -30,6 +37,7 @@ struct Timing {
     lead: [f32; 2], // countdown hiện trước lúc hát bao lâu (Line 1, Line 2)
     step_in: f32,
     step_out: f32,
+    fade: f32, // fade của dòng lyrics
 }
 
 impl Timing {
@@ -50,6 +58,7 @@ impl Timing {
             lead,
             step_in: secs(&data["basic"]["step_in"], 1500),
             step_out: secs(&data["basic"]["step_out"], 1500),
+            fade: line_fade(data),
         }
     }
 
@@ -70,7 +79,7 @@ impl Timing {
             return None;
         }
         let next_in = if self.signal[k + 1] { self.appear(k + 1)? } else { next };
-        Some((end + self.step_out).min(next_in - 2.0 * FADE).max(end))
+        Some((end + self.step_out).min(next_in - 2.0 * self.fade).max(end))
     }
 
     fn section_end(&self, k: usize) -> Option<f32> {
@@ -88,12 +97,12 @@ impl Timing {
             return self.appear(0);
         }
         if let Some(t) = self.break_time(n - 1) {
-            return Some(self.appear(n)?.max(t + FADE));
+            return Some(self.appear(n)?.max(t + self.fade));
         }
         if let Some(t) = self.break_time(n - 2) {
-            return Some(self.appear(n - 1)?.max(t + FADE));
+            return Some(self.appear(n - 1)?.max(t + self.fade));
         }
-        Some(self.swap_time(n - 1)? + FADE)
+        Some(self.swap_time(n - 1)? + self.fade)
     }
 
     fn show_in(&self, n: usize) -> Option<f32> {
@@ -122,9 +131,9 @@ impl Timing {
             if t_in > now {
                 break;
             }
-            let mut alpha = ((now - t_in) / FADE).min(1.0);
+            let mut alpha = ((now - t_in) / self.fade).min(1.0);
             if let Some(t_out) = self.show_out(r).filter(|&t| now >= t) {
-                alpha = alpha.min(1.0 - (now - t_out) / FADE);
+                alpha = alpha.min(1.0 - (now - t_out) / self.fade);
                 if alpha <= 0.0 {
                     continue;
                 }

@@ -48,7 +48,10 @@ stroke_fx.sung_w|Stroke width|1|6|0|100
 stroke_fx.sung_enabled|Advanced stroke|2|false
 stroke_fx.sung_angle|Stroke angle|1|-1|-1|359
 stroke_fx.sung_x|X|1|0|-200|200
-stroke_fx.sung_y|Y|1|0|-200|200";
+stroke_fx.sung_y|Y|1|0|-200|200
+|Transition|0
+advanced.transition_duration|Duration|1|500|0|5000
+advanced.transition_type|Type|3|1|None;Fade";
 
 // Countdown của 2 line giống nhau, chỉ khác tiền tố và X/Y
 const COUNTDOWN: &str = "
@@ -69,9 +72,6 @@ advanced.@_stroke_w|Stroke width|1|2|0|50
 advanced.@_transition|Transition|3|0|None;Fade";
 
 const OTHER: &str = "
-|Transition|0
-advanced.transition_duration|Duration|1|500|0|5000
-advanced.transition_type|Type|3|0|Default;Fade
 |Character Indicator|0
 char.ci_size|Size|1|40|1|1000
 char.ci_stroke|Stroke|1|2|0|50
@@ -191,7 +191,7 @@ impl State {
     }
 
     fn item(&mut self, spec: &[String]) -> Setting {
-        let mut item = Setting { label: spec[1].as_str().into(), kind: spec[2].parse().unwrap(), enabled: true, ..Default::default() };
+        let mut item = Setting { label: crate::i18n::label(&spec[1]).into(), kind: spec[2].parse().unwrap(), enabled: true, ..Default::default() };
         if item.kind == 0 {
             return item;
         }
@@ -202,7 +202,7 @@ impl State {
         item.value = v.as_i64().unwrap_or(v.as_bool().unwrap_or(false) as i64) as i32;
         match item.kind {
             1 | 7 => (item.min, item.max) = (spec[4].parse().unwrap(), spec[5].parse().unwrap()),
-            3 => item.options = ModelRc::new(VecModel::from(spec[4].split(';').map(SharedString::from).collect::<Vec<_>>())),
+            3 => item.options = ModelRc::new(VecModel::from(spec[4].split(';').map(|o| SharedString::from(crate::i18n::label(o))).collect::<Vec<_>>())),
             4 => item.color = color_of(&v),
             5 => item.text = v.as_str().and_then(|p| p.rsplit('/').next()).unwrap_or_default().into(),
             6 => item.text = v.as_str().unwrap_or("Arial").into(),
@@ -403,6 +403,9 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>) -> Settings {
             });
         }};
     }
+    on!(on_language_changed, |w, s| {
+        s.rebuild(&w);
+    });
     on!(on_tab_picked, |w, s, tab| {
         s.tab = tab;
         s.rebuild(&w);
@@ -488,7 +491,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>) -> Settings {
             }
             2 if list.len() > 1 => {
                 // Chưa xoá vội: hỏi lại trước
-                w.set_delete_character_message(format!("Delete character \"{}\"?", name.as_str().unwrap_or_default()).into());
+                w.set_delete_character_message(crate::trf!("Delete character \"{}\"?", "Xóa nhân vật \"{}\"?", name.as_str().unwrap_or_default()).into());
                 w.set_delete_character_dialog_open(true);
             }
             3 if list.len() > 1 => {
@@ -504,7 +507,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>) -> Settings {
         let new = new.trim();
         let taken = s.data["characters"].as_array().unwrap().iter().any(|c| c["name"] == new);
         if taken && w.get_adding_character() {
-            w.set_error_message(format!("Character \"{new}\" already exists.").into());
+            w.set_error_message(crate::trf!("Character \"{new}\" already exists.", "Nhân vật \"{new}\" đã tồn tại.").into());
             w.set_error_dialog_open(true);
         } else if !new.is_empty() && !taken && w.get_adding_character() {
             // Character mới chép style của character đang chọn

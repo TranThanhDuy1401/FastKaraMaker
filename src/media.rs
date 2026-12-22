@@ -43,7 +43,7 @@ impl MediaState {
     // Project cũ không có các key này thì coi như không có
     pub fn from_project(data: &Value) -> MediaState {
         let get = |key: &str| data[key].as_str().filter(|s| !s.is_empty()).map(PathBuf::from);
-        MediaState { video: get("video"), image: get("image"), logo: get("logo") }
+        MediaState { video: get("video"), image: get("image"), logo: get(crate::i18n::tr("logo", "logo")) }
     }
 }
 
@@ -241,8 +241,8 @@ impl State {
         let failed = image.is_none();
         self.set_picture(window, kind, Some(path.clone()), image);
         failed.then(|| {
-            let what = if kind == Kind::Image { "background" } else { "logo" };
-            format!("Can't open the {what} image:\n{}", path.display())
+            let what = if kind == Kind::Image { crate::i18n::tr("background", "nền") } else { crate::i18n::tr("logo", "logo") };
+            crate::trf!("Can't open the {what} image:\n{}", "Không mở được ảnh {what}:\n{}", path.display())
         })
     }
 }
@@ -387,7 +387,7 @@ impl Media {
                 Some(path) => {
                     let info = probe(path);
                     if info.is_none() {
-                        errors.push(format!("Can't play this video:\n{}", path.display()));
+                        errors.push(crate::trf!("Can't play this video:\n{}", "Không phát được video này:\n{}", path.display()));
                     }
                     s.set_video(window, path.clone(), info);
                 }
@@ -415,15 +415,15 @@ pub fn setup(window: &MainWindow, timeline: Timeline) -> Media {
 
     window.on_import_video({
         let (weak, busy, inbox) = (window.as_weak(), busy.clone(), inbox.clone());
-        move || pick(&weak, &busy, &inbox, "Import video file", VIDEO_FILES, load_video)
+        move || pick(&weak, &busy, &inbox, crate::i18n::tr("Import video file", "Nhập tệp video"), VIDEO_FILES, load_video)
     });
     window.on_import_image({
         let (weak, busy, inbox) = (window.as_weak(), busy.clone(), inbox.clone());
-        move || pick(&weak, &busy, &inbox, "Import background image file", IMAGE_FILES, load_image)
+        move || pick(&weak, &busy, &inbox, crate::i18n::tr("Import background image file", "Nhập ảnh nền"), IMAGE_FILES, load_image)
     });
     window.on_import_logo({
         let (weak, busy, inbox) = (window.as_weak(), busy.clone(), inbox.clone());
-        move || pick(&weak, &busy, &inbox, "Import logo image file", IMAGE_FILES, load_logo)
+        move || pick(&weak, &busy, &inbox, crate::i18n::tr("Import logo image file", "Nhập ảnh logo"), IMAGE_FILES, load_logo)
     });
 
     // File đã đọc xong ở thread phụ
@@ -446,11 +446,11 @@ pub fn setup(window: &MainWindow, timeline: Timeline) -> Media {
                         window.invoke_commit("".into());
                     }
                     Loaded::Picture(kind, ..) => {
-                        let what = if kind == Kind::Image { "background image" } else { "logo image" };
-                        show_error(&window, format!("Can't open this {what}."))
+                        let what = if kind == Kind::Image { crate::i18n::tr("background image", "ảnh nền") } else { crate::i18n::tr("logo image", "ảnh logo") };
+                        show_error(&window, crate::trf!("Can't open this {what}.", "Không mở được {what} này."))
                     }
                     Loaded::Video(path, None) => {
-                        show_error(&window, format!("Can't play this video:\n{}", path.display()))
+                        show_error(&window, crate::trf!("Can't play this video:\n{}", "Không phát được video này:\n{}", path.display()))
                     }
                     Loaded::Video(path, Some(info)) => {
                         // Hỏi dùng audio nào rồi mới nạp video
@@ -477,7 +477,7 @@ pub fn setup(window: &MainWindow, timeline: Timeline) -> Media {
             match choice {
                 1 if has_audio => timeline.open_music_file(&window, path), // nạp xong nhạc mới ghi 1 bước undo
                 1 => {
-                    show_error(&window, "This video has no audio track.".into());
+                    show_error(&window, crate::i18n::tr("This video has no audio track.", "Video này không có âm thanh.").into());
                     window.invoke_commit("".into());
                 }
                 2 => {

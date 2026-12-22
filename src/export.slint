@@ -1,3 +1,4 @@
+import { Tr } from "tr.slint";
 import { Theme } from "theme.slint";
 // Hộp thoại Export Video Overlay / Export Video và hộp thoại tiến độ
 import { Palette, Button, CheckBox, ComboBox, LineEdit, ProgressIndicator, ScrollView } from "std-widgets.slint";
@@ -37,7 +38,7 @@ export global ExportState {
     in property <bool> key-enabled: true;
     in-out property <bool> include-audio: true;
     in property <bool> audio-enabled: true;
-    in property <string> audio-text: "Include audio";
+    in property <string> audio-text: Tr.t("Include audio", "Kèm âm thanh");
     in property <bool> can-export: false;
     in property <bool> can-export-audio: false;
     callback format-changed(int);
@@ -167,7 +168,7 @@ export component ExportDialogs inherits Rectangle {
             spacing: 10px;
 
             Text {
-                text: "Export .lrc";
+                text: Tr.t("Export .lrc", "Xuất .lrc");
                 font-size: 16px;
                 font-weight: 700;
                 color: Palette.foreground;
@@ -187,15 +188,15 @@ export component ExportDialogs inherits Rectangle {
                 spacing: 8px;
                 alignment: end;
                 Button {
-                    text: "Cancel";
+                    text: Tr.t("Cancel", "Hủy");
                     clicked => { ExportState.lrc-open = false; }
                 }
                 Button {
-                    text: "Standard LRC";
+                    text: Tr.t("Standard LRC", "LRC chuẩn");
                     clicked => { ExportState.lrc-open = false; ExportState.request-subtitle("lrc-line"); }
                 }
                 Button {
-                    text: "Enhanced LRC";
+                    text: Tr.t("Enhanced LRC", "LRC nâng cao");
                     enabled: ExportState.lrc-has-word;
                     clicked => {
                         ExportState.lrc-open = false;
@@ -223,13 +224,13 @@ export component ExportDialogs inherits Rectangle {
             spacing: 10px;
 
             Text {
-                text: "Warning";
+                text: Tr.t("Warning", "Cảnh báo");
                 font-size: 16px;
                 font-weight: 700;
                 color: Palette.foreground;
             }
             Text {
-                text: "This project has one or more lines recorded Line by Line. Those lines will be saved as Standard LRC (no word timing).";
+                text: Tr.t("This project has one or more lines recorded Line by Line. Those lines will be saved as Standard LRC (no word timing).", "Dự án có dòng được ghi theo kiểu Từng dòng. Các dòng đó sẽ được lưu dạng LRC chuẩn (không canh từng từ).");
                 color: Palette.foreground;
                 wrap: word-wrap;
             }
@@ -238,11 +239,11 @@ export component ExportDialogs inherits Rectangle {
                 spacing: 8px;
                 alignment: end;
                 Button {
-                    text: "Cancel";
+                    text: Tr.t("Cancel", "Hủy");
                     clicked => { ExportState.lrc-warning-open = false; }
                 }
                 Button {
-                    text: "Continue";
+                    text: Tr.t("Continue", "Tiếp tục");
                     primary: true;
                     clicked => { ExportState.lrc-warning-open = false; ExportState.request-subtitle("lrc-word"); }
                 }
@@ -263,7 +264,7 @@ export component ExportDialogs inherits Rectangle {
             spacing: 8px;
 
             Text {
-                text: ExportState.video-mode ? "Export Video" : "Export Video Overlay";
+                text: ExportState.video-mode ? Tr.t("Export Video", "Xuất video") : Tr.t("Export Video Overlay", "Xuất video lớp phủ");
                 font-size: 16px;
                 font-weight: 700;
                 color: Palette.foreground;
@@ -271,7 +272,7 @@ export component ExportDialogs inherits Rectangle {
             // Hai tab: chỉ Export Video Overlay mới có "What to Choose"
             if !ExportState.video-mode: HorizontalLayout {
                 spacing: 4px;
-                for name[i] in ["Export", "What to Choose"]: Button {
+                for name[i] in [Tr.t("Export", "Xuất"), Tr.t("What to Choose", "Nên chọn gì")]: Button {
                     text: name;
                     primary: ExportState.tab == i;
                     clicked => { ExportState.tab = i; }
@@ -287,7 +288,7 @@ export component ExportDialogs inherits Rectangle {
                     wrap: word-wrap;
                 }
                 Row {
-                    label: "Video resolution:";
+                    label: Tr.t("Video resolution:", "Độ phân giải:");
                     Text {
                         text: ExportState.resolution-text;
                         color: Palette.foreground;
@@ -305,11 +306,11 @@ export component ExportDialogs inherits Rectangle {
                         horizontal-stretch: 1;
                     }
                     Button {
-                        text: "Add...";
+                        text: Tr.t("Add...", "Thêm...");
                         clicked => { ExportState.ffmpeg-add(); }
                     }
                     if ExportState.ffmpeg-removable: Button {
-                        text: "Remove";
+                        text: Tr.t("Remove", "Gỡ");
                         clicked => { ExportState.ffmpeg-remove(); }
                     }
                 }
@@ -329,7 +330,7 @@ export component ExportDialogs inherits Rectangle {
                     }
                 }
                 Row {
-                    label: "Format:";
+                    label: Tr.t("Format:", "Định dạng:");
                     ComboBox {
                         model: ExportState.format-labels;
                         current-index <=> ExportState.format-index;
@@ -337,7 +338,7 @@ export component ExportDialogs inherits Rectangle {
                     }
                 }
                 Row {
-                    label: "Encoder:";
+                    label: Tr.t("Encoder:", "Bộ mã hóa:");
                     ComboBox {
                         model: ExportState.encoder-labels;
                         current-index <=> ExportState.encoder-index;
@@ -360,24 +361,24 @@ export component ExportDialogs inherits Rectangle {
                 if ExportState.gpu-note-bad: HorizontalLayout {
                     spacing: 8px;
                     Text {
-                        text: "Download other FFmpeg versions";
+                        text: Tr.t("Download other FFmpeg versions", "Tải phiên bản FFmpeg khác");
                         color: Palette.foreground;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
                     Button {
-                        text: "Download";
+                        text: Tr.t("Download", "Tải về");
                         clicked => { ExportState.open-download(); }
                     }
                 }
                 if ExportState.gpu-note-bad: Text {
-                    text: "GPL, static versions are recommended.";
+                    text: Tr.t("GPL, static versions are recommended.", "GPL, nên dùng bản static.");
                     color: Palette.foreground;
                     opacity: 0.65;
                     wrap: word-wrap;
                 }
                 if !ExportState.video-mode: Row {
-                    label: "Key Color:";
+                    label: Tr.t("Key Color:", "Màu tách nền:");
                     ComboBox {
                         model: ExportState.key-labels;
                         current-index <=> ExportState.key-index;
@@ -414,8 +415,8 @@ export component ExportDialogs inherits Rectangle {
                 }
                 Text {
                     text: ExportState.video-mode
-                        ? "Tip: H.264 is the fastest and the most compatible. H.265 and VP9 make smaller files but are slower. Real speed depends on your computer."
-                        : "Tip: lightly compressed formats (DNxHR, Ut Video, QuickTime Animation) usually export faster but make much bigger files. Heavily compressed formats (H.265, VP9) are slower but smaller. ProRes is big and not especially fast. Real speed depends on your computer.";
+                        ? Tr.t("Tip: H.264 is the fastest and the most compatible. H.265 and VP9 make smaller files but are slower. Real speed depends on your computer.", "Mẹo: H.264 nhanh nhất và tương thích nhất. H.265 và VP9 cho tệp nhỏ hơn nhưng chậm hơn. Tốc độ thực tế tùy máy.")
+                        : Tr.t("Tip: lightly compressed formats (DNxHR, Ut Video, QuickTime Animation) usually export faster but make much bigger files. Heavily compressed formats (H.265, VP9) are slower but smaller. ProRes is big and not especially fast. Real speed depends on your computer.", "Mẹo: định dạng nén nhẹ (DNxHR, Ut Video, QuickTime Animation) thường xuất nhanh hơn nhưng tệp lớn hơn nhiều. Định dạng nén mạnh (H.265, VP9) chậm hơn nhưng tệp nhỏ. ProRes tệp lớn và không nhanh lắm. Tốc độ thực tế tùy máy.");
                     color: Palette.foreground;
                     opacity: 0.65;
                     wrap: word-wrap;
@@ -430,31 +431,31 @@ export component ExportDialogs inherits Rectangle {
                     padding-right: 14px;
 
                     GuideHeading {
-                        title: "Best choice: ProRes 4444 (alpha)";
-                        intro: "Best quality, keeps alpha (transparency) and works in all the common video editors: Shotcut, Kdenlive and DaVinci Resolve. A safe pick if you move the overlay to another editor. The only downside is the big file size.";
+                        title: Tr.t("Best choice: ProRes 4444 (alpha)", "Lựa chọn tốt nhất: ProRes 4444 (alpha)");
+                        intro: Tr.t("Best quality, keeps alpha (transparency) and works in all the common video editors: Shotcut, Kdenlive and DaVinci Resolve. A safe pick if you move the overlay to another editor. The only downside is the big file size.", "Chất lượng tốt nhất, giữ alpha (độ trong suốt) và dùng được trong các phần mềm dựng phổ biến: Shotcut, Kdenlive, DaVinci Resolve. An toàn nếu bạn chuyển lớp phủ sang phần mềm khác. Nhược điểm duy nhất là tệp lớn.");
                     }
                     Rectangle { height: 1px; background: Palette.border; }
 
-                    GuideHeading { title: "Other choices for Kdenlive and Shotcut:"; }
-                    GuideItem { name: "WebM VP9 (alpha)"; note: "much smaller files, but the edges are a little softer."; }
-                    GuideItem { name: "WebM VP8 (alpha)"; note: "older codec, kept as a fallback."; }
-                    GuideItem { name: "Ut Video (alpha, lossless)"; note: "lossless quality, but the files are big."; }
+                    GuideHeading { title: Tr.t("Other choices for Kdenlive and Shotcut:", "Lựa chọn khác cho Kdenlive và Shotcut:"); }
+                    GuideItem { name: "WebM VP9 (alpha)"; note: Tr.t("much smaller files, but the edges are a little softer.", "tệp nhỏ hơn nhiều, nhưng viền hơi mềm."); }
+                    GuideItem { name: "WebM VP8 (alpha)"; note: Tr.t("older codec, kept as a fallback.", "codec cũ, giữ để dự phòng."); }
+                    GuideItem { name: "Ut Video (alpha, lossless)"; note: Tr.t("lossless quality, but the files are big.", "không mất chất lượng, nhưng tệp lớn."); }
 
-                    GuideHeading { title: "Other choices for DaVinci Resolve (Linux Free):"; }
-                    GuideItem { name: "QuickTime Animation (alpha, lossless)"; note: "keeps alpha, but the files are very large."; }
-                    GuideItem { name: "DNxHR HQ + Key Color"; note: "lighter than ProRes."; }
-                    GuideItem { name: "DNxHR HQX (10-bit) + Key Color"; note: "the 10-bit version of DNxHR HQ."; }
-                    GuideItem { name: "ProRes 422 HQ + Key Color"; note: "high quality, large files."; }
+                    GuideHeading { title: Tr.t("Other choices for DaVinci Resolve (Linux Free):", "Lựa chọn khác cho DaVinci Resolve (Linux miễn phí):"); }
+                    GuideItem { name: "QuickTime Animation (alpha, lossless)"; note: Tr.t("keeps alpha, but the files are very large.", "giữ alpha, nhưng tệp rất lớn."); }
+                    GuideItem { name: "DNxHR HQ + Key Color"; note: Tr.t("lighter than ProRes.", "nhẹ hơn ProRes."); }
+                    GuideItem { name: "DNxHR HQX (10-bit) + Key Color"; note: Tr.t("the 10-bit version of DNxHR HQ.", "bản 10-bit của DNxHR HQ."); }
+                    GuideItem { name: "ProRes 422 HQ + Key Color"; note: Tr.t("high quality, large files.", "chất lượng cao, tệp lớn."); }
 
                     GuideHeading {
-                        title: "Other choices for DaVinci Resolve (Paid Version):";
-                        intro: "Everything in the Linux Free list also works here, plus:";
+                        title: Tr.t("Other choices for DaVinci Resolve (Paid Version):", "Lựa chọn khác cho DaVinci Resolve (bản trả phí):");
+                        intro: Tr.t("Everything in the Linux Free list also works here, plus:", "Mọi lựa chọn của bản Linux miễn phí đều dùng được, thêm:");
                     }
-                    GuideItem { name: "H.264 MP4 + Key Color"; note: "small files that play almost everywhere."; }
-                    GuideItem { name: "H.265 MP4 + Key Color"; note: "smaller than H.264, but slower to export."; }
+                    GuideItem { name: "H.264 MP4 + Key Color"; note: Tr.t("small files that play almost everywhere.", "tệp nhỏ, phát được hầu như mọi nơi."); }
+                    GuideItem { name: "H.265 MP4 + Key Color"; note: Tr.t("smaller than H.264, but slower to export.", "nhỏ hơn H.264, nhưng xuất chậm hơn."); }
 
                     Text {
-                        text: "Formats with \"Key Color\" have no alpha: the background is filled with the Key Color, and you remove it in your editor with a keyer.\nOn Linux, DaVinci Resolve cannot read AAC audio, so do not use \"Export with Audio\" with H.264 or H.265.";
+                        text: Tr.t("Formats with \"Key Color\" have no alpha: the background is filled with the Key Color, and you remove it in your editor with a keyer.\nOn Linux, DaVinci Resolve cannot read AAC audio, so do not use \"Export with Audio\" with H.264 or H.265.", "Định dạng có \"Key Color\" không có alpha: nền được tô bằng màu tách nền, bạn xóa nó trong phần mềm dựng bằng keyer.\nTrên Linux, DaVinci Resolve không đọc được âm thanh AAC, nên đừng dùng \"Xuất kèm âm thanh\" với H.264 hoặc H.265.");
                         color: Palette.foreground;
                         opacity: 0.65;
                         wrap: word-wrap;
@@ -465,18 +466,18 @@ export component ExportDialogs inherits Rectangle {
                 spacing: 8px;
                 alignment: end;
                 Button {
-                    text: "Export Video";
+                    text: Tr.t("Export Video", "Xuất video");
                     primary: true;
                     enabled: ExportState.can-export;
                     clicked => { ExportState.start(false); }
                 }
                 if !ExportState.video-mode: Button {
-                    text: "Export with Audio";
+                    text: Tr.t("Export with Audio", "Xuất kèm âm thanh");
                     enabled: ExportState.can-export-audio;
                     clicked => { ExportState.start(true); }
                 }
                 Button {
-                    text: "Cancel";
+                    text: Tr.t("Cancel", "Hủy");
                     clicked => { ExportState.options-open = false; }
                 }
             }
@@ -496,7 +497,7 @@ export component ExportDialogs inherits Rectangle {
             spacing: 12px;
 
             Text {
-                text: ExportState.video-mode ? "Exporting video" : "Exporting video overlay";
+                text: ExportState.video-mode ? Tr.t("Exporting video", "Đang xuất video") : Tr.t("Exporting video overlay", "Đang xuất video lớp phủ");
                 font-size: 16px;
                 font-weight: 700;
                 color: Palette.foreground;
@@ -523,12 +524,12 @@ export component ExportDialogs inherits Rectangle {
                 spacing: 8px;
                 alignment: end;
                 Button {
-                    text: ExportState.paused ? "Resume" : "Pause";
+                    text: ExportState.paused ? Tr.t("Resume", "Tiếp tục") : Tr.t("Pause", "Tạm dừng");
                     enabled: !ExportState.finishing;
                     clicked => { ExportState.toggle-pause(); }
                 }
                 Button {
-                    text: "Cancel";
+                    text: Tr.t("Cancel", "Hủy");
                     clicked => { ExportState.cancel(); }
                 }
             }

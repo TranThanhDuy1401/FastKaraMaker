@@ -1,5 +1,5 @@
 // Edit > Preferences: đọc / ghi settings.json (cùng file với bản Python)
-use crate::MainWindow;
+use crate::{MainWindow, Tr};
 use slint::ComponentHandle;
 use serde_json::{json, Value};
 use std::fs;
@@ -76,6 +76,9 @@ pub fn setup(window: &MainWindow) {
     });
 
     // Ngôn ngữ: 0 = English, 1 = Tiếng Việt
+    crate::i18n::set_vi(data["language"].as_str() == Some("vi"));
+    // Đặt thẳng cho giao diện: lúc này chưa chạy event loop nên "changed language" không được gọi
+    window.global::<Tr>().set_vi(data["language"].as_str() == Some("vi"));
     window.set_language(if data["language"].as_str() == Some("vi") { 1 } else { 0 });
 
     // Giá trị lạ, hoặc chọn cuda mà máy không có NVIDIA thì về CPU
@@ -126,6 +129,7 @@ pub fn setup(window: &MainWindow) {
             _ => "automatic",
         }
         .into();
+        crate::i18n::set_vi(language == 1);
         data["language"] = if language == 1 { "vi" } else { "en" }.into();
         // Đổi so với đã lưu thì ghi, và đánh dấu đã hỏi lần đầu (giống bản Python)
         if update != data["auto_check_updates"].as_bool().unwrap_or(false) {

@@ -20,7 +20,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const FFMPEG_DOWNLOAD_URL: &str = "https://github.com/BtbN/FFmpeg-Builds/releases"; // trang tải các bản ffmpeg dựng sẵn
-const FADE_OUT: f64 = 0.25;
 const KEY_WARN_DISTANCE: f32 = 90.0; // màu chữ gần Key Color hơn mức này (khoảng cách RGB) thì cảnh báo
 const PREVIEW_WIDTH: u32 = 480; // hình xem trước trong hộp tiến độ (Export Video)
 const PNG_END: &[u8] = b"IEND\xaeB`\x82";
@@ -227,11 +226,11 @@ impl Dialog {
         let format = self.format(window);
         let mut warnings = Vec::new();
         if !self.caps.ffmpeg {
-            warnings.push("ffmpeg was not found. Please install ffmpeg and make sure it can be started from a terminal.".to_string());
+            warnings.push(crate::i18n::tr("ffmpeg was not found. Please install ffmpeg and make sure it can be started from a terminal.", "Không tìm thấy ffmpeg. Hãy cài ffmpeg và đảm bảo chạy được từ terminal.").to_string());
         }
-        let mut hint = format.as_ref().map_or(String::new(), |f| f.hint.to_string());
+        let mut hint = format.as_ref().map_or(String::new(), |f| crate::i18n::label(&f.hint).to_string());
         if format.as_ref().is_some_and(|f| f.gpu_label.is_some()) {
-            hint.push_str("\nGPU encoding is much faster. At the same quality the file can be a little bigger than with the CPU.");
+            hint.push_str(crate::i18n::tr("\nGPU encoding is much faster. At the same quality the file can be a little bigger than with the CPU.", "\nMã hóa bằng GPU nhanh hơn nhiều. Cùng chất lượng, tệp có thể lớn hơn một chút so với CPU."));
         }
 
         // Key Color chỉ có nghĩa với format không alpha
@@ -241,16 +240,16 @@ impl Dialog {
         st.set_key_color(Color::from_rgb_u8(key.0, key.1, key.2));
         if uses_key {
             if let Some(c) = self.ctx.colors.iter().find(|c| distance(**c, key) < KEY_WARN_DISTANCE) {
-                warnings.push(format!(
-                    "The lyrics use #{:02x}{:02x}{:02x}, which is close to the Key Color. Those parts may disappear when you key the video. Try another Key Color.",
+                warnings.push(crate::trf!(
+                    "The lyrics use #{:02x}{:02x}{:02x}, which is close to the Key Color. Those parts may disappear when you key the video. Try another Key Color.", "Lời dùng màu #{:02x}{:02x}{:02x}, gần với màu tách nền. Những phần đó có thể biến mất khi tách nền. Hãy thử màu khác.",
                     c.0, c.1, c.2
                 ));
             }
         }
         if let Some(f) = &format {
             if f.needs_even && (self.ctx.width % 2 != 0 || self.ctx.height % 2 != 0) {
-                warnings.push(format!(
-                    "{} x {} has an odd side and this format needs even sizes. One extra empty row or column will be added.",
+                warnings.push(crate::trf!(
+                    "{} x {} has an odd side and this format needs even sizes. One extra empty row or column will be added.", "{} x {} có cạnh lẻ, còn định dạng này cần số chẵn. Sẽ thêm một hàng hoặc cột trống.",
                     self.ctx.width, self.ctx.height
                 ));
             }
@@ -258,9 +257,9 @@ impl Dialog {
         st.set_warning(warnings.join("\n").into());
 
         let note = if self.caps.nvenc_problem {
-            Some((true, "GPU encoding is unavailable: This version of FFmpeg cannot use your NVIDIA graphics card (the driver or the card is not supported by it). Try another FFmpeg version, or CPU export still works."))
+            Some((true, crate::i18n::tr("GPU encoding is unavailable: This version of FFmpeg cannot use your NVIDIA graphics card (the driver or the card is not supported by it). Try another FFmpeg version, or CPU export still works.", "Không mã hóa được bằng GPU: bản FFmpeg này không dùng được card NVIDIA của bạn (không hỗ trợ driver hoặc card). Hãy thử bản FFmpeg khác, hoặc xuất bằng CPU.")))
         } else if !self.caps.gpu.is_empty() {
-            Some((false, "GPU encoding is supported. This FFmpeg version is compatible with your graphics card's driver."))
+            Some((false, crate::i18n::tr("GPU encoding is supported. This FFmpeg version is compatible with your graphics card's driver.", "Hỗ trợ mã hóa bằng GPU. Bản FFmpeg này tương thích với driver card đồ họa của bạn.")))
         } else {
             None
         };
@@ -275,11 +274,11 @@ impl Dialog {
         } else {
             st.set_can_export_audio(can_export && self.ctx.music.is_some() && audio_ok);
             let reason = if self.ctx.music.is_none() {
-                Some("Export with Audio: open a music file first.")
+                Some(crate::i18n::tr("Export with Audio: open a music file first.", "Xuất kèm âm thanh: hãy mở tệp nhạc trước."))
             } else if format.as_ref().is_some_and(|f| !f.audio_possible()) {
-                Some("Export with Audio: this format cannot include audio.")
+                Some(crate::i18n::tr("Export with Audio: this format cannot include audio.", "Xuất kèm âm thanh: định dạng này không chứa được âm thanh."))
             } else if can_export && !audio_ok {
-                Some("Export with Audio: no audio encoder for this format was found in ffmpeg.")
+                Some(crate::i18n::tr("Export with Audio: no audio encoder for this format was found in ffmpeg.", "Xuất kèm âm thanh: ffmpeg không có bộ mã hóa âm thanh cho định dạng này."))
             } else {
                 None
             };
@@ -356,15 +355,15 @@ fn clock(seconds: f64) -> String {
 // Vẽ từng khung rồi đẩy vào ffmpeg. Ok(()) cũng có thể là do người dùng hủy (xem control.cancel)
 fn transfer(run: Run, control: &Arc<Control>, weak: &Weak<MainWindow>) -> Result<(), String> {
     let Run { command, total, fps, job, preview, .. } = run;
-    let mut renderer = Renderer::new(job).ok_or("Cannot allocate the frame buffer. Is the video resolution too big?")?;
+    let mut renderer = Renderer::new(job).ok_or(crate::i18n::tr("Cannot allocate the frame buffer. Is the video resolution too big?", "Không cấp phát được bộ đệm khung hình. Độ phân giải có quá lớn không?"))?;
     let mut child = crate::proc::command(&command[0])
         .args(&command[1..])
         .stdin(Stdio::piped())
         .stdout(if preview { Stdio::piped() } else { Stdio::null() })
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|_| "ffmpeg could not be started.".to_string())?;
-    let mut stdin = child.stdin.take().ok_or("ffmpeg could not be started.")?;
+        .map_err(|_| crate::i18n::tr("ffmpeg could not be started.", "Không khởi chạy được ffmpeg.").to_string())?;
+    let mut stdin = child.stdin.take().ok_or(crate::i18n::tr("ffmpeg could not be started.", "Không khởi chạy được ffmpeg."))?;
     let (stdout, mut stderr) = (child.stdout.take(), child.stderr.take());
     *control.child.lock().unwrap() = Some(child);
 
@@ -396,7 +395,7 @@ fn transfer(run: Run, control: &Arc<Control>, weak: &Weak<MainWindow>) -> Result
     for n in 0..total {
         if control.pause.load(Ordering::SeqCst) {
             let since = Instant::now();
-            status(weak, format!("Frame {n} / {total}     (paused)"), n as f32 / total as f32);
+            status(weak, crate::trf!("Frame {n} / {total}     (paused)", "Khung hình {n} / {total}     (tạm dừng)"), n as f32 / total as f32);
             while control.pause.load(Ordering::SeqCst) && !control.cancel.load(Ordering::SeqCst) {
                 thread::sleep(Duration::from_millis(30));
             }
@@ -412,10 +411,10 @@ fn transfer(run: Run, control: &Arc<Control>, weak: &Weak<MainWindow>) -> Result
         sent = n + 1;
         if last_report.elapsed() >= Duration::from_millis(100) {
             last_report = Instant::now();
-            let mut text = format!("Frame {sent} / {total}");
+            let mut text = crate::trf!("Frame {sent} / {total}", "Khung hình {sent} / {total}");
             if sent > 10 {
                 let left = (started.elapsed() - paused_for).as_secs_f64() / sent as f64 * (total - sent) as f64;
-                text.push_str(&format!("     about {} left", clock(left)));
+                text.push_str(&crate::trf!("     about {} left", "     còn khoảng {}", clock(left)));
             }
             status(weak, text, sent as f32 / total as f32);
         }
@@ -425,7 +424,7 @@ fn transfer(run: Run, control: &Arc<Control>, weak: &Weak<MainWindow>) -> Result
         let _ = weak.upgrade_in_event_loop(|w| {
             let st = w.global::<ExportState>();
             st.set_finishing(true);
-            st.set_status_text("Finishing...".into());
+            st.set_status_text(crate::i18n::tr("Finishing...", "Đang hoàn tất...").into());
             st.set_progress(1.0);
         });
     }
@@ -448,7 +447,7 @@ fn transfer(run: Run, control: &Arc<Control>, weak: &Weak<MainWindow>) -> Result
         Ok(())
     } else {
         let details = errors.lock().unwrap().trim().to_string();
-        Err(format!("ffmpeg stopped before the export was finished.\n\n{}", if details.is_empty() { "No details." } else { &details }))
+        Err(crate::trf!("ffmpeg stopped before the export was finished.\n\n{}", "ffmpeg dừng trước khi xuất xong.\n\n{}", if details.is_empty() { crate::i18n::tr("No details.", "Không có chi tiết.") } else { &details }))
     }
 }
 
@@ -467,7 +466,7 @@ fn work(run: Run, control: Arc<Control>, weak: Weak<MainWindow>) {
     }
     let message = match (cancelled, result) {
         (true, _) => None,
-        (false, Ok(())) => Some(format!("Export finished:\n{shown}")),
+        (false, Ok(())) => Some(crate::trf!("Export finished:\n{shown}", "Xuất xong:\n{shown}")),
         (false, Err(e)) => Some(e),
     };
     let _ = weak.upgrade_in_event_loop(move |w| {
@@ -485,7 +484,7 @@ fn work(run: Run, control: Arc<Control>, weak: Weak<MainWindow>) {
 pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeline, settings: Settings, media: Media) {
     let st = window.global::<ExportState>();
     let mut fps_labels: Vec<String> = FPS_PRESETS.iter().map(|p| p.0.to_string()).collect();
-    fps_labels.push("Custom...".into());
+    fps_labels.push(crate::i18n::tr("Custom...", "Tùy chỉnh...").into());
     st.set_fps_labels(labels(fps_labels));
 
     let busy = Arc::new(AtomicBool::new(false)); // đang mở hộp thoại chọn file / đang dò ffmpeg
@@ -503,7 +502,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
         move |kind| {
             let Some(window) = weak.upgrade() else { return };
             if timeline.blocks(&rows).is_empty() {
-                return show_message(&window, "Nothing to export yet. Record some lyrics first.");
+                return show_message(&window, crate::i18n::tr("Nothing to export yet. Record some lyrics first.", "Chưa có gì để xuất. Hãy ghi lời trước."));
             }
             // .lrc: hỏi kiểu trước, bấm chọn xong thì quay lại đây với "lrc-line" / "lrc-word"
             if kind == "lrc" {
@@ -537,7 +536,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
                     "ass" => ("Advanced SubStation Alpha", "ass"),
                     _ => ("LRC", "lrc"),
                 };
-                let mut picker = rfd::FileDialog::new().set_title(if ext == "lrc" { "Export LRC" } else { "Export subtitle" }).add_filter(label, &[ext]).set_file_name(format!("{name}.{ext}"));
+                let mut picker = rfd::FileDialog::new().set_title(if ext == "lrc" { crate::i18n::tr("Export LRC", "Xuất LRC") } else { crate::i18n::tr("Export subtitle", "Xuất phụ đề") }).add_filter(label, &[ext]).set_file_name(format!("{name}.{ext}"));
                 if let Some(dir) = dir.filter(|d| d.is_dir()) {
                     picker = picker.set_directory(dir);
                 }
@@ -567,8 +566,8 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
                 subtitles::build_ass(&rows, &blocks, w as i64, h as i64)
             };
             match std::fs::write(path.as_str(), text) {
-                Ok(()) => show_message(&window, format!("Exported:\n{path}")),
-                Err(e) => show_message(&window, format!("Cannot save {path}:\n{e}")),
+                Ok(()) => show_message(&window, crate::trf!("Exported:\n{path}", "Đã xuất:\n{path}")),
+                Err(e) => show_message(&window, crate::trf!("Cannot save {path}:\n{e}", "Không lưu được {path}:\n{e}")),
             }
         }
     });
@@ -584,17 +583,17 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
                 return;
             }
             if window.get_recording() {
-                return show_message(&window, "Stop recording first.");
+                return show_message(&window, crate::i18n::tr("Stop recording first.", "Hãy dừng ghi trước."));
             }
             let blocks = timeline.blocks(&rows);
             if blocks.is_empty() {
-                return show_message(&window, "Nothing to export yet. Record some lyrics first.");
+                return show_message(&window, crate::i18n::tr("Nothing to export yet. Record some lyrics first.", "Chưa có gì để xuất. Hãy ghi lời trước."));
             }
             let music = timeline.music_path().filter(|p| p.exists());
             let video = if video_mode {
                 match media.state().video.filter(|p| p.exists()) {
                     Some(v) => Some(v),
-                    None => return show_message(&window, "Import a video file first."),
+                    None => return show_message(&window, crate::i18n::tr("Import a video file first.", "Hãy nhập tệp video trước.")),
                 }
             } else {
                 None
@@ -602,14 +601,14 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             if busy.swap(true, Ordering::SeqCst) {
                 return;
             }
-            let (width, height, step_out, colors, key) = settings.with_data(|data| {
+            let (width, height, step_out, fade_out, colors, key) = settings.with_data(|data| {
                 let (w, h) = resolution(data);
                 let step_out = data["basic"]["step_out"].as_i64().unwrap_or(1500) as f64 / 1000.0;
                 let key = data["basic"]["key_color"].as_str().and_then(parse_hex).unwrap_or((0, 255, 0));
-                (w, h, step_out, text_colors(data), key)
+                (w, h, step_out, crate::preview::line_fade(data) as f64, text_colors(data), key)
             });
             // Độ dài: bài hoặc tới lúc chữ cuối mờ hẳn, cái nào dài hơn. Export Video thì theo nhạc (nếu có) và không dài hơn video
-            let lyrics_end = blocks.iter().map(|b| b.2 as f64).fold(0.0, f64::max) + step_out + FADE_OUT + 0.5;
+            let lyrics_end = blocks.iter().map(|b| b.2 as f64).fold(0.0, f64::max) + step_out + fade_out + 0.5;
             let song = timeline.music_seconds() as f64;
             let mut duration = song.max(lyrics_end);
             if video_mode && music.is_some() && song > 0.0 {
@@ -648,11 +647,11 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             st.set_encoder_index(0);
             st.set_loading(false);
             st.set_include_audio(true);
-            st.set_audio_text(format!("Include audio ({})", if ctx.music.is_some() { "the loaded music" } else { "the audio of the imported video" }).into());
-            let suffix = if video_mode { "  (from Settings; the video is fitted inside, with black bars if the shape is different)" } else { "  (from Settings)" };
+            st.set_audio_text(crate::trf!("Include audio ({})", "Kèm âm thanh ({})", if ctx.music.is_some() { crate::i18n::tr("the loaded music", "nhạc đã mở") } else { crate::i18n::tr("the audio of the imported video", "âm thanh của video đã nhập") }).into());
+            let suffix = if video_mode { crate::i18n::tr("  (from Settings; the video is fitted inside, with black bars if the shape is different)", "  (theo Cài đặt; video được thu vừa khung, thêm viền đen nếu khác tỉ lệ)") } else { crate::i18n::tr("  (from Settings)", "  (theo Cài đặt)") };
             st.set_resolution_text(format!("{} x {}{suffix}", ctx.width, ctx.height).into());
             st.set_info_text(match &ctx.video {
-                Some(v) => format!("Video: {}\nLength to export: {}", v.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), clock(ctx.duration.round())),
+                Some(v) => crate::trf!("Video: {}\nLength to export: {}", "Video: {}\nĐộ dài sẽ xuất: {}", v.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), clock(ctx.duration.round())),
                 None => String::new(),
             }.into());
 
@@ -671,9 +670,9 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             }
             st.set_fps_index(fps_index as i32);
 
-            let mut keys = vec![format!("Settings Key Color (#{:02x}{:02x}{:02x})", ctx.settings_key.0, ctx.settings_key.1, ctx.settings_key.2)];
+            let mut keys = vec![crate::trf!("Settings Key Color (#{:02x}{:02x}{:02x})", "Màu tách nền trong Cài đặt (#{:02x}{:02x}{:02x})", ctx.settings_key.0, ctx.settings_key.1, ctx.settings_key.2)];
             keys.extend(KEY_COLORS.iter().map(|k| k.0.to_string()));
-            keys.push("Custom...".into());
+            keys.push(crate::i18n::tr("Custom...", "Tùy chỉnh...").into());
             st.set_key_labels(labels(keys));
             st.set_key_index(0);
 
@@ -728,7 +727,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             st.set_loading(true);
             st.set_can_export(false);
             st.set_can_export_audio(false);
-            st.set_hint("Checking this ffmpeg (testing GPU encoders can take a few seconds)...".into());
+            st.set_hint(crate::i18n::tr("Checking this ffmpeg (testing GPU encoders can take a few seconds)...", "Đang kiểm tra ffmpeg (thử bộ mã hóa GPU có thể mất vài giây)...").into());
             let (weak, loaded, index, ffmpeg) = (weak.clone(), loaded.clone(), d.index, d.ffmpeg());
             thread::spawn(move || {
                 let caps = ffmpeg.as_deref().map_or_else(formats::no_caps, formats::detect);
@@ -770,7 +769,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             }
             let (weak, busy) = (weak.clone(), busy.clone());
             thread::spawn(move || {
-                if let Some(path) = rfd::FileDialog::new().set_title("Choose an ffmpeg program").pick_file() {
+                if let Some(path) = rfd::FileDialog::new().set_title(crate::i18n::tr("Choose an ffmpeg program", "Chọn chương trình ffmpeg")).pick_file() {
                     let path = path.to_string_lossy().into_owned();
                     let ok = formats::verify_ffmpeg(&path);
                     let _ = weak.upgrade_in_event_loop(move |w| w.global::<ExportState>().invoke_ffmpeg_added(path.into(), ok));
@@ -784,7 +783,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
         move |path, ok| {
             let Some(window) = weak.upgrade() else { return };
             if !ok {
-                return show_message(&window, "That file does not look like a working ffmpeg program.");
+                return show_message(&window, crate::i18n::tr("That file does not look like a working ffmpeg program.", "Tệp này có vẻ không phải ffmpeg chạy được."));
             }
             let mut paths = custom_paths();
             if !paths.iter().any(|p| p == path.as_str()) {
@@ -855,9 +854,9 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
                 }
                 let ext = format.ext.trim_start_matches('.');
                 let path = if format.sequence {
-                    picker.set_title("Choose a folder for the PNG sequence").pick_folder()
+                    picker.set_title(crate::i18n::tr("Choose a folder for the PNG sequence", "Chọn thư mục cho chuỗi PNG")).pick_folder()
                 } else {
-                    picker.set_title("Export video").add_filter(format.label, &[ext]).set_file_name(format!("{name}{}", format.ext)).save_file()
+                    picker.set_title(crate::i18n::tr("Export video", "Xuất video")).add_filter(format.label, &[ext]).set_file_name(format!("{name}{}", format.ext)).save_file()
                 };
                 if let Some(path) = path {
                     let path = path.to_string_lossy().into_owned();
@@ -884,7 +883,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
                 let folder = path.join(format!("{base}_frames"));
                 let created = !folder.exists();
                 if let Err(e) = std::fs::create_dir_all(&folder) {
-                    return show_message(&window, format!("Cannot create {}:\n{e}", folder.display()));
+                    return show_message(&window, crate::trf!("Cannot create {}:\n{e}", "Không tạo được {}:\n{e}", folder.display()));
                 }
                 (folder.join(format!("{base}_%06d.png")).to_string_lossy().into_owned(), created.then(|| folder.clone()), folder.display().to_string())
             } else {
@@ -896,7 +895,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             if ctx.video_mode {
                 let output = absolute(&path);
                 if [&ctx.video, &ctx.music].into_iter().flatten().any(|input| absolute(input) == output) {
-                    return show_message(&window, "Please choose a different file name: the output cannot replace the video or music you are exporting from.");
+                    return show_message(&window, crate::i18n::tr("Please choose a different file name: the output cannot replace the video or music you are exporting from.", "Hãy chọn tên khác: tệp xuất không được ghi đè video hoặc nhạc nguồn."));
                 }
             }
 
@@ -948,7 +947,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
                 preview: ctx.video_mode,
             };
             let st = window.global::<ExportState>();
-            st.set_status_text("Starting...".into());
+            st.set_status_text(crate::i18n::tr("Starting...", "Đang bắt đầu...").into());
             st.set_progress(0.0);
             st.set_paused(false);
             st.set_finishing(false);
