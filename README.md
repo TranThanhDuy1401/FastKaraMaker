@@ -50,7 +50,6 @@ The core features of this program also helps you create subtitles file also. Usu
 Nearly like .srt, a file with lyrics and timestamps. There are 2 types: LRC (line by line mode) and Enhanced LRC (word by word mode)
 
 - __.ASS, .SRT, .LRC Import:__
-
 You can also import these types of file to import the lyrics.
 
 - __Right to left reading order__:
