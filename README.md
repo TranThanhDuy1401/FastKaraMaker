@@ -46,6 +46,13 @@ The program can export .ass file with the right timing for lyrics (maybe 90%). T
 - __.SRT Export:__
 The core features of this program also helps you create subtitles file also. Usually, this should be use with "line by line" record mode (word by word is still fine, but unnecessary).
 
+- __.LRC Export:__
+Nearly like .srt, a file with lyrics and timestamps. There are 2 types: LRC (line by line mode) and Enhanced LRC (word by word mode)
+
+- __.ASS, .SRT, .LRC Import:__
+
+You can also import these types of file to import the lyrics.
+
 - __Right to left reading order__:
 The text will swipe from the opposite (right to left) direction, useful for some special languages.
 
