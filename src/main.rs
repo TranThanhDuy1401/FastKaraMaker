@@ -40,7 +40,7 @@ mod update;
 slint::slint! {
     #[edition = "1.19"]
     import { Tr } from "tr.slint";
-    import { Palette, ListView, Button, TextEdit, LineEdit, CheckBox, ComboBox } from "std-widgets.slint";
+    import { Palette, ListView, Button, TextEdit, LineEdit, CheckBox, ComboBox, ScrollView } from "std-widgets.slint";
     import { SettingsPanel, Setting, SkySlider } from "settings.slint";
     import { Theme } from "theme.slint";
     import { ColorPicker } from "color_picker.slint";
@@ -835,7 +835,10 @@ slint::slint! {
         property <bool> dialog-open: root.add-dialog-open || root.edit-dialog-open || root.delete-dialog-open || root.record-dialog-open || root.confirm-dialog-open || root.error-dialog-open || root.color-dialog-open || root.name-dialog-open || root.font-dialog-open || root.delete-character-dialog-open || root.audio-dialog-open || root.about-dialog-open || root.update-dialog-open || root.update-question-open || root.prefs-dialog-open || ExportState.options-open || ExportState.lrc-open || ExportState.lrc-warning-open || ExportState.running;
         changed confirm-dialog-open => { if (!root.confirm-dialog-open) { keys.focus(); } }
         changed error-dialog-open => { if (!root.error-dialog-open) { keys.focus(); } }
-        changed about-dialog-open => { if (!root.about-dialog-open) { keys.focus(); } }
+        changed about-dialog-open => {
+            if (root.about-dialog-open) { about_scroll.viewport-y = 0px; } // mở lại thì cuộn về đầu
+            else { keys.focus(); }
+        }
         changed update-dialog-open => { if (!root.update-dialog-open) { keys.focus(); } }
         changed update-question-open => { if (!root.update-question-open) { keys.focus(); } }
         changed prefs-dialog-open => { if (!root.prefs-dialog-open) { keys.focus(); } }
@@ -2147,96 +2150,122 @@ slint::slint! {
                 padding: 16px;
                 spacing: 6px;
 
-                Image {
-                    source: @image-url("../assets/about-logo.png");
-                    image-fit: contain;
-                    height: 96px;
-                }
-                Text {
-                    text: "FastKaraMaker";
-                    font-size: 24px;
-                    font-weight: 700;
-                    color: Palette.foreground;
-                    horizontal-alignment: center;
-                }
-                Text {
-                    text: Tr.t("Version ", "Phiên bản ") + root.app-version;
-                    color: Palette.foreground;
-                    horizontal-alignment: center;
-                }
-                Text {
-                    text: Tr.t("A tool for making karaoke lyrics timing and subtitle files", "Công cụ canh nhịp lời karaoke và tạo tệp phụ đề");
-                    color: Palette.foreground;
-                    wrap: word-wrap;
-                    horizontal-alignment: center;
-                }
-                Text {
-                    text: Tr.t("License: GPL-3.0-or-later", "Giấy phép: GPL-3.0-or-later");
-                    color: Palette.foreground;
-                    horizontal-alignment: center;
-                }
-                Text {
-                    text: Tr.t("Author: Trần Thanh Duy", "Tác giả: Trần Thanh Duy");
-                    color: Palette.foreground;
-                    horizontal-alignment: center;
-                }
-                Text {
-                    text: Tr.t("Logo Designer: Nguyễn Tr*** **", "Thiết kế logo: Nguyễn Tr*** **");
-                    color: Palette.foreground;
-                    horizontal-alignment: center;
-                }
-                Text {
-                    text: Tr.t("(He told me not to reveal his full name)", "(Bạn ấy dặn đừng tiết lộ họ tên đầy đủ)");
-                    font-size: 12px;
-                    font-italic: true;
-                    color: Palette.foreground;
-                    opacity: 0.7;
-                    horizontal-alignment: center;
-                }
-                Rectangle { height: 16px; } // chừa khoảng trống trước phần third party
-                Text {
-                    text: Tr.t("Uses FFmpeg (ffmpeg.org), licensed under the GPL", "Dùng FFmpeg (ffmpeg.org), theo giấy phép GPL");
-                    color: Palette.foreground;
-                    wrap: word-wrap;
-                    horizontal-alignment: center;
-                }
-                Text {
-                    text: Tr.t("Music note icon by PianistHere, CC BY-SA 4.0, recolored.", "Biểu tượng nốt nhạc của PianistHere, CC BY-SA 4.0, đã đổi màu.");
-                    color: Palette.foreground;
-                    wrap: word-wrap;
-                    horizontal-alignment: center;
-                }
-                HorizontalLayout {
-                    alignment: center;
-                    spacing: 6px;
-                    Button {
-                        text: Tr.t("License", "Giấy phép");
-                        clicked => { root.open-link("https://creativecommons.org/licenses/by-sa/4.0/"); }
+                // Phần nội dung cuộn được, nút OK nằm ngoài nên luôn thấy
+                about_scroll := ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        width: about_scroll.visible-width;
+                        alignment: start;
+                        spacing: 6px;
+                        Image {
+                            source: @image-url("../assets/about-logo.png");
+                            image-fit: contain;
+                            height: 96px;
+                        }
+                        Text {
+                            text: "FastKaraMaker";
+                            font-size: 24px;
+                            font-weight: 700;
+                            color: Palette.foreground;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: Tr.t("Version ", "Phiên bản ") + root.app-version;
+                            color: Palette.foreground;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: Tr.t("A tool for making karaoke lyrics timing and subtitle files", "Công cụ canh nhịp lời karaoke và tạo tệp phụ đề");
+                            color: Palette.foreground;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: Tr.t("License: GPL-3.0-or-later", "Giấy phép: GPL-3.0-or-later");
+                            color: Palette.foreground;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: Tr.t("Author: Trần Thanh Duy", "Tác giả: Trần Thanh Duy");
+                            color: Palette.foreground;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: Tr.t("Logo Designer: Nguyễn Tr*** **", "Thiết kế logo: Nguyễn Tr*** **");
+                            color: Palette.foreground;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: Tr.t("(He told me not to reveal his full name)", "(Bạn ấy dặn đừng tiết lộ họ tên đầy đủ)");
+                            font-size: 12px;
+                            font-italic: true;
+                            color: Palette.foreground;
+                            opacity: 0.7;
+                            horizontal-alignment: center;
+                        }
+                        Rectangle { height: 16px; } // chừa khoảng trống trước phần third party
+                        Text {
+                            text: Tr.t("Uses FFmpeg (ffmpeg.org), licensed under the GPL", "Dùng FFmpeg (ffmpeg.org), theo giấy phép GPL");
+                            color: Palette.foreground;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: Tr.t("Music note icon by PianistHere, CC BY-SA 4.0, recolored.", "Biểu tượng nốt nhạc của PianistHere, CC BY-SA 4.0, đã đổi màu.");
+                            color: Palette.foreground;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            Button {
+                                text: Tr.t("License", "Giấy phép");
+                                clicked => { root.open-link("https://creativecommons.org/licenses/by-sa/4.0/"); }
+                            }
+                            Button {
+                                text: Tr.t("Source", "Nguồn");
+                                clicked => { root.open-link("https://commons.wikimedia.org/wiki/File:8thNote.svg"); }
+                            }
+                        }
+                        Text {
+                            text: Tr.t("Person and Timer icons from Google Material Symbols, Apache License 2.0.", "Biểu tượng Person và Timer từ Google Material Symbols, Apache License 2.0.");
+                            color: Palette.foreground;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            Button {
+                                text: Tr.t("License", "Giấy phép");
+                                clicked => { root.open-link("https://www.apache.org/licenses/LICENSE-2.0"); }
+                            }
+                            Button {
+                                text: Tr.t("Source", "Nguồn");
+                                clicked => { root.open-link("https://fonts.google.com/icons"); }
+                            }
+                        }
+                        Text {
+                            text: Tr.t("Video, image and logo icons from Lucide, ISC License. Copyright (c) Lucide Icons and Contributors.", "Biểu tượng Video, Ảnh nền và Logo từ Lucide, giấy phép ISC. Copyright (c) Lucide Icons and Contributors.");
+                            color: Palette.foreground;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            Button {
+                                text: Tr.t("License", "Giấy phép");
+                                clicked => { root.open-link("https://lucide.dev/license"); }
+                            }
+                            Button {
+                                text: Tr.t("Source", "Nguồn");
+                                clicked => { root.open-link("https://lucide.dev"); }
+                            }
+                        }
                     }
-                    Button {
-                        text: Tr.t("Source", "Nguồn");
-                        clicked => { root.open-link("https://commons.wikimedia.org/wiki/File:8thNote.svg"); }
-                    }
                 }
-                Text {
-                    text: Tr.t("Person and Timer icons from Google Material Symbols, Apache License 2.0.", "Biểu tượng Person và Timer từ Google Material Symbols, Apache License 2.0.");
-                    color: Palette.foreground;
-                    wrap: word-wrap;
-                    horizontal-alignment: center;
-                }
-                HorizontalLayout {
-                    alignment: center;
-                    spacing: 6px;
-                    Button {
-                        text: Tr.t("License", "Giấy phép");
-                        clicked => { root.open-link("https://www.apache.org/licenses/LICENSE-2.0"); }
-                    }
-                    Button {
-                        text: Tr.t("Source", "Nguồn");
-                        clicked => { root.open-link("https://fonts.google.com/icons"); }
-                    }
-                }
-                Rectangle { vertical-stretch: 1; }
                 HorizontalLayout {
                     alignment: end;
                     Button {

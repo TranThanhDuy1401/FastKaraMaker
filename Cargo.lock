@@ -2584,7 +2584,7 @@ dependencies = [
 
 [[package]]
 name = "karaoke-maker-rust"
-version = "0.2.1-beta"
+version = "0.2.2-beta"
 dependencies = [
  "resvg 0.45.1",
  "rfd",
