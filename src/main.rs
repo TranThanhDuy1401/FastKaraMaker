@@ -36,11 +36,12 @@ mod stretch;
 mod subtitles;
 mod timeline;
 mod update;
+mod whisper;
 
 slint::slint! {
     #[edition = "1.19"]
     import { Tr } from "tr.slint";
-    import { Palette, ListView, Button, TextEdit, LineEdit, CheckBox, ComboBox, ScrollView } from "std-widgets.slint";
+    import { Palette, ListView, Button, TextEdit, LineEdit, CheckBox, ComboBox, ScrollView, ProgressIndicator } from "std-widgets.slint";
     import { SettingsPanel, Setting, SkySlider } from "settings.slint";
     import { Theme } from "theme.slint";
     import { ColorPicker } from "color_picker.slint";
@@ -832,7 +833,7 @@ slint::slint! {
         callback open-link(string);
 
         // Có hộp thoại nào đang mở không (để khóa phím tắt và menu)
-        property <bool> dialog-open: root.add-dialog-open || root.edit-dialog-open || root.delete-dialog-open || root.record-dialog-open || root.confirm-dialog-open || root.error-dialog-open || root.color-dialog-open || root.name-dialog-open || root.font-dialog-open || root.delete-character-dialog-open || root.audio-dialog-open || root.about-dialog-open || root.update-dialog-open || root.update-question-open || root.prefs-dialog-open || ExportState.options-open || ExportState.lrc-open || ExportState.lrc-warning-open || ExportState.running;
+        property <bool> dialog-open: root.add-dialog-open || root.generate-dialog-open || root.edit-dialog-open || root.delete-dialog-open || root.record-dialog-open || root.confirm-dialog-open || root.error-dialog-open || root.color-dialog-open || root.name-dialog-open || root.font-dialog-open || root.delete-character-dialog-open || root.audio-dialog-open || root.about-dialog-open || root.update-dialog-open || root.update-question-open || root.prefs-dialog-open || ExportState.options-open || ExportState.lrc-open || ExportState.lrc-warning-open || ExportState.running;
         changed confirm-dialog-open => { if (!root.confirm-dialog-open) { keys.focus(); } }
         changed error-dialog-open => { if (!root.error-dialog-open) { keys.focus(); } }
         changed about-dialog-open => {
@@ -1034,7 +1035,7 @@ slint::slint! {
         changed tick => { root.frame(); }
 
         // Độ rộng các cột của danh sách lyrics (giống bản Python)
-        property <length> signal-col: 50px;
+        property <length> signal-col: 70px;
         property <length> char-col: 80px;
 
         // Danh sách lyrics: dữ liệu do Rust cung cấp
@@ -1051,6 +1052,23 @@ slint::slint! {
 
         // Báo cho Rust: người dùng bấm OK với đoạn lyrics này
         callback add-lyrics(string);
+
+        // Hộp thoại Auto-generate lyrics
+        in-out property <bool> generate-dialog-open: false;
+        in-out property <int> gen-language: 0; // 0 = Tiếng Việt
+        in-out property <int> gen-model: 0;    // 0 = model được khuyên dùng
+        in-out property <string> gen-model-status; // "Downloaded (1.1 GB)"...
+        callback check-model(); // nhờ Rust xem model đang chọn đã có trên máy chưa
+        in-out property <bool> gen-downloaded;
+        in-out property <bool> gen-downloading;
+        in-out property <float> gen-progress; // 0 đến 1
+        callback download-model();
+        callback cancel-download();
+        property <[string]> gen-languages: ["Tiếng Việt", "English", "中文", "日本語", "한국어", "ไทย", "Français", "Español"];
+        // Danh sách model đổi theo ngôn ngữ, model khuyên dùng luôn đứng đầu
+        property <[string]> gen-models: root.gen-language == 0
+            ? ["VietLyrics large-v2", "Whisper large-v3-turbo"]
+            : ["Whisper large-v3-turbo", "Whisper large-v3"];
 
         // Bấm chuột phải vào dòng số mấy (để chọn dòng đó nếu nó chưa được chọn)
         callback row-right-clicked(int);
@@ -1183,7 +1201,7 @@ slint::slint! {
                         x: 6px;
                         y: 6px;
                         width: parent.width - 12px;
-                        height: parent.height - 12px - (root.lyrics.length == 0 ? add-button.height + 16px : 0px);
+                        height: parent.height - 12px - (root.lyrics.length == 0 ? add-buttons.height + 16px : 0px);
                         background: Theme.box;
                         border-width: 1px;
                         border-color: Palette.border;
@@ -1405,14 +1423,28 @@ slint::slint! {
                         }
                     }
 
-                    // Nút Add lyrics: chỉ hiện khi danh sách đang trống
-                    add-button := Button {
+                    // Hai nút Add lyrics và Auto-generate: chỉ hiện khi danh sách đang trống
+                    add-buttons := HorizontalLayout {
                         visible: root.lyrics.length == 0;
-                        text: Tr.t("(+) Add lyrics", "(+) Thêm lời");
+                        spacing: 8px;
                         x: (parent.width - self.width) / 2;
                         y: parent.height - self.height - 16px;
-                        clicked => {
-                            root.add-dialog-open = true;
+                        width: self.preferred-width;
+                        height: self.preferred-height;
+
+                        Button {
+                            text: Tr.t("(+) Add lyrics", "(+) Thêm lời");
+                            clicked => {
+                                root.add-dialog-open = true;
+                            }
+                        }
+
+                        Button {
+                            text: Tr.t("Auto-generate", "Tự tạo lời");
+                            clicked => {
+                                root.check-model();
+                                root.generate-dialog-open = true;
+                            }
                         }
                     }
                 }
@@ -1428,7 +1460,7 @@ slint::slint! {
                             if (self.pressed) {
                                 root.lyrics-width = clamp(
                                     root.lyrics-width + (self.mouse-x - self.pressed-x),
-                                    100px,
+                                    250px,
                                     root.width - root.settings-width - 400px
                                 );
                             }
@@ -1764,6 +1796,115 @@ slint::slint! {
                             editor.text = "";
                             root.add-dialog-open = false;
                         }
+                    }
+                }
+            }
+        }
+
+        // ===== Hộp thoại Auto-generate lyrics =====
+        ModalDialog {
+            open: root.generate-dialog-open;
+            width: root.width;
+            height: root.height;
+            dialog-width: 460px;
+            dialog-height: 330px;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                Text {
+                    text: Tr.t("Auto-generate lyrics", "Tự tạo lời");
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Palette.foreground;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: Tr.t("Target language:", "Ngôn ngữ bài hát:");
+                        color: Palette.foreground;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    ComboBox {
+                        width: 230px;
+                        model: root.gen-languages;
+                        current-index <=> root.gen-language;
+                        enabled: !root.gen-downloading;
+                        // Đổi ngôn ngữ thì quay về model khuyên dùng
+                        selected => { root.gen-model = 0; root.check-model(); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Model:";
+                        color: Palette.foreground;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    ComboBox {
+                        width: 230px;
+                        model: root.gen-models;
+                        current-index <=> root.gen-model;
+                        enabled: !root.gen-downloading;
+                        selected => { root.check-model(); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: root.gen-model-status;
+                        color: Palette.foreground;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        wrap: word-wrap;
+                    }
+                    // Chưa có model thì hiện Download, đang tải thì đổi thành nút hủy
+                    if !root.gen-downloaded && !root.gen-downloading : Button {
+                        text: Tr.t("Download", "Tải về");
+                        clicked => { root.download-model(); }
+                    }
+                    if root.gen-downloading : Button {
+                        text: Tr.t("Stop download", "Dừng tải");
+                        clicked => { root.cancel-download(); }
+                    }
+                }
+
+                if root.gen-downloading : ProgressIndicator {
+                    progress: root.gen-progress;
+                }
+
+                Text {
+                    text: Tr.t("Recommended model for ", "Model khuyên dùng cho ")
+                        + root.gen-languages[root.gen-language] + ": " + root.gen-models[0];
+                    color: Palette.foreground;
+                    wrap: word-wrap;
+                }
+
+                // Đẩy hàng nút xuống đáy hộp thoại
+                Rectangle { vertical-stretch: 1; }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+
+                    Button {
+                        text: Tr.t("Cancel", "Hủy");
+                        clicked => {
+                            root.cancel-download();
+                            root.generate-dialog-open = false;
+                        }
+                    }
+
+                    Button {
+                        text: Tr.t("Generate", "Tạo lời");
+                        primary: true;
+                        enabled: false; // bật lên khi làm xong phần chạy AI
                     }
                 }
             }
@@ -2637,6 +2778,7 @@ fn main() {
     let window = MainWindow::new().unwrap();
     window.set_app_version(APP_VERSION.into());
     preferences::setup(&window);
+    whisper::setup(&window);
     window.on_open_link(|url| open_url(&url));
     // Đã bật tự kiểm tra thì kiểm tra ngay. Lần đầu (đang hỏi) thì đợi người dùng trả lời đã
     if window.get_auto_check_updates() && !window.get_update_question_open() {
