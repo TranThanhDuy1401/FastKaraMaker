@@ -1063,7 +1063,10 @@ slint::slint! {
         in-out property <bool> gen-downloading;
         in-out property <float> gen-progress; // 0 đến 1
         callback download-model();
-        callback cancel-download();
+        callback cancel-job(); // dừng tải hoặc dừng nhận lời
+        in-out property <bool> gen-generating;
+        callback generate-lyrics();
+        callback load-generated(string); // JSON do AI tạo
         property <[string]> gen-languages: ["Tiếng Việt", "English", "中文", "日本語", "한국어", "ไทย", "Français", "Español"];
         // Danh sách model đổi theo ngôn ngữ, model khuyên dùng luôn đứng đầu
         property <[string]> gen-models: root.gen-language == 0
@@ -1832,7 +1835,7 @@ slint::slint! {
                         width: 230px;
                         model: root.gen-languages;
                         current-index <=> root.gen-language;
-                        enabled: !root.gen-downloading;
+                        enabled: !root.gen-downloading && !root.gen-generating;
                         // Đổi ngôn ngữ thì quay về model khuyên dùng
                         selected => { root.gen-model = 0; root.check-model(); }
                     }
@@ -1850,7 +1853,7 @@ slint::slint! {
                         width: 230px;
                         model: root.gen-models;
                         current-index <=> root.gen-model;
-                        enabled: !root.gen-downloading;
+                        enabled: !root.gen-downloading && !root.gen-generating;
                         selected => { root.check-model(); }
                     }
                 }
@@ -1865,17 +1868,17 @@ slint::slint! {
                         wrap: word-wrap;
                     }
                     // Chưa có model thì hiện Download, đang tải thì đổi thành nút hủy
-                    if !root.gen-downloaded && !root.gen-downloading : Button {
+                    if !root.gen-downloaded && !root.gen-downloading && !root.gen-generating : Button {
                         text: Tr.t("Download", "Tải về");
                         clicked => { root.download-model(); }
                     }
-                    if root.gen-downloading : Button {
-                        text: Tr.t("Stop download", "Dừng tải");
-                        clicked => { root.cancel-download(); }
+                    if root.gen-downloading || root.gen-generating : Button {
+                        text: Tr.t("Stop", "Dừng");
+                        clicked => { root.cancel-job(); }
                     }
                 }
 
-                if root.gen-downloading : ProgressIndicator {
+                if root.gen-downloading || root.gen-generating : ProgressIndicator {
                     progress: root.gen-progress;
                 }
 
@@ -1896,7 +1899,7 @@ slint::slint! {
                     Button {
                         text: Tr.t("Cancel", "Hủy");
                         clicked => {
-                            root.cancel-download();
+                            root.cancel-job();
                             root.generate-dialog-open = false;
                         }
                     }
@@ -1904,7 +1907,8 @@ slint::slint! {
                     Button {
                         text: Tr.t("Generate", "Tạo lời");
                         primary: true;
-                        enabled: false; // bật lên khi làm xong phần chạy AI
+                        enabled: root.gen-downloaded && !root.gen-downloading && !root.gen-generating;
+                        clicked => { root.generate-lyrics(); }
                     }
                 }
             }
@@ -2778,7 +2782,6 @@ fn main() {
     let window = MainWindow::new().unwrap();
     window.set_app_version(APP_VERSION.into());
     preferences::setup(&window);
-    whisper::setup(&window);
     window.on_open_link(|url| open_url(&url));
     // Đã bật tự kiểm tra thì kiểm tra ngay. Lần đầu (đang hỏi) thì đợi người dùng trả lời đã
     if window.get_auto_check_updates() && !window.get_update_question_open() {
@@ -3006,6 +3009,7 @@ fn main() {
     let settings = settings::setup(&window, rows.clone());
     let _preview = preview::setup(&window, rows.clone(), timeline.clone(), settings.clone());
     let media = media::setup(&window, timeline.clone());
+    whisper::setup(&window, timeline.clone());
     let doc = project::setup(&window, rows.clone(), timeline.clone(), settings.clone(), media.clone());
     export::setup(&window, rows.clone(), timeline.clone(), settings.clone(), media.clone());
     // Import .lrc / .ass / .srt: chọn file ở thread phụ, đọc xong thì thay hết lời
@@ -3043,6 +3047,24 @@ fn main() {
             }
             rows.set_vec(lines.iter().map(|l| make_row(&l.text)).collect::<Vec<_>>());
             timeline.load_lrc(&window, &rows, &lines);
+            window.invoke_commit("".into()); // 1 bước Undo
+        }
+    });
+
+    // Lời do AI tạo: lấy giờ từng chữ rồi đưa vào danh sách và timeline (Word by word)
+    window.on_load_generated({
+        let (weak, rows, timeline) = (window.as_weak(), rows.clone(), timeline.clone());
+        move |text| {
+            let Some(window) = weak.upgrade() else { return };
+            let lines = whisper::parse_words(&text);
+            if lines.is_empty() {
+                window.set_error_message(crate::i18n::tr("No lyrics were recognized.", "Không nhận ra được lời nào.").into());
+                window.set_error_dialog_open(true);
+                return;
+            }
+            rows.set_vec(lines.iter().map(|l| make_row(&l.text)).collect::<Vec<_>>());
+            timeline.load_lrc(&window, &rows, &lines);
+            window.invoke_lyrics_changed();
             window.invoke_commit("".into()); // 1 bước Undo
         }
     });
