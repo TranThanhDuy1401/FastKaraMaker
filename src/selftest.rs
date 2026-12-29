@@ -43,7 +43,7 @@ fn job(width: u32, height: u32, image: Option<std::path::PathBuf>) -> Job {
         Line { text: "Hello world".into(), character: "Default".into(), signal: true, indicator: true, segments: vec![seg("", "Hello", 5.0, 6.0), seg("Hello ", "world", 6.0, 7.0)] },
         Line { text: "Second line".into(), character: "Default".into(), signal: false, indicator: false, segments: vec![seg("", "Second", 7.5, 8.5), seg("Second ", "line", 8.5, 9.5)] },
     ];
-    Job { ffmpeg: "ffmpeg".into(), data, lines, width, height, image, logo: None, background: None }
+    Job { ffmpeg: "ffmpeg".into(), data, lines: [lines, Vec::new()], width, height, image, logo: None, background: None }
 }
 
 #[test]

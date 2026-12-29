@@ -295,6 +295,7 @@ slint::slint! {
         in property <float> wave-start;
         in property <float> pps;
         in property <float> position;
+        in property <int> pair; // 0 = Line 1 + 2, 1 = Line 3 + 4
 
         property <length> label-width: 176px;
         property <length> ruler-height: 52px;
@@ -395,7 +396,7 @@ slint::slint! {
         }
 
         // Nền 3 hàng và nhãn bên trái
-        for name[i] in [Tr.t("Line 1", "Dòng 1"), Tr.t("Line 2", "Dòng 2"), ""]: Rectangle {
+        for name[i] in [root.pair == 0 ? Tr.t("Line 1", "Dòng 1") : Tr.t("Line 3", "Dòng 3"), root.pair == 0 ? Tr.t("Line 2", "Dòng 2") : Tr.t("Line 4", "Dòng 4"), ""]: Rectangle {
             y: root.ruler-height + i * root.lane-height;
             height: root.lane-height;
             background: Theme.background;
@@ -704,6 +705,15 @@ slint::slint! {
         in property <[string]> characters;
         in property <int> current-character;
         in property <int> settings-tab;
+        // Line 3 + 4
+        in property <int> lyrics-pair: 0; // tab đang mở bên Lyrics
+        in property <bool> pair2-enabled;
+        callback pick-pair(int);
+        callback set-pair2(bool);
+        callback copy-timing();
+        in property <bool> other-lyrics; // cặp đang KHÔNG mở có lời không
+        // Đang ở tab Line 3 + 4 mà nó đang tắt: không cho thêm lời / record
+        property <bool> lines-locked: root.lyrics-pair == 1 && !root.pair2-enabled;
         in property <color> preview-bg; // Background Preview: nằm sau mọi thứ (trong suốt = thấy nền caro)
         in property <color> preview-key; // Key Color preview: nằm trước video, ảnh nền, logo; chỉ dưới chữ (trong suốt = tắt)
         in property <[LineView]> line-views;
@@ -848,7 +858,7 @@ slint::slint! {
 
         function ask-open() {
             // Đang trống thì khỏi hỏi
-            if (root.lyrics.length == 0 && !root.has-music) {
+            if (root.lyrics.length == 0 && !root.other-lyrics && !root.has-music) {
                 root.open-project();
             } else {
                 root.confirm-open = true;
@@ -934,17 +944,17 @@ slint::slint! {
                     }
                     MenuItem {
                         title: Tr.t("Import .ass", "Nhập .ass");
-                        enabled: !root.dialog-open && !root.recording;
+                        enabled: !root.dialog-open && !root.recording && !root.lines-locked;
                         activated => { root.import-lyrics("ass"); }
                     }
                     MenuItem {
                         title: Tr.t("Import .srt", "Nhập .srt");
-                        enabled: !root.dialog-open && !root.recording;
+                        enabled: !root.dialog-open && !root.recording && !root.lines-locked;
                         activated => { root.import-lyrics("srt"); }
                     }
                     MenuItem {
                         title: Tr.t("Import .lrc", "Nhập .lrc");
-                        enabled: !root.dialog-open && !root.recording;
+                        enabled: !root.dialog-open && !root.recording && !root.lines-locked;
                         activated => { root.import-lyrics("lrc"); }
                     }
                 }
@@ -1106,7 +1116,7 @@ slint::slint! {
                 if (root.playing) {
                     root.toggle-play();
                 }
-            } else if root.has-music {
+            } else if root.has-music && !root.lines-locked {
                 root.record-dialog-open = true; // hỏi kiểu record trước
             }
         }
@@ -1213,6 +1223,40 @@ slint::slint! {
 
                         VerticalLayout {
                             spacing: 0px;
+
+                            // 2 tab: Line 1 + 2 và Line 3 + 4
+                            HorizontalLayout {
+                                padding: 4px;
+                                spacing: 4px;
+                                for name[i] in [Tr.t("Line 1 + 2", "Dòng 1 + 2"), Tr.t("Line 3 + 4", "Dòng 3 + 4")]: Button {
+                                    horizontal-stretch: 1;
+                                    text: name;
+                                    primary: root.lyrics-pair == i;
+                                    enabled: !root.recording;
+                                    clicked => { root.pick-pair(i); }
+                                }
+                            }
+                            if root.lyrics-pair == 1: VerticalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                padding-bottom: 4px;
+                                spacing: 4px;
+                                CheckBox {
+                                    // Undo / Redo đổi giá trị thì ô tick đổi theo
+                                    property <bool> target: root.pair2-enabled;
+                                    changed target => { self.checked = self.target; }
+                                    checked: root.pair2-enabled;
+                                    enabled: !root.recording;
+                                    text: Tr.t("Enable Line 3 + 4", "Bật dòng 3 + 4");
+                                    toggled => { root.set-pair2(self.checked); root.commit(""); }
+                                }
+                                Button {
+                                    text: Tr.t("Use same timing with Line 1 + 2", "Dùng timing giống Dòng 1 + 2");
+                                    enabled: root.pair2-enabled && !root.recording;
+                                    clicked => { root.copy-timing(); root.commit(""); }
+                                }
+                            }
+                            Rectangle { height: 1px; background: Palette.border; }
 
                             // Hàng tiêu đề
                             Rectangle {
@@ -1437,6 +1481,7 @@ slint::slint! {
 
                         Button {
                             text: Tr.t("(+) Add lyrics", "(+) Thêm lời");
+                            enabled: !root.lines-locked;
                             clicked => {
                                 root.add-dialog-open = true;
                             }
@@ -1444,6 +1489,7 @@ slint::slint! {
 
                         Button {
                             text: Tr.t("Auto-generate", "Tự tạo lời");
+                            enabled: !root.lines-locked;
                             clicked => {
                                 root.check-model();
                                 root.generate-dialog-open = true;
@@ -1703,10 +1749,13 @@ slint::slint! {
                         characters: root.characters;
                         current-character: root.current-character;
                         tab: root.settings-tab;
+                        pair: root.lyrics-pair;
+                        recording: root.recording;
+                        pair-picked(p) => { root.pick-pair(p); }
                         has-video: root.has-video;
                         has-image: root.has-image;
                         has-logo: root.has-logo;
-                        changed(i, v) => { root.setting-changed(i, v); root.commit("setting " + root.settings-tab + " " + i); }
+                        changed(i, v) => { root.setting-changed(i, v); root.commit("setting " + root.lyrics-pair + " " + root.settings-tab + " " + i); }
                         pressed(i) => { root.setting-pressed(i); }
                         tab-picked(t) => { root.tab-picked(t); }
                         character-picked(i) => { root.character-picked(i); root.commit(""); }
@@ -1746,6 +1795,7 @@ slint::slint! {
                 pps: root.pps;
                 position: root.position;
                 recording: root.recording;
+                pair: root.lyrics-pair;
                 edited => { root.commit(""); } // kéo mép block / xóa block xong thì ghi 1 bước
             }
         }
@@ -2599,21 +2649,34 @@ slint::slint! {
                     }
                     // Nút refresh: quét lại font vừa cài (icon "refresh" của Material Symbols)
                     Rectangle {
-                        width: 32px;
+                        horizontal-stretch: 0; // nút rộng vừa đủ, phần còn lại nhường cho ô tìm
                         height: 32px;
                         border-width: 1px;
                         border-color: Palette.border;
                         border-radius: 4px;
                         background: refresh-touch.pressed ? Palette.border : refresh-touch.has-hover ? Theme.box : transparent;
-                        Path {
-                            width: 18px;
-                            height: 18px;
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
-                            viewbox-width: 24;
-                            viewbox-height: 24;
-                            commands: "M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z";
-                            fill: Palette.foreground;
+                        // Icon và chữ xếp ngang, nằm chung trong 1 khung
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 10px;
+                            spacing: 6px;
+                            Rectangle {
+                                width: 18px;
+                                Path {
+                                    width: 18px;
+                                    height: 18px;
+                                    y: (parent.height - self.height) / 2;
+                                    viewbox-width: 24;
+                                    viewbox-height: 24;
+                                    commands: "M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z";
+                                    fill: Palette.foreground;
+                                }
+                            }
+                            Text {
+                                text: Tr.t("Refresh", "Làm mới");
+                                vertical-alignment: center;
+                                color: Palette.foreground;
+                            }
                         }
                         refresh-touch := TouchArea {
                             mouse-cursor: MouseCursor.pointer;
@@ -3006,12 +3069,12 @@ fn main() {
     });
 
     let timeline = timeline::setup(&window, rows.clone(), std::env::args().nth(1));
-    let settings = settings::setup(&window, rows.clone());
+    let settings = settings::setup(&window, timeline.clone());
     let _preview = preview::setup(&window, rows.clone(), timeline.clone(), settings.clone());
     let media = media::setup(&window, timeline.clone());
     whisper::setup(&window, timeline.clone());
     let doc = project::setup(&window, rows.clone(), timeline.clone(), settings.clone(), media.clone());
-    export::setup(&window, rows.clone(), timeline.clone(), settings.clone(), media.clone());
+    export::setup(&window, timeline.clone(), settings.clone(), media.clone());
     // Import .lrc / .ass / .srt: chọn file ở thread phụ, đọc xong thì thay hết lời
     let lyrics_inbox = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     window.on_import_lyrics({
@@ -3069,6 +3132,6 @@ fn main() {
         }
     });
 
-    history::setup(&window, rows.clone(), timeline, settings, doc, media);
+    history::setup(&window, timeline, settings, doc, media);
     window.run().unwrap();
 }

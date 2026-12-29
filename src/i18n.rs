@@ -29,6 +29,8 @@ pub fn label(en: &str) -> &str {
         return en;
     }
     match en {
+        "Based on the line" => "Theo dòng chữ",
+        "Custom" => "Tùy chỉnh",
         "Line 1 X" => "Dòng 1 X",
         "Line 1 Y" => "Dòng 1 Y",
         "Line 2 X" => "Dòng 2 X",

@@ -1,5 +1,6 @@
 // Bảng Settings. Giá trị được giữ ở dạng JSON, cùng tên khóa với bản Python
-use crate::{Layer, LyricRow, MainWindow, Setting};
+use crate::timeline::Timeline;
+use crate::{Layer, MainWindow, Setting};
 use serde_json::{json, Value};
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::{cell::RefCell, rc::Rc, thread};
@@ -11,11 +12,11 @@ basic.res_w|Width|1|1920|100|10000
 basic.res_h|Height|1|1080|100|10000
 |Layout|0
 basic.rtl|Right to left reading order|2|false
-basic.line1_x|Line 1 X|1|960|0|10000
-basic.line1_y|Line 1 Y|1|900|0|10000
-basic.line2_x|Line 2 X|1|960|0|10000
+basic.line1_x|Line 1 X|1|100|0|10000
+basic.line1_y|Line 1 Y|1|891|0|10000
+basic.line2_x|Line 2 X|1|1820|0|10000
 basic.line2_y|Line 2 Y|1|1020|0|10000
-basic.align_mode|Text alignment|3|0|Both Center;Line 1 Left - Line 2 Right
+basic.align_mode|Text alignment|3|1|Both Center;Line 1 Left - Line 2 Right
 |Time|0
 basic.step_in|Step in|1|1500|0|10000
 basic.step_out|Step out|1|1500|0|10000
@@ -28,23 +29,23 @@ basic.bg_preview_color|Color|4|\"#ffffff\"";
 
 const TEXT: &str = "
 |Font|0
-char.font|Font name|6|\"Arial\"
-char.bold|Bold|2|false
+char.font|Font name|6|\"Noto Sans\"
+char.bold|Bold|2|true
 char.italic|Italic|2|false
 char.aspect|Aspect|1|100|0|300
-char.size|Size|1|32|0|10000
+char.size|Size|1|80|0|10000
 |Unsung lyrics|0
 char.unsung_fill|Fill|4|\"#ffffff\"
 char.unsung_stroke|Stroke|4|\"#000000\"
 stroke_fx.unsung_w|Stroke width|1|6|0|100
-stroke_fx.unsung_enabled|Advanced stroke|2|false
+stroke_fx.unsung_enabled|Advanced stroke|2|true
 stroke_fx.unsung_angle|Stroke angle|1|-1|-1|359
 stroke_fx.unsung_x|X|1|3|-200|200
 stroke_fx.unsung_y|Y|1|4|-200|200
 |Sung lyrics|0
-char.sung_fill|Fill|4|\"#ffff00\"
-char.sung_stroke|Stroke|4|\"#000000\"
-stroke_fx.sung_w|Stroke width|1|6|0|100
+char.sung_fill|Fill|4|\"#ff0000\"
+char.sung_stroke|Stroke|4|\"#ffffff\"
+stroke_fx.sung_w|Stroke width|1|8|0|100
 stroke_fx.sung_enabled|Advanced stroke|2|false
 stroke_fx.sung_angle|Stroke angle|1|-1|-1|359
 stroke_fx.sung_x|X|1|0|-200|200
@@ -60,21 +61,21 @@ advanced.@_count|Number of signals|1|3|3|5
 advanced.@_direction|Direction|3|0|Left to Right;Right to Left
 advanced.@_type|Type|3|0|Default;Custom Image;Countdown Numbers;Countdown Numbers (Line)
 advanced.@_image|Image|5|\"\"
-advanced.@_font|Font (Numbers)|6|\"Arial\"
-advanced.@_font_size|Size (Numbers)|1|32|1|10000
-advanced.@_bold|Bold|2|false
+advanced.@_font|Font (Numbers)|6|\"Noto Sans\"
+advanced.@_font_size|Size (Numbers)|1|44|1|10000
+advanced.@_bold|Bold|2|true
 advanced.@_italic|Italic|2|false
 advanced.@_size|Size (circle)|1|50|1|1000
 advanced.@_color_mode|Color|3|1|Custom color;Same as character
 advanced.@_fill|Custom color|4|\"#ffffff\"
-advanced.@_stroke|Stroke color|4|\"#000000\"
-advanced.@_stroke_w|Stroke width|1|2|0|50
-advanced.@_transition|Transition|3|0|None;Fade";
+advanced.@_stroke|Stroke color|4|\"#ffffff\"
+advanced.@_stroke_w|Stroke width|1|6|0|50
+advanced.@_transition|Transition|3|1|None;Fade";
 
 const OTHER: &str = "
 |Character Indicator|0
 char.ci_size|Size|1|40|1|1000
-char.ci_stroke|Stroke|1|2|0|50
+char.ci_stroke|Stroke|1|5|0|50
 char.ci_type|Type|3|0|Default;Custom Image
 char.ci_align|Alignment|3|0|Left;Right
 char.ci_image|Image|5|\"\"";
@@ -93,6 +94,12 @@ layers.@.opacity|Transparency (%)|7|100|0|100";
 
 const LAYERS: [&str; 3] = ["video", "image", "logo"];
 
+// Những mục dùng chung cho cả 2 cặp dòng (thuộc về cả video)
+const SHARED: [&str; 6] = ["basic.res_w", "basic.res_h", "basic.key_color_preview", "basic.key_color", "basic.bg_preview_type", "basic.bg_preview_color"];
+
+// 2 cặp dòng có đủ bộ settings riêng gồm các nhóm này
+const PAIR_KEYS: [&str; 5] = ["basic", "advanced", "stroke_fx", "characters", "current_character"];
+
 // Đi theo đường "a.b" trong JSON, thiếu thì tạo
 fn walk<'a>(mut v: &'a mut Value, path: &str) -> &'a mut Value {
     for key in path.split('.') {
@@ -106,7 +113,7 @@ fn specs(tab: i32) -> Vec<Vec<String>> {
         0 => BASIC.to_string(),
         1 => TEXT.to_string(),
         2 => format!(
-            "\n|Countdown Signal - Line 1|0\nadvanced.cd_x|X|1|130|0|10000\nadvanced.cd_y|Y|1|770|0|10000{}\n|Countdown Signal - Line 2|0\nadvanced.cd2_x|X offset|1|30|-5000|5000\nadvanced.cd2_y|Y offset|1|0|-5000|5000{}{OTHER}",
+            "\n|Countdown Signal - Line 1|0\nadvanced.cd_pos|Position|3|0|Based on the line;Custom\nadvanced.cd_x|X|1|130|0|10000\nadvanced.cd_y|Y|1|770|0|10000{}\n|Countdown Signal - Line 2|0\nadvanced.cd2_x|X offset|1|30|-5000|5000\nadvanced.cd2_y|Y offset|1|0|-5000|5000{}{OTHER}",
             COUNTDOWN.replace('@', "cd"),
             COUNTDOWN.replace('@', "cd2")
         ),
@@ -128,6 +135,13 @@ fn fill_defaults(data: &mut Value) {
     for spec in (0..6).flat_map(specs).filter(|s| s[2] != "0" && !s[0].starts_with("lock.")) {
         let (group, key) = spec[0].split_once('.').unwrap();
         let mut default = default_of(&spec);
+        // Giá trị mặc định của countdown Line 1 và Line 2 khác nhau vài chỗ
+        match spec[0].as_str() {
+            "advanced.cd_count" => default = 5.into(),
+            "advanced.cd_direction" => default = 1.into(),
+            "advanced.cd2_type" => default = 3.into(),
+            _ => {}
+        }
         if group == "layers" {
             // X / Y mặc định nằm giữa khung theo độ phân giải
             let res = |k: &str, d: i64| data["basic"][k].as_i64().unwrap_or(d);
@@ -161,15 +175,50 @@ struct State {
     tab: i32,
     fonts: Vec<SharedString>,
     items: Rc<VecModel<Setting>>,
+    pair: usize,      // tab đang mở: 0 = Line 1 + 2, 1 = Line 3 + 4
+    timeline: Timeline,
     lock: [bool; 3],  // ô "Lock ratio" của từng lớp (không lưu vào project)
     ratio: [f64; 3],  // scale Y / scale X lúc khóa
     font_gen: u32,    // tăng mỗi lần bấm Refresh font, để preview biết mà nạp lại font
 }
 
 impl State {
+    // Settings đang sửa là của cặp nào (Line 3 + 4 chưa bật lần nào thì chưa có settings riêng)
+    fn own(&self) -> usize {
+        (self.pair == 1 && self.data["pair2"].is_object()) as usize
+    }
+
+    fn scope(&self) -> &Value {
+        if self.own() == 1 { &self.data["pair2"] } else { &self.data }
+    }
+
+    fn scope_mut(&mut self) -> &mut Value {
+        if self.own() == 1 { &mut self.data["pair2"] } else { &mut self.data }
+    }
+
     fn current(&self) -> usize {
-        let list = self.data["characters"].as_array().unwrap();
-        list.iter().position(|c| c["name"] == self.data["current_character"]).unwrap_or(0)
+        let data = self.scope();
+        let list = data["characters"].as_array().unwrap();
+        list.iter().position(|c| c["name"] == data["current_character"]).unwrap_or(0)
+    }
+
+    // Bật / tắt Line 3 + 4
+    fn enable(&mut self, on: bool) {
+        if on && !self.data["pair2"].is_object() {
+            // Lần đầu: chép settings của Line 1 + 2, chỉ đổi vị trí
+            let mut pair = json!({});
+            for key in PAIR_KEYS {
+                pair[key] = self.data[key].clone();
+            }
+            let height = self.data["basic"]["res_h"].as_i64().unwrap_or(1080);
+            pair["basic"]["line1_y"] = (570 * height / 1080).into();
+            pair["basic"]["line2_y"] = (700 * height / 1080).into();
+            pair["advanced"]["cd_y"] = (450 * height / 1080).into();
+            self.data["pair2"] = pair;
+        }
+        if self.data["pair2"].is_object() {
+            self.data["pair2"]["enabled"] = on.into();
+        }
     }
 
     // Chỗ cất giá trị của một khóa "nhóm.khóa"
@@ -177,9 +226,11 @@ impl State {
         let (group, key) = path.split_once('.').unwrap();
         if group == "char" {
             let i = self.current();
-            walk(&mut self.data["characters"][i]["settings"], key)
-        } else {
+            walk(&mut self.scope_mut()["characters"][i]["settings"], key)
+        } else if group == "layers" || SHARED.contains(&path) {
             walk(&mut self.data[group], key)
+        } else {
+            walk(&mut self.scope_mut()[group], key)
         }
     }
 
@@ -191,7 +242,16 @@ impl State {
     }
 
     fn item(&mut self, spec: &[String]) -> Setting {
-        let mut item = Setting { label: crate::i18n::label(&spec[1]).into(), kind: spec[2].parse().unwrap(), enabled: true, ..Default::default() };
+        // Đang sửa Line 3 + 4 thì nhãn "Line 1 / 2" đổi thành "Line 3 / 4"
+        let second = self.own() == 1;
+        let name = |en: &str| {
+            let text = crate::i18n::label(en).to_string();
+            if !second {
+                return SharedString::from(text);
+            }
+            text.replace("Line 1", "Line 3").replace("Line 2", "Line 4").replace("Dòng 1", "Dòng 3").replace("Dòng 2", "Dòng 4").into()
+        };
+        let mut item = Setting { label: name(&spec[1]), kind: spec[2].parse().unwrap(), enabled: true, ..Default::default() };
         if item.kind == 0 {
             return item;
         }
@@ -202,16 +262,22 @@ impl State {
         item.value = v.as_i64().unwrap_or(v.as_bool().unwrap_or(false) as i64) as i32;
         match item.kind {
             1 | 7 => (item.min, item.max) = (spec[4].parse().unwrap(), spec[5].parse().unwrap()),
-            3 => item.options = ModelRc::new(VecModel::from(spec[4].split(';').map(|o| SharedString::from(crate::i18n::label(o))).collect::<Vec<_>>())),
+            3 => item.options = ModelRc::new(VecModel::from(spec[4].split(';').map(name).collect::<Vec<_>>())),
             4 => item.color = color_of(&v),
             5 => item.text = v.as_str().and_then(|p| p.rsplit('/').next()).unwrap_or_default().into(),
             6 => item.text = v.as_str().unwrap_or("Arial").into(),
             _ => {}
         }
+        // Nhãn X / Y của các dòng: cầm kéo được
+        item.drag = spec[0].starts_with("basic.line");
+        // Countdown "Based on the line" thì app tự tính, khóa ô X / Y
+        if spec[0] == "advanced.cd_x" || spec[0] == "advanced.cd_y" {
+            item.enabled = *self.slot("advanced.cd_pos") == 1;
+        }
         // Các ô stroke nâng cao chỉ mở khi đã tick
         for side in ["unsung", "sung"] {
             if ["angle", "x", "y"].iter().any(|p| spec[0] == format!("stroke_fx.{side}_{p}")) {
-                item.enabled = self.data["stroke_fx"][format!("{side}_enabled")] == true;
+                item.enabled = self.scope()["stroke_fx"][format!("{side}_enabled")] == true;
             }
         }
         item
@@ -246,9 +312,12 @@ impl State {
 
     // Dựng lại cả bảng (đổi tab, đổi character, mở project)
     fn rebuild(&mut self, window: &MainWindow) {
-        let items: Vec<Setting> = specs(self.tab).iter().map(|s| self.item(s)).collect();
+        // Ở tab Line 3 + 4 mà chưa bật lần nào: chưa có settings để hiện
+        let empty = self.tab < 3 && self.pair == 1 && self.own() == 0;
+        let items: Vec<Setting> = if empty { Vec::new() } else { specs(self.tab).iter().map(|s| self.item(s)).collect() };
         self.items.set_vec(items);
-        let names: Vec<SharedString> = self.data["characters"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap_or_default().into()).collect();
+        window.set_pair2_enabled(self.data["pair2"]["enabled"] == true);
+        let names: Vec<SharedString> = self.scope()["characters"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap_or_default().into()).collect();
         window.set_characters(ModelRc::new(VecModel::from(names)));
         window.set_current_character(self.current() as i32);
         window.set_settings_tab(self.tab);
@@ -295,13 +364,13 @@ impl State {
         // Đổi kiểu căn lề thì đặt lại X của 2 line, giống main.py
         if spec[0] == "basic.align_mode" {
             let width = self.data["basic"]["res_w"].as_i64().unwrap_or(1920);
-            let (x1, x2) = if self.data["basic"]["align_mode"] == 0 {
+            let (x1, x2) = if *self.slot("basic.align_mode") == 0 {
                 (width / 2, width / 2) // Both Center: cả 2 ở giữa
             } else {
                 (100, width - 100) // cách mép trái / phải 100 px
             };
-            self.data["basic"]["line1_x"] = x1.into();
-            self.data["basic"]["line2_x"] = x2.into();
+            *self.slot("basic.line1_x") = x1.into();
+            *self.slot("basic.line2_x") = x2.into();
             return self.rebuild(window); // vẽ lại bảng để ô X hiện số mới
         }
         for (i, spec) in specs(self.tab).iter().enumerate() {
@@ -350,10 +419,18 @@ impl Settings {
     pub fn load(&self, window: &MainWindow, project: &Value) {
         let s = &mut *self.0.borrow_mut();
         s.data = json!({});
-        for key in ["basic", "advanced", "stroke_fx", "layers", "characters", "current_character"] {
+        for key in PAIR_KEYS.into_iter().chain(["layers"]) {
             s.data[key] = project[key].clone();
         }
+        if project["pair2"].is_object() {
+            s.data["pair2"] = project["pair2"].clone();
+        }
+        // Project cũ đã có sẵn X / Y của countdown thì giữ đúng chỗ đó
+        if project["advanced"]["cd_x"].is_number() && project["advanced"]["cd_pos"].is_null() {
+            s.data["advanced"]["cd_pos"] = 1.into();
+        }
         fill_defaults(&mut s.data);
+        s.pair = 0;
         (0..3).for_each(|n| s.remember(n));
         s.rebuild(window);
     }
@@ -369,12 +446,12 @@ fn system_fonts() -> Vec<SharedString> {
     fonts
 }
 
-pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>) -> Settings {
+pub fn setup(window: &MainWindow, timeline: Timeline) -> Settings {
     let fonts = system_fonts();
 
     let items = Rc::new(VecModel::default());
     window.set_settings_items(ModelRc::from(items.clone()));
-    let settings = Settings(Rc::new(RefCell::new(State { data: Value::Null, tab: 0, fonts, items, lock: [false; 3], ratio: [1.0; 3], font_gen: 0 })));
+    let settings = Settings(Rc::new(RefCell::new(State { data: Value::Null, tab: 0, fonts, items, lock: [false; 3], ratio: [1.0; 3], font_gen: 0, pair: 0, timeline })));
     settings.load(window, &Value::Null);
 
     window.on_color_hex(|c| format!("#{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue()).into());
@@ -404,6 +481,46 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>) -> Settings {
         }};
     }
     on!(on_language_changed, |w, s| {
+        s.rebuild(&w);
+    });
+    // Đổi tab Line 1 + 2 / Line 3 + 4 (bên Lyrics hoặc dropdown trong Settings)
+    on!(on_pick_pair, |w, s, pair| {
+        if w.get_recording() {
+            return;
+        }
+        s.pair = pair as usize;
+        s.timeline.set_pair(&w, s.pair);
+        s.rebuild(&w);
+    });
+    on!(on_copy_timing, |w, s| {
+        if w.get_recording() {
+            return;
+        }
+        let (copied, wrong) = s.timeline.copy_timing(&w);
+        let mut message = String::new();
+        if !wrong.is_empty() {
+            let list: Vec<String> = wrong
+                .iter()
+                .take(8)
+                .map(|&(row, need, have)| {
+                    // dòng 0, 2, 4... của cặp 3+4 nằm ở Line 3, còn lại ở Line 4
+                    let n = row + 1;
+                    crate::trf!("Row {n}: {need} syllables in Line 1 + 2, {have} in Line 3 + 4", "Hàng {n}: Dòng 1 + 2 có {need} âm tiết, Dòng 3 + 4 có {have}")
+                })
+                .collect();
+            let count = wrong.len();
+            message = crate::trf!("{count} row(s) were not copied because the syllable counts differ:", "{count} hàng không chép được vì số âm tiết khác nhau:");
+            message = format!("{message}\n{}", list.join("\n"));
+        } else if copied == 0 {
+            message = crate::i18n::tr("Nothing to copy: add lyrics here and record Line 1 + 2 first.", "Chưa có gì để chép: thêm lời ở đây và record Dòng 1 + 2 trước.").into();
+        }
+        if !message.is_empty() {
+            w.set_error_message(message.into());
+            w.set_error_dialog_open(true);
+        }
+    });
+    on!(on_set_pair2, |w, s, on| {
+        s.enable(on);
         s.rebuild(&w);
     });
     on!(on_tab_picked, |w, s, tab| {
@@ -469,14 +586,17 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>) -> Settings {
         s.set(&w, w.get_pick_index() as usize, hex.into());
     });
     on!(on_character_picked, |w, s, i| {
-        s.data["current_character"] = s.data["characters"][i as usize]["name"].clone();
+        let name = s.scope()["characters"][i as usize]["name"].clone();
+        s.scope_mut()["current_character"] = name;
         s.rebuild(&w);
     });
-    let lines = rows.clone();
     on!(on_character_action, |w, s, action| {
         let current = s.current();
-        let name = s.data["current_character"].clone();
-        let list = s.data["characters"].as_array_mut().unwrap();
+        let name = s.scope()["current_character"].clone();
+        let own = s.own();
+        let timeline = s.timeline.clone();
+        let data = s.scope_mut();
+        let list = data["characters"].as_array_mut().unwrap();
         match action {
             0 => {
                 // Chưa thêm vội: mở hộp thoại hỏi tên trước
@@ -496,8 +616,8 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>) -> Settings {
             }
             3 if list.len() > 1 => {
                 list.remove(current);
-                s.data["current_character"] = list[0]["name"].clone();
-                rename_rows(&lines, name.as_str().unwrap_or_default(), "");
+                data["current_character"] = list[0]["name"].clone();
+                timeline.rename_character(own, name.as_str().unwrap_or_default(), "");
             }
             _ => {}
         }
@@ -505,35 +625,27 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>) -> Settings {
     });
     on!(on_rename_character, |w, s, new| {
         let new = new.trim();
-        let taken = s.data["characters"].as_array().unwrap().iter().any(|c| c["name"] == new);
+        let taken = s.scope()["characters"].as_array().unwrap().iter().any(|c| c["name"] == new);
         if taken && w.get_adding_character() {
             w.set_error_message(crate::trf!("Character \"{new}\" already exists.", "Nhân vật \"{new}\" đã tồn tại.").into());
             w.set_error_dialog_open(true);
         } else if !new.is_empty() && !taken && w.get_adding_character() {
             // Character mới chép style của character đang chọn
-            let settings = s.data["characters"][s.current()]["settings"].clone();
-            s.data["characters"].as_array_mut().unwrap().push(json!({ "name": new, "settings": settings }));
-            s.data["current_character"] = new.into();
+            let i = s.current();
+            let settings = s.scope()["characters"][i]["settings"].clone();
+            let data = s.scope_mut();
+            data["characters"].as_array_mut().unwrap().push(json!({ "name": new, "settings": settings }));
+            data["current_character"] = new.into();
             s.rebuild(&w);
         } else if !new.is_empty() && !taken {
             let i = s.current();
-            let old = s.data["current_character"].as_str().unwrap_or_default().to_string();
-            s.data["characters"][i]["name"] = new.into();
-            s.data["current_character"] = new.into();
-            rename_rows(&rows, &old, new);
+            let old = s.scope()["current_character"].as_str().unwrap_or_default().to_string();
+            let data = s.scope_mut();
+            data["characters"][i]["name"] = new.into();
+            data["current_character"] = new.into();
+            s.timeline.rename_character(s.own(), &old, new);
             s.rebuild(&w);
         }
     });
     settings
-}
-
-// Dòng lyrics đang dùng character cũ thì đổi theo
-fn rename_rows(rows: &VecModel<LyricRow>, old: &str, new: &str) {
-    for i in 0..rows.row_count() {
-        let mut row = rows.row_data(i).unwrap();
-        if row.character.as_str() == old {
-            row.character = new.into();
-            rows.set_row_data(i, row);
-        }
-    }
 }

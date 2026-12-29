@@ -1,10 +1,10 @@
 // Menu File: New, Open, Close, Save, Save as. File .fkp cùng định dạng với bản Python
 use crate::media::{Media, MediaState};
 use crate::settings::Settings;
-use crate::timeline::Timeline;
+use crate::timeline::{blocks_of, Timeline};
 use crate::{LyricRow, MainWindow};
 use serde_json::{json, Value};
-use slint::{ComponentHandle, Model, VecModel};
+use slint::{ComponentHandle, VecModel};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -15,19 +15,23 @@ use std::{fs, thread};
 
 // Gom toàn bộ project thành JSON
 // `opened` là nội dung file đã mở: phần nào bản Rust chưa hỗ trợ thì giữ nguyên
-fn to_json(rows: &VecModel<LyricRow>, timeline: &Timeline, opened: &Opened, settings: &Settings, media: &MediaState) -> Value {
+fn to_json(timeline: &Timeline, opened: &Opened, settings: &Settings, media: &MediaState) -> Value {
     let path = |p: &Option<PathBuf>| p.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    let lyrics: Vec<String> = rows.iter().map(|r| r.raw.to_string()).collect();
-    let meta: Vec<Value> = rows
-        .iter()
-        .map(|r| {
-            let mut m = opened.meta.get(&r.id).cloned().unwrap_or_else(|| json!({}));
-            m["char"] = r.character.as_str().into();
-            m["signal"] = r.has_signal.into();
-            m["indicator"] = r.has_indicator.into();
-            m
-        })
-        .collect();
+    // Mỗi cặp dòng: (lời, thông tin từng dòng, block)
+    let [first, second] = timeline.parts().map(|(rows, states)| {
+        let lyrics: Vec<String> = rows.iter().map(|r| r.raw.to_string()).collect();
+        let meta: Vec<Value> = rows
+            .iter()
+            .map(|r| {
+                let mut m = opened.meta.get(&r.id).cloned().unwrap_or_else(|| json!({}));
+                m["char"] = r.character.as_str().into();
+                m["signal"] = r.has_signal.into();
+                m["indicator"] = r.has_indicator.into();
+                m
+            })
+            .collect();
+        (lyrics, meta, blocks_of(&rows, &states))
+    });
     let mut data = opened.data.clone();
     let new = json!({
         "version": 1,
@@ -35,12 +39,18 @@ fn to_json(rows: &VecModel<LyricRow>, timeline: &Timeline, opened: &Opened, sett
         "video": path(&media.video), // "" = project không có video
         "image": path(&media.image), // "" = không có ảnh nền
         "logo": path(&media.logo),
-        "lyrics": lyrics,
-        "line_meta": meta,
-        "blocks": timeline.blocks(rows), // mỗi khối: [chữ, bắt đầu, kết thúc, dòng số mấy]
+        "lyrics": first.0,
+        "line_meta": first.1,
+        "blocks": first.2, // mỗi khối: [chữ, bắt đầu, kết thúc, dòng số mấy]
+        "lyrics2": second.0, // Line 3 + 4
+        "line_meta2": second.1,
+        "blocks2": second.2,
     });
     for (key, value) in new.as_object().unwrap() {
         data[key.as_str()] = value.clone();
+    }
+    if let Some(map) = data.as_object_mut() {
+        map.remove("pair2"); // chỉ lưu khi settings hiện tại còn có
     }
     settings.save_into(&mut data);
     data
@@ -106,11 +116,11 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
 
     // Lưu vào đúng đường dẫn này, lỗi thì báo lên màn hình
     let save_to: Rc<dyn Fn(&MainWindow, PathBuf)> = Rc::new({
-        let (rows, timeline, current) = (rows.clone(), timeline.clone(), current.clone());
+        let (timeline, current) = (timeline.clone(), current.clone());
         let opened = opened.clone();
         let settings = settings.clone();
         let media = media.clone();
-        move |window, path| match write(&path, &to_json(&rows, &timeline, &opened.borrow(), &settings, &media.state())) {
+        move |window, path| match write(&path, &to_json(&timeline, &opened.borrow(), &settings, &media.state())) {
             Ok(()) => set_current(window, &current, Some(path)),
             Err(e) => show_error(window, crate::trf!("Cannot save {}:\n{e}", "Không lưu được {}:\n{e}", path.display())),
         }
@@ -212,17 +222,26 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             window.invoke_clear_project();
 
             let mut meta = HashMap::new();
-            for (i, line) in data["lyrics"].as_array().into_iter().flatten().enumerate() {
-                let mut row = crate::make_row(line.as_str().unwrap_or_default());
-                let m = &data["line_meta"][i];
-                row.character = m["char"].as_str().unwrap_or_default().into();
-                row.has_signal = m["signal"].as_bool().unwrap_or(false);
-                row.has_indicator = m["indicator"].as_bool().unwrap_or(false);
-                if m.is_object() {
-                    meta.insert(row.id, m.clone());
+            // Đọc lời của 1 cặp dòng
+            let mut read_rows = |lyrics: &str, info: &str| -> Vec<LyricRow> {
+                let mut list = Vec::new();
+                for (i, line) in data[lyrics].as_array().into_iter().flatten().enumerate() {
+                    let mut row = crate::make_row(line.as_str().unwrap_or_default());
+                    let m = &data[info][i];
+                    row.character = m["char"].as_str().unwrap_or_default().into();
+                    row.has_signal = m["signal"].as_bool().unwrap_or(false);
+                    row.has_indicator = m["indicator"].as_bool().unwrap_or(false);
+                    if m.is_object() {
+                        meta.insert(row.id, m.clone());
+                    }
+                    list.push(row);
                 }
+                list
+            };
+            for row in read_rows("lyrics", "line_meta") {
                 rows.push(row);
             }
+            let second = read_rows("lyrics2", "line_meta2");
             let blocks = serde_json::from_value(data["blocks"].clone()).unwrap_or_default();
             let music = data["music"].as_str().filter(|m| !m.is_empty()).map(PathBuf::from);
             let mut errors = Vec::new();
@@ -230,6 +249,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
                 let name = music.unwrap_or_default();
                 errors.push(crate::trf!("Cannot open the music file:\n{}\nClick the note icon to choose it again.", "Không mở được tệp nhạc:\n{}\nBấm biểu tượng nốt nhạc để chọn lại.", name.display()));
             }
+            timeline.load_second(&window, second, serde_json::from_value(data["blocks2"].clone()).unwrap_or_default());
             errors.extend(media.restore(&window, &MediaState::from_project(&data)));
             if !errors.is_empty() {
                 show_error(&window, errors.join("\n\n"));

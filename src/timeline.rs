@@ -26,6 +26,9 @@ struct State {
     live: bool,                          // khối cuối còn đang dài ra
     lit: Option<i32>,                    // id dòng đang được tô sáng theo nhạc
     rows: Rc<VecModel<LyricRow>>,        // các dòng bên khung Lyrics
+    pair: usize,                         // cặp đang mở: 0 = Line 1 + 2, 1 = Line 3 + 4
+    stash_rows: Vec<LyricRow>,           // lời của cặp KHÔNG mở, cất ở đây
+    stash_blocks: Vec<BlockState>,       // block của cặp không mở
     zoom: usize, // đang ở mốc zoom thứ mấy
     pps: f32, // pixel mỗi giây
     position: f32,
@@ -69,7 +72,8 @@ struct Edge {
 
 impl State {
     fn duration(&self) -> f32 {
-        (self.peaks.len() as f32 / PEAKS_PER_SECOND).max(self.lyrics_end).max(10.0)
+        let hidden_end = self.stash_blocks.iter().fold(0.0_f32, |m, b| m.max(b.end));
+        (self.peaks.len() as f32 / PEAKS_PER_SECOND).max(self.lyrics_end).max(hidden_end).max(10.0)
     }
 
     fn visible(&self) -> f32 {
@@ -219,6 +223,29 @@ impl State {
                 self.blocks.set_row_data(i, block);
             }
         }
+    }
+
+    // Chụp các block của cặp đang mở
+    fn states(&self) -> Vec<BlockState> {
+        self.blocks
+            .iter()
+            .zip(&self.block_ids)
+            .map(|(b, &(id, unit))| BlockState { id, unit, text: b.text.to_string(), start: b.start, end: b.end, lane: b.lane })
+            .collect()
+    }
+
+    // Đưa 1 bộ block lên timeline
+    fn show_states(&mut self, blocks: &[BlockState]) {
+        let list: Vec<TimelineBlock> = blocks
+            .iter()
+            .map(|b| TimelineBlock { text: b.text.as_str().into(), start: b.start, end: b.end, lane: b.lane, gap: 0.0, selected: false })
+            .collect();
+        self.blocks.set_vec(list);
+        self.block_ids = blocks.iter().map(|b| (b.id, b.unit)).collect();
+        self.lyrics_end = blocks.iter().fold(0.0, |m, b| m.max(b.end));
+        self.edge = None;
+        self.holding = false;
+        self.live = false;
     }
 
     // Đổi mốc zoom, giữ nguyên thời điểm nằm ở vị trí x
@@ -390,6 +417,36 @@ fn units_of(row: &LyricRow, by_word: bool) -> Vec<String> {
     }
 }
 
+// Đổi block từ dạng trong file .fkp (chữ, bắt đầu, kết thúc, dòng số mấy) sang dạng của timeline
+fn states_from(rows: &[LyricRow], mut blocks: Vec<(String, f32, f32, usize)>) -> Vec<BlockState> {
+    blocks.sort_by(|a, b| a.1.total_cmp(&b.1));
+    // Đếm số khối của mỗi dòng để biết dòng đó record kiểu nào
+    let mut count = vec![0; rows.len()];
+    for b in &blocks {
+        if let Some(n) = count.get_mut(b.3) {
+            *n += 1;
+        }
+    }
+    let mut next = vec![0; rows.len()];
+    let mut states = Vec::new();
+    for (text, start, end, row) in blocks {
+        let Some(line) = rows.get(row) else { continue };
+        // 1 khối mang cả câu = Line by line, còn lại là từng chữ
+        let unit = (count[row] > 1 || text != line.line.as_str()).then_some(next[row]);
+        next[row] += 1;
+        states.push(BlockState { id: line.id, unit, text, start, end, lane: (row % 2) as i32 });
+    }
+    states
+}
+
+// Đổi ngược lại: (chữ, bắt đầu, kết thúc, dòng số mấy)
+pub fn blocks_of(rows: &[LyricRow], states: &[BlockState]) -> Vec<(String, f32, f32, usize)> {
+    states
+        .iter()
+        .filter_map(|b| Some((b.text.clone(), b.start, b.end, rows.iter().position(|r| r.id == b.id)?)))
+        .collect()
+}
+
 // Tô sáng dòng đang record bên khung Lyrics
 fn select_row(rows: &VecModel<LyricRow>, index: usize) {
     for i in 0..rows.row_count() {
@@ -438,6 +495,7 @@ fn clock(seconds: f32) -> String {
 
 // Cập nhật thước, waveform và vị trí mỗi khi zoom, cuộn, đổi kích thước
 fn redraw(window: &MainWindow, s: &mut State) {
+    window.set_other_lyrics(!s.stash_rows.is_empty());
     let width = window.get_wave_width().max(1.0);
     s.width = width;
     let duration = s.duration();
@@ -552,42 +610,114 @@ impl Timeline {
         self.0.borrow().peaks.len() as f32 / PEAKS_PER_SECOND
     }
 
-    // Các khối theo dạng của bản Python: (chữ, bắt đầu, kết thúc, dòng số mấy)
-    pub fn blocks(&self, rows: &VecModel<LyricRow>) -> Vec<(String, f32, f32, usize)> {
-        let s = self.0.borrow();
-        s.blocks
-            .iter()
-            .zip(&s.block_ids)
-            .filter_map(|(b, &(id, _))| {
-                let row = rows.iter().position(|r| r.id == id)?;
-                Some((b.text.to_string(), b.start, b.end, row))
-            })
-            .collect()
+    // Cặp đang mở: 0 = Line 1 + 2, 1 = Line 3 + 4
+    pub fn pair(&self) -> usize {
+        self.0.borrow().pair
     }
 
-    pub fn block_states(&self) -> Vec<BlockState> {
-        let s = self.0.borrow();
-        s.blocks
-            .iter()
-            .zip(&s.block_ids)
-            .map(|(b, &(id, unit))| BlockState { id, unit, text: b.text.to_string(), start: b.start, end: b.end, lane: b.lane })
-            .collect()
+    // Đổi cặp: cất lời + block đang mở, lấy của cặp kia ra
+    pub fn set_pair(&self, window: &MainWindow, pair: usize) {
+        let s = &mut *self.0.borrow_mut();
+        if pair == s.pair {
+            return;
+        }
+        let rows: Vec<LyricRow> = s.rows.iter().collect();
+        let blocks = s.states();
+        s.rows.set_vec(std::mem::replace(&mut s.stash_rows, rows));
+        let other = std::mem::replace(&mut s.stash_blocks, blocks);
+        s.show_states(&other);
+        s.pair = pair;
+        s.lit = s.current_id();
+        window.set_follow_row(-1);
+        window.set_lyrics_pair(pair as i32);
+        redraw(window, s);
     }
 
-    // Đưa khối và nhạc về như lúc chụp (lời phải được khôi phục trước)
-    pub fn restore(&self, window: &MainWindow, blocks: &[BlockState], music: Option<PathBuf>) {
+    // Lời và block của CẢ 2 cặp, luôn theo thứ tự [Line 1 + 2, Line 3 + 4] dù đang mở cặp nào
+    pub fn parts(&self) -> [(Vec<LyricRow>, Vec<BlockState>); 2] {
+        let s = self.0.borrow();
+        let shown = (s.rows.iter().collect(), s.states());
+        let hidden = (s.stash_rows.clone(), s.stash_blocks.clone());
+        if s.pair == 0 { [shown, hidden] } else { [hidden, shown] }
+    }
+
+    // Dùng khi xuất phụ đề: gộp 2 cặp rồi xếp các dòng theo lúc bắt đầu hát
+    pub fn merged(&self, second: bool) -> (Vec<LyricRow>, Vec<BlockState>) {
+        let [(mut rows, mut blocks), (rows2, blocks2)] = self.parts();
+        if !second || blocks2.is_empty() {
+            return (rows, blocks);
+        }
+        rows.extend(rows2);
+        blocks.extend(blocks2);
+        let start = |id: i32| blocks.iter().filter(|b| b.id == id).map(|b| b.start).fold(f32::INFINITY, f32::min);
+        rows.sort_by(|a, b| start(a.id).total_cmp(&start(b.id)));
+        (rows, blocks)
+    }
+
+    // Chép timing của Line 1 + 2 sang Line 3 + 4 (dòng thứ mấy lấy của dòng thứ đó).
+    // Trả về các dòng không chép được: (vị trí dòng, số âm tiết bên 1+2, số âm tiết bên 3+4)
+    pub fn copy_timing(&self, window: &MainWindow) -> (usize, Vec<(usize, usize, usize)>) {
+        let s = &mut *self.0.borrow_mut();
+        let (mut copied, mut wrong) = (0, Vec::new());
+        if s.pair != 1 {
+            return (copied, wrong); // nút chỉ có ở tab Line 3 + 4: stash đang giữ Line 1 + 2
+        }
+        let mut blocks = s.states();
+        for (i, (from, to)) in s.stash_rows.iter().zip(s.rows.iter()).enumerate() {
+            let source: Vec<&BlockState> = s.stash_blocks.iter().filter(|b| b.id == from.id).collect();
+            if source.is_empty() {
+                continue; // dòng bên 1+2 chưa record
+            }
+            let by_word = source.iter().any(|b| b.unit.is_some());
+            let units = units_of(&to, by_word);
+            // Record từng chữ thì 2 dòng phải cùng số âm tiết (tính cả dấu "/")
+            let need = units_of(from, by_word).len();
+            if by_word && units.len() != need {
+                wrong.push((i, need, units.len()));
+                continue;
+            }
+            blocks.retain(|b| b.id != to.id); // bỏ timing cũ của dòng này
+            for b in source {
+                let unit = b.unit.filter(|_| by_word);
+                let Some(text) = units.get(unit.unwrap_or(0)) else { continue };
+                blocks.push(BlockState { id: to.id, unit, text: text.clone(), start: b.start, end: b.end, lane: (i % 2) as i32 });
+            }
+            copied += 1;
+        }
+        blocks.sort_by(|a, b| a.start.total_cmp(&b.start));
+        s.show_states(&blocks);
+        redraw(window, s);
+        (copied, wrong)
+    }
+
+    // Đổi tên (hoặc xóa) character trong các dòng của 1 cặp
+    pub fn rename_character(&self, pair: usize, old: &str, new: &str) {
+        let s = &mut *self.0.borrow_mut();
+        if pair == s.pair {
+            for i in 0..s.rows.row_count() {
+                let mut row = s.rows.row_data(i).unwrap();
+                if row.character.as_str() == old {
+                    row.character = new.into();
+                    s.rows.set_row_data(i, row);
+                }
+            }
+        } else {
+            for row in s.stash_rows.iter_mut().filter(|r| r.character.as_str() == old) {
+                row.character = new.into();
+            }
+        }
+    }
+
+    // Đưa lời, khối và nhạc về như lúc chụp
+    pub fn restore(&self, window: &MainWindow, parts: [(Vec<LyricRow>, Vec<BlockState>); 2], music: Option<PathBuf>) {
         let music_changed = self.music_path() != music;
         let s = &mut *self.0.borrow_mut();
-        let list: Vec<TimelineBlock> = blocks
-            .iter()
-            .map(|b| TimelineBlock { text: b.text.as_str().into(), start: b.start, end: b.end, lane: b.lane, gap: 0.0, selected: false })
-            .collect();
-        s.blocks.set_vec(list);
-        s.block_ids = blocks.iter().map(|b| (b.id, b.unit)).collect();
-        s.lyrics_end = blocks.iter().fold(0.0, |m, b| m.max(b.end));
-        s.edge = None;
-        s.holding = false;
-        s.live = false;
+        let [first, second] = parts;
+        let ((rows, blocks), (stash_rows, stash_blocks)) = if s.pair == 0 { (first, second) } else { (second, first) };
+        s.rows.set_vec(rows);
+        s.stash_rows = stash_rows;
+        s.stash_blocks = stash_blocks;
+        s.show_states(&blocks);
         s.lit = s.current_id(); // không giành dòng đang chọn
         if music_changed {
             s.audio = None;
@@ -616,28 +746,13 @@ impl Timeline {
         &self,
         window: &MainWindow,
         rows: &VecModel<LyricRow>,
-        mut blocks: Vec<(String, f32, f32, usize)>,
+        blocks: Vec<(String, f32, f32, usize)>,
         music: Option<PathBuf>,
     ) -> bool {
         let s = &mut *self.0.borrow_mut();
-        blocks.sort_by(|a, b| a.1.total_cmp(&b.1));
-        // Đếm số khối của mỗi dòng để biết dòng đó record kiểu nào
-        let mut count = vec![0; rows.row_count()];
-        for b in &blocks {
-            if let Some(n) = count.get_mut(b.3) {
-                *n += 1;
-            }
-        }
-        let mut next = vec![0; rows.row_count()];
-        for (text, start, end, row) in blocks {
-            let Some(line) = rows.row_data(row) else { continue };
-            // 1 khối mang cả câu = Line by line, còn lại là từng chữ
-            let unit = (count[row] > 1 || text != line.line.as_str()).then_some(next[row]);
-            next[row] += 1;
-            s.lyrics_end = s.lyrics_end.max(end);
-            s.block_ids.push((line.id, unit));
-            s.blocks.push(TimelineBlock { text: text.into(), start, end, lane: (row % 2) as i32, gap: 0.0, selected: false });
-        }
+        let lines: Vec<LyricRow> = rows.iter().collect();
+        let states = states_from(&lines, blocks);
+        s.show_states(&states);
         let mut ok = true;
         if let Some(path) = music {
             let peaks = load_peaks(&path);
@@ -655,6 +770,14 @@ impl Timeline {
         window.set_has_music(s.audio.is_some());
         redraw(window, s);
         ok
+    }
+
+    // Lời + block của Line 3 + 4 trong project vừa mở (cất sẵn, chưa hiện)
+    pub fn load_second(&self, window: &MainWindow, rows: Vec<LyricRow>, blocks: Vec<(String, f32, f32, usize)>) {
+        let s = &mut *self.0.borrow_mut();
+        s.stash_blocks = states_from(&rows, blocks);
+        s.stash_rows = rows;
+        redraw(window, s);
     }
 
     // Nạp nhạc từ 1 đường dẫn có sẵn (vd. audio của video): đọc ở thread phụ, xong thì báo giao diện
@@ -710,6 +833,11 @@ impl Timeline {
         s.peaks.clear();
         s.blocks.set_vec(Vec::new());
         s.block_ids.clear();
+        s.stash_rows.clear();
+        s.stash_blocks.clear();
+        s.pair = 0;
+        window.set_lyrics_pair(0);
+        window.set_other_lyrics(false);
         s.edge = None;
         s.lyrics_end = 0.0;
         s.position = 0.0;

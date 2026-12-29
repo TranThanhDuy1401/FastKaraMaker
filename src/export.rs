@@ -5,6 +5,7 @@ use crate::preferences;
 use crate::render::{Job, Renderer};
 use crate::settings::Settings;
 use crate::timeline::Timeline;
+use crate::timeline::blocks_of;
 use crate::{lrc, preview, subtitles, ExportState, LyricRow, MainWindow};
 use resvg::tiny_skia;
 use serde_json::{json, Value};
@@ -79,16 +80,36 @@ fn parse_hex(text: &str) -> Option<(u8, u8, u8)> {
     Some(((n >> 16) as u8, (n >> 8) as u8, n as u8))
 }
 
+// Line 3 + 4 có đang bật không
+fn second_on(data: &Value) -> bool {
+    data["pair2"]["enabled"] == true
+}
+
+// Settings của các cặp dòng đang dùng
+fn pairs(data: &Value) -> Vec<&Value> {
+    if second_on(data) { vec![data, &data["pair2"]] } else { vec![data] }
+}
+
+// Lời + block để xuất: gộp Line 3 + 4 nếu đang bật
+fn lyrics_of(timeline: &Timeline, settings: &Settings) -> (VecModel<LyricRow>, Vec<(String, f32, f32, usize)>, Vec<(usize, Option<usize>)>) {
+    let (rows, states) = timeline.merged(settings.with_data(second_on));
+    let blocks = blocks_of(&rows, &states);
+    let units = states.iter().filter_map(|b| Some((rows.iter().position(|r| r.id == b.id)?, b.unit))).collect();
+    (VecModel::from(rows), blocks, units)
+}
+
 fn text_colors(data: &Value) -> Vec<(u8, u8, u8)> {
     let mut colors = Vec::new();
-    for c in data["characters"].as_array().into_iter().flatten() {
-        for key in ["unsung_fill", "unsung_stroke", "sung_fill", "sung_stroke"] {
-            colors.extend(c["settings"][key].as_str().and_then(parse_hex));
+    for data in pairs(data) {
+        for c in data["characters"].as_array().into_iter().flatten() {
+            for key in ["unsung_fill", "unsung_stroke", "sung_fill", "sung_stroke"] {
+                colors.extend(c["settings"][key].as_str().and_then(parse_hex));
+            }
         }
-    }
-    for p in ["cd", "cd2"] {
-        for key in ["fill", "stroke"] {
-            colors.extend(data["advanced"][format!("{p}_{key}")].as_str().and_then(parse_hex));
+        for p in ["cd", "cd2"] {
+            for key in ["fill", "stroke"] {
+                colors.extend(data["advanced"][format!("{p}_{key}")].as_str().and_then(parse_hex));
+            }
         }
     }
     colors
@@ -481,7 +502,7 @@ fn work(run: Run, control: Arc<Control>, weak: Weak<MainWindow>) {
 }
 
 // ---------- Nối vào giao diện ----------
-pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeline, settings: Settings, media: Media) {
+pub fn setup(window: &MainWindow, timeline: Timeline, settings: Settings, media: Media) {
     let st = window.global::<ExportState>();
     let mut fps_labels: Vec<String> = FPS_PRESETS.iter().map(|p| p.0.to_string()).collect();
     fps_labels.push(crate::i18n::tr("Custom...", "Tùy chỉnh...").into());
@@ -498,20 +519,16 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
 
     // ===== .srt / .ass =====
     st.on_request_subtitle({
-        let (weak, rows, timeline, busy) = (window.as_weak(), rows.clone(), timeline.clone(), busy.clone());
+        let (weak, timeline, settings, busy) = (window.as_weak(), timeline.clone(), settings.clone(), busy.clone());
         move |kind| {
             let Some(window) = weak.upgrade() else { return };
-            if timeline.blocks(&rows).is_empty() {
+            let (rows, blocks, units) = lyrics_of(&timeline, &settings);
+            if blocks.is_empty() {
                 return show_message(&window, crate::i18n::tr("Nothing to export yet. Record some lyrics first.", "Chưa có gì để xuất. Hãy ghi lời trước."));
             }
             // .lrc: hỏi kiểu trước, bấm chọn xong thì quay lại đây với "lrc-line" / "lrc-word"
             if kind == "lrc" {
                 let lyrics: Vec<(String, String)> = rows.iter().map(|r| (r.line.to_string(), r.raw.to_string())).collect();
-                let units: Vec<(usize, Option<usize>)> = timeline
-                    .block_states()
-                    .iter()
-                    .filter_map(|b| Some((rows.iter().position(|r| r.id == b.id)?, b.unit)))
-                    .collect();
                 let (line_rows, has_word) = lrc::modes(&lyrics, &units);
                 let st = window.global::<ExportState>();
                 st.set_lrc_has_word(has_word);
@@ -552,10 +569,10 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
         }
     });
     st.on_subtitle_picked({
-        let (weak, rows, timeline, settings) = (window.as_weak(), rows.clone(), timeline.clone(), settings.clone());
+        let (weak, timeline, settings) = (window.as_weak(), timeline.clone(), settings.clone());
         move |kind, path| {
             let Some(window) = weak.upgrade() else { return };
-            let blocks = timeline.blocks(&rows);
+            let (rows, blocks, _) = lyrics_of(&timeline, &settings);
             let text = if kind.starts_with("lrc-") {
                 let lyrics: Vec<(String, String)> = rows.iter().map(|r| (r.line.to_string(), r.raw.to_string())).collect();
                 lrc::build(&lyrics, &blocks, kind == "lrc-word")
@@ -574,7 +591,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
 
     // ===== Export Video Overlay / Export Video: mở hộp thoại =====
     st.on_request({
-        let (weak, rows, timeline, settings, media) = (window.as_weak(), rows.clone(), timeline.clone(), settings.clone(), media.clone());
+        let (weak, timeline, settings, media) = (window.as_weak(), timeline.clone(), settings.clone(), media.clone());
         let (busy, staged, inbox, remembered) = (busy.clone(), staged.clone(), inbox.clone(), remembered.clone());
         move |video_mode| {
             let Some(window) = weak.upgrade() else { return };
@@ -585,7 +602,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             if window.get_recording() {
                 return show_message(&window, crate::i18n::tr("Stop recording first.", "Hãy dừng ghi trước."));
             }
-            let blocks = timeline.blocks(&rows);
+            let (_, blocks, _) = lyrics_of(&timeline, &settings);
             if blocks.is_empty() {
                 return show_message(&window, crate::i18n::tr("Nothing to export yet. Record some lyrics first.", "Chưa có gì để xuất. Hãy ghi lời trước."));
             }
@@ -603,9 +620,9 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             }
             let (width, height, step_out, fade_out, colors, key) = settings.with_data(|data| {
                 let (w, h) = resolution(data);
-                let step_out = data["basic"]["step_out"].as_i64().unwrap_or(1500) as f64 / 1000.0;
+                let step_out = pairs(data).iter().map(|d| d["basic"]["step_out"].as_i64().unwrap_or(1500)).max().unwrap_or(1500) as f64 / 1000.0;
                 let key = data["basic"]["key_color"].as_str().and_then(parse_hex).unwrap_or((0, 255, 0));
-                (w, h, step_out, crate::preview::line_fade(data) as f64, text_colors(data), key)
+                (w, h, step_out, pairs(data).iter().map(|d| crate::preview::line_fade(d) as f64).fold(0.0, f64::max), text_colors(data), key)
             });
             // Độ dài: bài hoặc tới lúc chữ cuối mờ hẳn, cái nào dài hơn. Export Video thì theo nhạc (nếu có) và không dài hơn video
             let lyrics_end = blocks.iter().map(|b| b.2 as f64).fold(0.0, f64::max) + step_out + fade_out + 0.5;
@@ -869,7 +886,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
 
     // ===== Đã chọn nơi lưu: bắt đầu xuất =====
     st.on_file_picked({
-        let (weak, rows, timeline, settings, media) = (window.as_weak(), rows.clone(), timeline.clone(), settings.clone(), media.clone());
+        let (weak, timeline, settings, media) = (window.as_weak(), timeline.clone(), settings.clone(), media.clone());
         let (pending, control) = (pending.clone(), control.clone());
         move |path| {
             let Some(window) = weak.upgrade() else { return };
@@ -905,7 +922,8 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
             let job = Job {
                 ffmpeg: ffmpeg.clone(),
                 data: data.clone(),
-                lines: preview::collect(&rows, &timeline),
+                // Cặp chưa record chữ nào thì không vẽ vào video
+                lines: preview::collect(&timeline).map(|lines| if lines.iter().all(|l| l.segments.is_empty()) { Vec::new() } else { lines }),
                 width: ctx.width,
                 height: ctx.height,
                 image: exists(state.image),

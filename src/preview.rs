@@ -1,6 +1,6 @@
 // Vẽ lyrics lên khung Video Preview
 use crate::settings::Settings;
-use crate::timeline::Timeline;
+use crate::timeline::{blocks_of, Timeline};
 use crate::{LineView, LyricRow, MainWindow, MarkView};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::{rc::Rc, time::Duration};
@@ -358,7 +358,7 @@ pub(crate) struct Slot {
 
 // Tất cả những gì hiện trên preview tại một thời điểm
 pub(crate) struct Scene {
-    pub(crate) slots: [Option<Slot>; 2],
+    pub(crate) slots: Vec<Option<Slot>>, // 2 ngăn cho mỗi cặp dòng
     pub(crate) marks: Vec<Mark>, // Character Indicator và chấm countdown
 }
 
@@ -439,7 +439,18 @@ pub(crate) fn scene(data: &Value, lines: &[Line], now: f32, fonts: &mut Fonts, h
         marks.extend(slot.ci.take());
     }
     marks.extend(countdowns(data, lines, &timing, &slots, now, fonts, has_picture));
-    Scene { slots, marks }
+    Scene { slots: slots.into(), marks }
+}
+
+// Cả 2 cặp: Line 3 + 4 tính y như Line 1 + 2, chỉ khác bộ settings
+pub(crate) fn scene_all(data: &Value, lines: &[Vec<Line>; 2], now: f32, fonts: &mut Fonts, has_picture: &mut dyn FnMut(&str) -> bool) -> Scene {
+    let mut all = scene(data, &lines[0], now, fonts, has_picture);
+    if data["pair2"]["enabled"] == true {
+        let second = scene(&data["pair2"], &lines[1], now, fonts, has_picture);
+        all.slots.extend(second.slots);
+        all.marks.extend(second.marks);
+    }
+    all
 }
 
 // Các chấm countdown đang hiện (giống countdown_state + paint_countdowns của main.py)
@@ -490,6 +501,21 @@ fn countdowns(data: &Value, lines: &[Line], timing: &Timing, slots: &[Option<Slo
         // Chấm số i nằm ở base + i * spacing
         // Line 1: X, Y cố định. Line 2: bám theo chữ ở ngăn 2 (Left to Right = bên trái chữ, Right to Left = bên phải chữ)
         let count = if mode == 2 { 1 } else { total }; // Countdown Numbers chỉ có 1 hình tròn
+        // "Based on the line": chấm đầu thẳng mép trái của câu, nằm phía trên chữ
+        let (x, y) = if side == 0 && num("pos", 0) == 0.0 {
+            let Some(st) = settings_of(data, &line.character) else { continue };
+            let text_size = st["size"].as_i64().unwrap_or(32).max(1) as f32;
+            let attrs = font_attrs(st["font"].as_str().unwrap_or("Arial"), text_size, st["bold"] == true, st["italic"] == true);
+            let aspect = st["aspect"].as_i64().unwrap_or(100).max(1) as f32 / 100.0;
+            let basic = &data["basic"];
+            let at = |key: &str| basic[key].as_i64().unwrap_or(0) as f32;
+            let centered = basic["align_mode"].as_i64().unwrap_or(0) == 0;
+            let left = at("line1_x") - if centered { aspect * fonts.width(&attrs, &line.text) / 2.0 } else { 0.0 };
+            let top = at("line1_y") - fonts.cap_height(&attrs, text_size);
+            (left + radius + border, top - 0.4 * text_size - radius - border)
+        } else {
+            (x, y)
+        };
         let (base, cy) = match &slots[1] {
             _ if side == 0 => (x, y),
             Some(slot) if direction == 0 => (slot.left - x - radius - border - (count - 1) as f32 * spacing, slot.text_cy + y),
@@ -655,8 +681,12 @@ fn record_scene(data: &Value, rows: &VecModel<LyricRow>, view: (usize, Option<us
 
 // ===== Phần 3: gom dữ liệu từ app =====
 // Ghép mỗi dòng lyrics với các khối của nó trên timeline
-pub(crate) fn collect(rows: &VecModel<LyricRow>, timeline: &Timeline) -> Vec<Line> {
-    let mut blocks = timeline.blocks(rows); // (chữ, bắt đầu, kết thúc, dòng số mấy)
+pub(crate) fn collect(timeline: &Timeline) -> [Vec<Line>; 2] {
+    timeline.parts().map(|(rows, states)| collect_pair(&rows, blocks_of(&rows, &states)))
+}
+
+// blocks: (chữ, bắt đầu, kết thúc, dòng số mấy)
+fn collect_pair(rows: &[LyricRow], mut blocks: Vec<(String, f32, f32, usize)>) -> Vec<Line> {
     blocks.sort_by(|a, b| a.1.total_cmp(&b.1));
     let mut character = String::new();
     let mut lines = Vec::new();
@@ -707,7 +737,7 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
     let mut shown: Vec<MarkView> = Vec::new();
     let marks_model = Rc::new(VecModel::<MarkView>::default());
     window.set_mark_views(ModelRc::from(marks_model.clone()));
-    let views = Rc::new(VecModel::from(vec![LineView::default(), LineView::default()]));
+    let views = Rc::new(VecModel::from(vec![LineView::default(); 4]));
     window.set_line_views(ModelRc::from(views.clone()));
     let weak = window.as_weak();
     let timer = slint::Timer::default();
@@ -724,12 +754,16 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
         let (slots, marks) = if window.get_recording() {
             let view = timeline.record_view();
             let video_h = window.get_video_res_height() as f32;
-            let slots = settings.with_data(|data| record_scene(data, &rows, view, video_h, &mut fonts));
-            (slots, Vec::new())
+            let second = timeline.pair() == 1;
+            let slots = settings.with_data(|data| {
+                let data = if second && data["pair2"].is_object() { &data["pair2"] } else { data };
+                record_scene(data, &rows, view, video_h, &mut fonts)
+            });
+            (Vec::from(slots), Vec::new())
         } else {
-            let lines = collect(&rows, &timeline);
+            let lines = collect(&timeline);
             let now = window.get_position(); // vị trí playhead (giây)
-            let Scene { slots, marks } = settings.with_data(|data| scene(data, &lines, now, &mut fonts, &mut |path| pics.get(path).is_some()));
+            let Scene { slots, marks } = settings.with_data(|data| scene_all(data, &lines, now, &mut fonts, &mut |path| pics.get(path).is_some()));
             (slots, marks)
         };
         // 1 pixel của video bằng bao nhiêu pixel trên màn hình
@@ -737,6 +771,8 @@ pub fn setup(window: &MainWindow, rows: Rc<VecModel<LyricRow>>, timeline: Timeli
         if scale <= 0.0 {
             return;
         }
+        let mut slots = slots;
+        slots.resize_with(4, || None);
         for (i, slot) in slots.into_iter().enumerate() {
             let mut view = LineView::default(); // ngăn trống: trong suốt
             if let Some(slot) = slot {

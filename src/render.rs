@@ -1,6 +1,6 @@
 // Vẽ từng khung hình cho Export: ảnh nền -> logo -> chữ -> chấm countdown / character indicator
 // Dùng lại phần tính toán của preview.rs (scene), chỉ khác là vẽ vào ảnh trong RAM chứ không lên màn hình
-use crate::preview::{draw, scene, Fonts, Line, Scene};
+use crate::preview::{draw, scene_all, Fonts, Line, Scene};
 use resvg::tiny_skia::{BlendMode, Color, FillRule, FilterQuality, Mask, PathBuilder, Pixmap, PixmapPaint, Rect, Transform};
 use resvg::{tiny_skia, usvg};
 use serde_json::Value;
@@ -15,7 +15,7 @@ use std::sync::Arc;
 pub struct Job {
     pub ffmpeg: String, // ffmpeg dùng để đọc ảnh
     pub data: Value, // settings của project
-    pub lines: Vec<Line>,
+    pub lines: [Vec<Line>; 2], // [Line 1 + 2, Line 3 + 4]
     pub width: u32,
     pub height: u32,
     pub image: Option<PathBuf>, // ảnh nền
@@ -154,7 +154,7 @@ impl Renderer {
     // Khung hình tại giây `now`: RGBA, alpha thẳng (không nhân sẵn)
     pub fn frame(&mut self, now: f32) -> &[u8] {
         let Renderer { job, fonts, svgs, pictures, layers, canvas, bytes, last } = self;
-        let scene = scene(&job.data, &job.lines, now, fonts, &mut |path| picture(pictures, &job.ffmpeg, path).is_some());
+        let scene = scene_all(&job.data, &job.lines, now, fonts, &mut |path| picture(pictures, &job.ffmpeg, path).is_some());
         let sign = signature(&scene);
         if *last == Some(sign) {
             return bytes;

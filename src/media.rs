@@ -502,7 +502,7 @@ pub fn setup(window: &MainWindow, timeline: Timeline) -> Media {
             // Nhạc đang lấy từ chính video này thì gỡ luôn
             let absolute = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
             if timeline.music_path().is_some_and(|m| absolute(&m) == absolute(&video)) {
-                timeline.restore(&window, &timeline.block_states(), None);
+                window.invoke_remove_music(); // bỏ nhạc, giữ nguyên các khối
             }
             window.invoke_commit("".into());
         }

@@ -79,13 +79,16 @@ export component SkySlider inherits Rectangle {
 }
 
 // Một dòng trong bảng Settings. kind: 0 tiêu đề, 1 số, 2 checkbox, 3 danh sách, 4 màu, 5 chọn ảnh, 6 font, 7 số kèm thanh trượt
-export struct Setting { kind: int, label: string, value: int, min: int, max: int, text: string, options: [string], color: color, enabled: bool }
+export struct Setting { kind: int, label: string, value: int, min: int, max: int, text: string, options: [string], color: color, enabled: bool, drag: bool }
 
 export component SettingsPanel inherits VerticalLayout {
     in property <[Setting]> items;
     in property <[string]> characters;
     in property <int> current-character;
     in property <int> tab;
+    in property <int> pair; // 0 = Line 1 + 2, 1 = Line 3 + 4
+    in property <bool> recording;
+    callback pair-picked(int);
     in property <bool> has-video;
     in property <bool> has-image;
     in property <bool> has-logo;
@@ -115,6 +118,24 @@ export component SettingsPanel inherits VerticalLayout {
         Button { text: Tr.t("Rename", "Đổi tên"); clicked => { root.character-action(1); } }
         Button { text: Tr.t("Delete", "Xóa"); enabled: root.characters.length > 1; clicked => { root.character-action(2); } }
     }
+    // Chọn cặp dòng đang chỉnh (đi cùng 2 tab bên Lyrics)
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: Tr.t("Lines", "Cặp dòng");
+            vertical-alignment: center;
+            color: Palette.foreground;
+        }
+        ComboBox {
+            horizontal-stretch: 1;
+            property <int> target: root.pair;
+            changed target => { self.current-index = self.target; }
+            model: [Tr.t("Line 1 + 2", "Dòng 1 + 2"), Tr.t("Line 3 + 4", "Dòng 3 + 4")];
+            current-index: root.pair;
+            enabled: !root.recording;
+            selected => { root.pair-picked(self.current-index); }
+        }
+    }
     HorizontalLayout {
         spacing: 4px;
         for name[i] in [Tr.t("Basic", "Cơ bản"), Tr.t("Text", "Chữ"), Tr.t("Advanced", "Nâng cao")]: Button {
@@ -132,6 +153,12 @@ export component SettingsPanel inherits VerticalLayout {
             primary: root.tab == i + 3;
             clicked => { root.tab-picked(i + 3); }
         }
+    }
+    // Danh sách trống = đang ở Line 3 + 4 nhưng chưa bật lần nào
+    if root.items.length == 0: Text {
+        text: Tr.t("Enable Line 3 + 4 to edit its settings.", "Bật dòng 3 + 4 để chỉnh cài đặt của nó.");
+        color: Palette.foreground;
+        wrap: word-wrap;
     }
     ScrollView {
         VerticalLayout {
@@ -170,8 +197,27 @@ export component SettingsPanel inherits VerticalLayout {
                         color: Palette.foreground;
                         vertical-alignment: center;
                         overflow: elide;
+
+                        // Cầm nhãn kéo sang trái / phải để giảm / tăng số
+                        if item.drag: TouchArea {
+                            property <int> start;
+                            mouse-cursor: MouseCursor.ew-resize;
+                            pointer-event(e) => {
+                                if (e.kind == PointerEventKind.down) {
+                                    self.start = item.value;
+                                }
+                            }
+                            moved => {
+                                if (self.pressed) {
+                                    root.changed(i, clamp(self.start + Math.round((self.mouse-x - self.pressed-x) / 1px), item.min, item.max));
+                                }
+                            }
+                        }
                     }
                     if item.kind == 1: SpinBox {
+                        // Số bị đổi từ chỗ khác (kéo nhãn, Undo) thì ô hiện theo
+                        property <int> target: item.value;
+                        changed target => { self.value = self.target; }
                         minimum: item.min; maximum: item.max; value: item.value; enabled: item.enabled;
                         edited(v) => { root.changed(i, v); }
                     }

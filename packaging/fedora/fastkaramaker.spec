@@ -2,7 +2,7 @@
 %global appid io.github.TranThanhDuy1401.FastKaraMaker
 
 Name:           fastkaramaker
-Version:        0.2.2~beta
+Version:        0.2.3~beta
 Release:        1%{?dist}
 Summary:        A tool for making karaoke lyrics timing and subtitle files
 License:        GPL-3.0-or-later
@@ -29,6 +29,9 @@ install -Dm644 packaging/%{appid}.png %{buildroot}%{_datadir}/icons/hicolor/512x
 %{_datadir}/icons/hicolor/512x512/apps/%{appid}.png
 
 %changelog
+* Tue Dec 29 2026 Tran Thanh Duy <tranthanhduyst246@gmail.com> - 0.2.3~beta-1
+- Update to 0.2.3~beta
+
 * Wed Dec 23 2026 Tran Thanh Duy <tranthanhduyst246@gmail.com> - 0.2.2~beta-1
 - Update to 0.2.2~beta
 
