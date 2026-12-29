@@ -2,15 +2,17 @@ name: Build macOS arm64
 
 on:
   workflow_dispatch:
+  workflow_call:
 
 jobs:
   build:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v5
-      - run: cargo build --release
+      - run: cargo build --release --locked
       - name: Make .app and .dmg
         run: |
+          VERSION=$(cat VERSION)
           APP=dist/FastKaraMaker.app/Contents
           mkdir -p $APP/MacOS
           cp target/release/fastkaramaker $APP/MacOS/
@@ -19,7 +21,18 @@ jobs:
           sips -s format png -z 512 512 HD_Logo.png --out icon.iconset/icon_512x512.png
           sips -s format png -z 1024 1024 HD_Logo.png --out icon.iconset/icon_512x512@2x.png
           iconutil -c icns icon.iconset -o $APP/Resources/FastKaraMaker.icns
-          cat > $APP/Info.plist << 'EOF'
+          for t in ffmpeg ffprobe; do
+            curl -fL --retry 3 -o $t.zip https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/$t.zip
+            unzip -o $t.zip -d $APP/MacOS
+          done
+          cp LICENSE $APP/Resources/FFmpeg-LICENSE.txt
+          cat > $APP/Resources/FFmpeg-SOURCE.txt << EOF
+          This app bundles FFmpeg 9.1 (GPL build) from https://ffmpeg.martin-riedl.de
+          FFmpeg source code: https://ffmpeg.org/download.html
+          Build script:       https://git.martin-riedl.de/ffmpeg/build-script
+          EOF
+          $APP/MacOS/ffmpeg -hide_banner -version
+          cat > $APP/Info.plist << EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <plist version="1.0"><dict>
             <key>CFBundleName</key><string>FastKaraMaker</string>
@@ -27,14 +40,14 @@ jobs:
             <key>CFBundleIconFile</key><string>FastKaraMaker</string>
             <key>CFBundleIdentifier</key><string>io.github.TranThanhDuy1401.FastKaraMaker</string>
             <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>0.2.0</string>
+            <key>CFBundleShortVersionString</key><string>$VERSION</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict></plist>
           EOF
           codesign --force --sign - dist/FastKaraMaker.app
-          hdiutil create -volname FastKaraMaker -srcfolder dist -ov -format UDZO FastKaraMaker-macos-arm64.dmg
+          hdiutil create -volname FastKaraMaker -srcfolder dist -ov -format UDZO FastKaraMaker-$VERSION-macos-arm64.dmg
 
       - uses: actions/upload-artifact@v4
         with:
           name: FastKaraMaker-macos-arm64
-          path: FastKaraMaker-macos-arm64.dmg
+          path: FastKaraMaker-*-macos-arm64.dmg

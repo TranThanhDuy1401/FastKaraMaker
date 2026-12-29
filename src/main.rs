@@ -2833,7 +2833,24 @@ fn silent_update_check(weak: slint::Weak<MainWindow>) {
     });
 }
 
+// macOS: ffmpeg/ffprobe nằm cạnh file chạy trong .app, nên thêm thư mục đó vào đầu PATH
+#[cfg(target_os = "macos")]
+fn add_app_dir_to_path() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let Some(dir) = exe.parent() else { return };
+    let old = std::env::var_os("PATH").unwrap_or_default();
+    let mut paths = vec![dir.to_path_buf()];
+    paths.extend(std::env::split_paths(&old));
+    if let Ok(new) = std::env::join_paths(paths) {
+        // An toàn vì được gọi đầu tiên trong main, chưa có thread nào khác
+        unsafe { std::env::set_var("PATH", new) };
+    }
+}
+
 fn main() {
+    #[cfg(target_os = "macos")]
+    add_app_dir_to_path();
+
     // Wayland / X11: tên này trùng tên file .desktop thì thanh tiêu đề mới lấy đúng icon
     // Phải khởi tạo nền tảng (backend) mặc định trước, không thì set_xdg_app_id báo "No default Slint platform"
     if let Err(e) = slint::BackendSelector::new().select() {
