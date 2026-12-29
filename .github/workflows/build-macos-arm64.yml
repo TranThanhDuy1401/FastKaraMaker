@@ -15,8 +15,10 @@ jobs:
           mkdir -p $APP/MacOS
           cp target/release/fastkaramaker $APP/MacOS/
           mkdir -p $APP/Resources
-          sips -z 1024 1024 HD_Logo.png --out icon.png
-          sips -s format icns icon.png --out $APP/Resources/FastKaraMaker.icns
+          mkdir -p icon.iconset
+          sips -s format png -z 512 512 HD_Logo.png --out icon.iconset/icon_512x512.png
+          sips -s format png -z 1024 1024 HD_Logo.png --out icon.iconset/icon_512x512@2x.png
+          iconutil -c icns icon.iconset -o $APP/Resources/FastKaraMaker.icns
           cat > $APP/Info.plist << 'EOF'
           <?xml version="1.0" encoding="UTF-8"?>
           <plist version="1.0"><dict>
