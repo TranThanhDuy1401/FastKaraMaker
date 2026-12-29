@@ -1,0 +1,11 @@
+name: Build macOS arm64
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+      - run: cargo build --release
